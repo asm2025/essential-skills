@@ -269,7 +269,37 @@ def chk_no_width(html, a):
     widths = [_attr(t, "width") for t in re.findall(r"<img\b[^>]*>", html)]
     assert [w for w in widths if w] == ["100"], f"widths: {widths}"
 
+def _cf_offsets(data: bytes) -> dict:
+    head = data[:400].decode("ascii", "replace")
+    offs = {}
+    for key in ("StartHTML", "EndHTML", "StartFragment", "EndFragment"):
+        m = re.search(r"^%s:(\d+)\r?$" % key, head, re.M)
+        assert m, f"CF_HTML header has no {key}"
+        offs[key] = int(m.group(1))
+    return offs
+
+
+def cf_fragment(data: bytes) -> bytes:
+    o = _cf_offsets(data)
+    return data[o["StartFragment"]:o["EndFragment"]]
+
+
+def chk_cf_html(_, a):
+    data = Path(a.file).read_bytes().rstrip(b"\0")
+    assert data.startswith(b"Version:"), "not a CF_HTML payload"
+    o = _cf_offsets(data)
+    assert data[o["StartHTML"]:o["StartHTML"] + 6] == b"<html>", "StartHTML is not on <html>"
+    start = b"<!--StartFragment-->"
+    assert data[o["StartFragment"] - len(start):o["StartFragment"]] == start, "StartFragment is off"
+    assert data[o["EndFragment"]:].startswith(b"<!--EndFragment-->"), "EndFragment is off"
+    assert o["EndHTML"] == len(data) and data.endswith(b"</html>"), "EndHTML is not the end"
+    frag = data[o["StartFragment"]:o["EndFragment"]].decode("utf-8")
+    if a.text:
+        assert a.text in frag, f"fragment lacks {a.text!r}"
+
+
 CHECKS = {
+    "cf-html": chk_cf_html,
     "img-link": chk_img_link,
     "img-embed": chk_img_embed,
     "img-warn": chk_img_warn,
@@ -286,11 +316,120 @@ CHECKS = {
 def cmd_check(a):
     fn = CHECKS[a.name]
     try:
-        fn(_read(a.file) if a.file else None, a)
+        text = None
+        if a.file:
+            data = Path(a.file).read_bytes().rstrip(b"\0")
+            # Checks on a CF_HTML payload look at the fragment only (the header uses CRLF).
+            if data.startswith(b"Version:") and fn is not chk_cf_html:
+                data = cf_fragment(data)
+            text = data.decode("utf-8")
+        fn(text, a)
     except AssertionError as exc:
         print(f"FAIL {a.name}: {exc}")
         sys.exit(1)
     print(f"PASS {a.name}")
+
+# --------------------------------------------------------------------------- Windows clipboard
+# The harness has its own ctypes reader and writer, so it never trusts md2clip's code
+# to prove what md2clip put on the clipboard.
+
+def _win():
+    import ctypes
+    from ctypes import wintypes
+    u, k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    u.OpenClipboard.argtypes, u.OpenClipboard.restype = [wintypes.HWND], wintypes.BOOL
+    u.CloseClipboard.restype = wintypes.BOOL
+    u.EmptyClipboard.restype = wintypes.BOOL
+    u.RegisterClipboardFormatW.argtypes, u.RegisterClipboardFormatW.restype = [wintypes.LPCWSTR], wintypes.UINT
+    u.GetClipboardData.argtypes, u.GetClipboardData.restype = [wintypes.UINT], ctypes.c_void_p
+    u.SetClipboardData.argtypes, u.SetClipboardData.restype = [wintypes.UINT, ctypes.c_void_p], ctypes.c_void_p
+    k.GlobalAlloc.argtypes, k.GlobalAlloc.restype = [wintypes.UINT, ctypes.c_size_t], ctypes.c_void_p
+    k.GlobalLock.argtypes, k.GlobalLock.restype = [ctypes.c_void_p], ctypes.c_void_p
+    k.GlobalUnlock.argtypes, k.GlobalUnlock.restype = [ctypes.c_void_p], wintypes.BOOL
+    k.GlobalSize.argtypes, k.GlobalSize.restype = [ctypes.c_void_p], ctypes.c_size_t
+    return ctypes, u, k
+
+
+def _win_open(u):
+    import time
+    for _ in range(20):
+        if u.OpenClipboard(None):
+            return
+        time.sleep(0.1)
+    sys.exit("could not open the clipboard")
+
+
+def win_get(fmt_name: str | None) -> bytes | None:
+    ctypes, u, k = _win()
+    fmt = 13 if fmt_name is None else u.RegisterClipboardFormatW(fmt_name)
+    _win_open(u)
+    try:
+        h = u.GetClipboardData(fmt)
+        if not h:
+            return None
+        p = k.GlobalLock(h)
+        try:
+            return ctypes.string_at(p, k.GlobalSize(h))
+        finally:
+            k.GlobalUnlock(h)
+    finally:
+        u.CloseClipboard()
+
+
+def win_get_text() -> str | None:
+    raw = win_get(None)
+    if raw is None:
+        return None
+    text = raw.decode("utf-16-le", "replace")
+    return text.split("\0", 1)[0]
+
+
+def win_set_text(text: str):
+    ctypes, u, k = _win()
+    data = text.encode("utf-16-le") + b"\0\0"
+    _win_open(u)
+    try:
+        u.EmptyClipboard()
+        h = k.GlobalAlloc(0x0002, len(data))
+        p = k.GlobalLock(h)
+        ctypes.memmove(p, data, len(data))
+        k.GlobalUnlock(h)
+        if not u.SetClipboardData(13, h):
+            sys.exit("SetClipboardData failed")
+    finally:
+        u.CloseClipboard()
+
+
+def cmd_clip_save(a):
+    text = win_get_text()
+    path = Path(a.run) / "work" / "clip-saved.txt"
+    path.write_text("" if text is None else text, encoding="utf-8", newline="")
+    print(f"saved {0 if text is None else len(text)} characters of clipboard text")
+
+
+def cmd_clip_restore(a):
+    path = Path(a.run) / "work" / "clip-saved.txt"
+    win_set_text(path.read_text(encoding="utf-8", newline=""))
+    print("restored the saved clipboard text")
+
+
+def cmd_clip_dump(a):
+    ev = Path(a.run) / "evidence"
+    html = win_get("HTML Format")
+    text = win_get_text()
+    (ev / f"{a.name}.cfhtml").write_bytes(html or b"")
+    (ev / f"{a.name}.txt").write_text(text or "", encoding="utf-8", newline="")
+    print(f"HTML Format: {len(html) if html else 'absent'} bytes; text: "
+          f"{len(text) if text is not None else 'absent'} characters")
+
+
+def cmd_clip_set_text(a):
+    text = Path(a.text_file).read_bytes().decode("utf-8")
+    if a.nul:
+        text += "\0"
+    win_set_text(text)
+    print(f"clipboard text set ({len(text)} characters)")
+
 
 # --------------------------------------------------------------------------- cleanup
 
@@ -335,7 +474,24 @@ def main():
     p.add_argument("--run", required=True)
     p.add_argument("--name", required=True, choices=sorted(CHECKS))
     p.add_argument("--file")
+    p.add_argument("--text", help="cf-html: text the fragment must contain")
     p.set_defaults(func=cmd_check)
+
+    for name, func in (("clip-save", cmd_clip_save), ("clip-restore", cmd_clip_restore)):
+        p = sub.add_parser(name, help="Windows: save or restore the user's clipboard text")
+        p.add_argument("--run", required=True)
+        p.set_defaults(func=func)
+
+    p = sub.add_parser("clip-dump", help="Windows: save the clipboard's HTML Format and text as evidence")
+    p.add_argument("--run", required=True)
+    p.add_argument("--name", required=True)
+    p.set_defaults(func=cmd_clip_dump)
+
+    p = sub.add_parser("clip-set-text", help="Windows: put a file's text on the clipboard")
+    p.add_argument("--run", required=True)
+    p.add_argument("--text-file", required=True)
+    p.add_argument("--nul", action="store_true", help="append a NUL character")
+    p.set_defaults(func=cmd_clip_set_text)
 
     p = sub.add_parser("cleanup")
     p.add_argument("--run", required=True)

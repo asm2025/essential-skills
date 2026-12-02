@@ -232,8 +232,192 @@ def html_document(fragment: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# CF_HTML envelope (Windows "HTML Format")
+# ---------------------------------------------------------------------------
+OFFSET_DIGITS = 10  # fixed width => header length is constant regardless of values
+HEADER_TEMPLATE = (
+    "Version:0.9\r\n"
+    "StartHTML:{start_html:0%dd}\r\n"
+    "EndHTML:{end_html:0%dd}\r\n"
+    "StartFragment:{start_frag:0%dd}\r\n"
+    "EndFragment:{end_frag:0%dd}\r\n"
+) % ((OFFSET_DIGITS,) * 4)
+
+HTML_PREFIX = (
+    "<html>\r\n<head>\r\n"
+    '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">\r\n'
+    "</head>\r\n<body>\r\n"
+    "<!--StartFragment-->"
+)
+HTML_SUFFIX = "<!--EndFragment-->\r\n</body>\r\n</html>"
+
+
+def build_cf_html(fragment: str) -> bytes:
+    """Build a CF_HTML payload. All offsets are byte positions in the UTF-8 data.
+
+    Offsets are computed from the actual encoded bytes of each part:
+      StartHTML     -> first byte of "<html>"
+      StartFragment -> first byte after "<!--StartFragment-->"
+      EndFragment   -> first byte of "<!--EndFragment-->"
+      EndHTML       -> byte just after "</html>"
+    """
+    header_len = len(HEADER_TEMPLATE.format(start_html=0, end_html=0,
+                                            start_frag=0, end_frag=0).encode("utf-8"))
+    prefix_b = HTML_PREFIX.encode("utf-8")
+    frag_b = fragment.encode("utf-8")
+    suffix_b = HTML_SUFFIX.encode("utf-8")
+
+    start_html = header_len
+    start_frag = start_html + len(prefix_b)
+    end_frag = start_frag + len(frag_b)
+    end_html = end_frag + len(suffix_b)
+
+    header_b = HEADER_TEMPLATE.format(start_html=start_html, end_html=end_html,
+                                      start_frag=start_frag, end_frag=end_frag).encode("utf-8")
+    if len(header_b) != header_len:  # only possible if a value exceeds OFFSET_DIGITS
+        raise ValueError("CF_HTML content too large for header offset width")
+
+    payload = header_b + prefix_b + frag_b + suffix_b
+    # Sanity checks against the real bytes.
+    assert payload[start_html:start_html + 6] == b"<html>"
+    assert payload[start_frag - len(b"<!--StartFragment-->"):start_frag] == b"<!--StartFragment-->"
+    assert payload[end_frag:end_frag + len(b"<!--EndFragment-->")] == b"<!--EndFragment-->"
+    assert payload[:end_html].endswith(b"</html>") and len(payload) == end_html
+    return payload
+
+
+def clipboard_payload(fragment: str, platform: str) -> bytes:
+    """The bytes the HTML clipboard format gets on `platform` (CF_HTML on Windows)."""
+    if platform == "win32":
+        return build_cf_html(fragment)
+    return html_document(fragment).encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Clipboard
+# ---------------------------------------------------------------------------
+class ClipboardError(Exception):
+    """The clipboard could not be read or written (exit 1)."""
+
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+
+
+def _win_api():
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    sigs = [
+        (user32.OpenClipboard, [wintypes.HWND], wintypes.BOOL),
+        (user32.CloseClipboard, [], wintypes.BOOL),
+        (user32.EmptyClipboard, [], wintypes.BOOL),
+        (user32.IsClipboardFormatAvailable, [wintypes.UINT], wintypes.BOOL),
+        (user32.RegisterClipboardFormatW, [wintypes.LPCWSTR], wintypes.UINT),
+        (user32.GetClipboardData, [wintypes.UINT], ctypes.c_void_p),
+        (user32.SetClipboardData, [wintypes.UINT, ctypes.c_void_p], ctypes.c_void_p),
+        (kernel32.GlobalAlloc, [wintypes.UINT, ctypes.c_size_t], ctypes.c_void_p),
+        (kernel32.GlobalFree, [ctypes.c_void_p], ctypes.c_void_p),
+        (kernel32.GlobalLock, [ctypes.c_void_p], ctypes.c_void_p),
+        (kernel32.GlobalUnlock, [ctypes.c_void_p], wintypes.BOOL),
+        (kernel32.GlobalSize, [ctypes.c_void_p], ctypes.c_size_t),
+    ]
+    for fn, argtypes, restype in sigs:
+        fn.argtypes, fn.restype = argtypes, restype
+    return ctypes, user32, kernel32
+
+
+def _win_open(user32, retries: int = 10, delay: float = 0.1) -> None:
+    """Open the clipboard, retrying while another app holds it."""
+    import time
+
+    for attempt in range(retries):
+        if user32.OpenClipboard(None):
+            return
+        if attempt < retries - 1:
+            time.sleep(delay)
+    raise ClipboardError("the clipboard is busy (another app is holding it). Try again.")
+
+
+def _win_read_text() -> str | None:
+    ctypes, user32, kernel32 = _win_api()
+    _win_open(user32)
+    try:
+        if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+            return None
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def _win_write(cf_html: bytes, plain_text: str) -> None:
+    ctypes, user32, kernel32 = _win_api()
+    html_format = user32.RegisterClipboardFormatW("HTML Format")
+    if not html_format:
+        raise ClipboardError("could not register the HTML clipboard format")
+    items = [(html_format, cf_html + b"\0"),
+             (CF_UNICODETEXT, plain_text.encode("utf-16-le") + b"\0\0")]
+    _win_open(user32)
+    try:
+        if not user32.EmptyClipboard():
+            raise ClipboardError("could not empty the clipboard")
+        for fmt, data in items:
+            handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not handle:
+                raise ClipboardError("out of memory for the clipboard data")
+            ptr = kernel32.GlobalLock(handle)
+            if not ptr:
+                kernel32.GlobalFree(handle)
+                raise ClipboardError("could not lock the clipboard memory")
+            ctypes.memmove(ptr, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            if not user32.SetClipboardData(fmt, handle):
+                kernel32.GlobalFree(handle)  # the clipboard did not take ownership
+                raise ClipboardError("could not put the data on the clipboard")
+    finally:
+        user32.CloseClipboard()
+
+
+def read_clipboard_text() -> str | None:
+    """Return the clipboard's text, or None when it holds no text."""
+    if sys.platform == "win32":
+        return _win_read_text()
+    raise ClipboardError("not implemented")
+
+
+def write_clipboard(fragment: str, plain_text: str) -> int:
+    """Put the HTML fragment (and the Markdown as plain text) on the clipboard.
+
+    Returns the size in bytes of the HTML payload.
+    """
+    payload = clipboard_payload(fragment, sys.platform)
+    if sys.platform == "win32":
+        _win_write(payload, plain_text)
+        return len(payload)
+    raise ClipboardError("not implemented")
+
+
+# ---------------------------------------------------------------------------
 # Input
 # ---------------------------------------------------------------------------
+def _decode(data: bytes, source: str) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise InputError(f"{source} is not valid UTF-8 (byte {exc.start}).") from exc
+
+
 def read_input(args: argparse.Namespace) -> tuple[str, Path]:
     """Return (markdown, base_dir) from the file, the clipboard, or stdin."""
     if args.file:
@@ -242,11 +426,14 @@ def read_input(args: argparse.Namespace) -> tuple[str, Path]:
             data = path.read_bytes()
         except OSError as exc:
             raise InputError(f"could not read {args.file}: {exc.strerror or exc}") from exc
-        text, base = data.decode("utf-8-sig"), path.resolve().parent
+        text, base = _decode(data, args.file), path.resolve().parent
     elif args.clip:
-        raise InputError("not implemented")
+        text = read_clipboard_text()
+        if text is None or not text.replace("\0", "").strip():
+            raise InputError("the clipboard has no text. Copy some Markdown first.")
+        base = Path.cwd()
     else:
-        text, base = sys.stdin.buffer.read().decode("utf-8-sig"), Path.cwd()
+        text, base = _decode(sys.stdin.buffer.read(), "stdin"), Path.cwd()
     text = text.replace("\0", "")
     if not text.strip():
         raise InputError("the input is empty. Give some Markdown.")
@@ -290,13 +477,17 @@ def main(argv: list[str]) -> int:
 
     try:
         md_text, base_dir = read_input(args)
-    except InputError as exc:
+    except (InputError, ClipboardError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    # The whole payload is built before the clipboard is opened, so a failed
+    # conversion leaves the clipboard as it was.
+    fragment, warnings = markdown_to_fragment(
+        md_text, breaks=args.breaks, base_dir=base_dir,
+        image_mode="embed" if args.output else "link", img_width=args.img_width)
+
     if args.output:
-        fragment, warnings = markdown_to_fragment(md_text, breaks=args.breaks, base_dir=base_dir,
-                                                  image_mode="embed", img_width=args.img_width)
         data = html_document(fragment).encode("utf-8")
         try:
             Path(args.output).write_bytes(data)
@@ -305,9 +496,18 @@ def main(argv: list[str]) -> int:
             return 1
         print(f"OK: wrote {len(md_text)} characters of Markdown as HTML to {args.output} "
               f"({len(data)} bytes).")
+    elif args.dry_run:
+        sys.stdout.flush()
+        sys.stdout.buffer.write(clipboard_payload(fragment, sys.platform))
+        sys.stdout.buffer.flush()
     else:
-        print("ERROR: not implemented", file=sys.stderr)
-        return 1
+        try:
+            size = write_clipboard(fragment, md_text)
+        except ClipboardError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        print(f"OK: copied {len(md_text)} characters of Markdown to the clipboard as HTML "
+              f"({size} bytes).")
 
     for w in warnings:
         print(w, file=sys.stderr)
