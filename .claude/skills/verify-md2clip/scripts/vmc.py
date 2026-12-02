@@ -298,7 +298,72 @@ def chk_cf_html(_, a):
         assert a.text in frag, f"fragment lacks {a.text!r}"
 
 
+def chk_backends(_, a):
+    """macOS and Linux backends, with subprocess.run and shutil.which replaced by recorders."""
+    import types
+    sys.dont_write_bytecode = True  # keep __pycache__ out of the repo
+    sys.path.insert(0, str(SCRIPT.parent))
+    import md2clip
+
+    calls = []
+
+    def fake_run(cmd, **kw):  # md2clip always runs tools in bytes mode
+        calls.append((list(cmd), kw))
+        return types.SimpleNamespace(returncode=0, stdout=b"clip text", stderr=b"")
+
+    tools = set()
+    md2clip.subprocess.run = fake_run
+    md2clip.shutil.which = lambda name: f"/usr/bin/{name}" if name in tools else None
+
+    def unhex(script, cls):
+        m = re.search(r"«data %s([0-9A-F]+)»" % cls, script)
+        assert m, f"no «data {cls}...» in the osascript script"
+        return bytes.fromhex(m.group(1)).decode("utf-8")
+
+    # macOS write: script through stdin, both formats, hex round trip, 2 MB still on stdin.
+    text = "# é ✓ \"q\""
+    for html in ("<p>é ✓ \"q\" مرحبا</p>", "x" * 2_000_000):
+        calls.clear()
+        md2clip._mac_write(html, text)
+        cmd, kw = calls[0]
+        assert cmd == ["osascript", "-"], f"osascript argv: {cmd}"
+        script = kw["input"].decode("utf-8")
+        assert unhex(script, "HTML") == html and unhex(script, "utf8") == text, "hex does not round-trip"
+    calls.clear()
+    assert md2clip._mac_read_text() == "clip text" and calls[0][0] == ["pbpaste"], f"mac read: {calls}"
+
+    # Linux: Wayland, then X11, then no tool.
+    os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+    tools.update({"wl-copy", "xclip"})
+    calls.clear()
+    md2clip._linux_write("<p>x</p>")
+    cmd, kw = calls[0]
+    assert cmd == ["wl-copy", "--type", "text/html"], f"wayland write: {cmd}"
+    calls.clear()
+    md2clip._linux_read_text()
+    assert calls[0][0] == ["wl-paste", "--no-newline"], f"wayland read: {calls[0][0]}"
+
+    del os.environ["WAYLAND_DISPLAY"]
+    calls.clear()
+    md2clip._linux_write("<p>x</p>")
+    cmd, kw = calls[0]
+    assert cmd == ["xclip", "-selection", "clipboard", "-t", "text/html"], f"x11 write: {cmd}"
+    assert kw.get("stdout") == subprocess.DEVNULL and kw.get("stderr") == subprocess.DEVNULL, \
+        "xclip output must not be captured (it keeps running)"
+    calls.clear()
+    md2clip._linux_read_text()
+    assert calls[0][0] == ["xclip", "-selection", "clipboard", "-o"], f"x11 read: {calls[0][0]}"
+
+    tools.clear()
+    try:
+        md2clip._linux_write("<p>x</p>")
+        raise AssertionError("no error without a clipboard tool")
+    except md2clip.ClipboardError as exc:
+        assert "wl-clipboard" in str(exc) and "xclip" in str(exc), f"message: {exc}"
+
+
 CHECKS = {
+    "backends": chk_backends,
     "cf-html": chk_cf_html,
     "img-link": chk_img_link,
     "img-embed": chk_img_embed,

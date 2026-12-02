@@ -23,8 +23,11 @@ import argparse
 import base64
 import html as htmllib
 import mimetypes
+import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import unquote
@@ -389,23 +392,95 @@ def _win_write(cf_html: bytes, plain_text: str) -> None:
         user32.CloseClipboard()
 
 
+def _run_tool(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(cmd, **kw)
+    except OSError as exc:
+        raise ClipboardError(f"could not run {cmd[0]}: {exc.strerror or exc}") from exc
+
+
+def _tool_failed(cmd: list[str], proc) -> ClipboardError:
+    err = (proc.stderr or b"").decode("utf-8", "replace").strip()
+    return ClipboardError(f"{cmd[0]} failed (exit {proc.returncode})" + (f": {err}" if err else ""))
+
+
+def _mac_write(html_doc: str, plain_text: str) -> None:
+    # Hex data literals need no escaping, and the script goes through stdin so a
+    # large payload never hits the argument-length limit.
+    script = ("set the clipboard to {«class HTML»:«data HTML"
+              + html_doc.encode("utf-8").hex().upper()
+              + "», «class utf8»:«data utf8"
+              + plain_text.encode("utf-8").hex().upper()
+              + "»}\n")
+    cmd = ["osascript", "-"]
+    proc = _run_tool(cmd, input=script.encode("utf-8"), capture_output=True)
+    if proc.returncode != 0:
+        raise _tool_failed(cmd, proc)
+
+
+def _mac_read_text() -> str | None:
+    cmd = ["pbpaste"]
+    proc = _run_tool(cmd, capture_output=True, env={**os.environ, "LANG": "en_US.UTF-8"})
+    if proc.returncode != 0:
+        raise _tool_failed(cmd, proc)
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def _linux_tool() -> str:
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+        return "wl"
+    if shutil.which("xclip"):
+        return "xclip"
+    raise ClipboardError("no clipboard tool found: install wl-clipboard (Wayland) or xclip (X11)")
+
+
+def _linux_write(html_doc: str) -> None:
+    if _linux_tool() == "wl":
+        cmd = ["wl-copy", "--type", "text/html"]
+    else:
+        cmd = ["xclip", "-selection", "clipboard", "-t", "text/html"]
+    # The tool keeps running in the background to serve the clipboard, so its
+    # output is not captured (a captured pipe would block until it exits).
+    proc = _run_tool(cmd, input=html_doc.encode("utf-8"),
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if proc.returncode != 0:
+        raise ClipboardError(f"{cmd[0]} failed (exit {proc.returncode})")
+
+
+def _linux_read_text() -> str | None:
+    if _linux_tool() == "wl":
+        cmd = ["wl-paste", "--no-newline"]
+    else:
+        cmd = ["xclip", "-selection", "clipboard", "-o"]
+    proc = _run_tool(cmd, capture_output=True)
+    if proc.returncode != 0:
+        return None  # both tools exit non-zero when the clipboard holds no text
+    return proc.stdout.decode("utf-8", "replace")
+
+
 def read_clipboard_text() -> str | None:
     """Return the clipboard's text, or None when it holds no text."""
     if sys.platform == "win32":
         return _win_read_text()
-    raise ClipboardError("not implemented")
+    if sys.platform == "darwin":
+        return _mac_read_text()
+    return _linux_read_text()
 
 
 def write_clipboard(fragment: str, plain_text: str) -> int:
     """Put the HTML fragment (and the Markdown as plain text) on the clipboard.
 
+    Linux gets the HTML only: wl-copy and xclip set one type per call.
     Returns the size in bytes of the HTML payload.
     """
     payload = clipboard_payload(fragment, sys.platform)
     if sys.platform == "win32":
         _win_write(payload, plain_text)
-        return len(payload)
-    raise ClipboardError("not implemented")
+    elif sys.platform == "darwin":
+        _mac_write(payload.decode("utf-8"), plain_text)
+    else:
+        _linux_write(payload.decode("utf-8"))
+    return len(payload)
 
 
 # ---------------------------------------------------------------------------
