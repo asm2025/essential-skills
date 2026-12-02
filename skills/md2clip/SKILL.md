@@ -64,9 +64,9 @@ Relay the `OK:` line, and each `WARNING:` line, to the user. Then tell them to p
 
 | Exit | Meaning |
 |---|---|
-| `0` | Done. `WARNING: image not found: <src>` lines may follow; the image keeps its original path. |
+| `0` | Done. `WARNING: image not found: <src>` or `WARNING: image not readable: <src>` lines may follow; the image keeps its original path. |
 | `1` | Input, image, or clipboard problem: the file is missing, the input is empty or not UTF-8, the clipboard has no text (`--clip`), the clipboard is busy (retry once), or no clipboard tool is installed (Linux). The message says which. |
-| `2` | Bad option combination: a file and `--clip`, or `--dry-run` and `-o`. |
+| `2` | Bad options: a file and `--clip`, `--dry-run` and `-o`, a negative `--img-width`, or `-o` naming the input file. |
 
 `--dry-run` prints the clipboard payload instead of writing it (CF_HTML on Windows, an HTML document elsewhere). It is for testing.
 
@@ -78,7 +78,7 @@ Relay the `OK:` line, and each `WARNING:` line, to the user. Then tell them to p
 
 ## Supported Markdown
 
-CommonMark plus tables (with `:--`/`:-:`/`--:` alignment), `~~strikethrough~~`, bare URLs as links, task lists (`- [x]` renders as ☑, `- [ ]` as ☐, because rich-text apps drop real checkboxes), and raw HTML. Nested lists work with 2-space or 4-space indents.
+CommonMark plus tables (with `:--`/`:-:`/`--:` alignment), `~~strikethrough~~`, bare URLs with a scheme (`https://...`) as links (file names such as `notes.md` stay text), task lists (`- [x]` renders as ☑, `- [ ]` as ☐, because rich-text apps drop real checkboxes), and raw HTML. Nested lists work with 2-space or 4-space indents.
 
 ## Dependencies
 

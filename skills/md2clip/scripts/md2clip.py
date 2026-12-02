@@ -143,6 +143,9 @@ def render_markdown(md_text: str, breaks: bool) -> str:
     md = (MarkdownIt("commonmark", {"breaks": breaks, "linkify": True, "html": True})
           .enable(["table", "strikethrough", "linkify"])
           .use(tasklists_plugin))
+    # Link only text with a scheme (https://, mailto:): fuzzy matching would turn
+    # file names such as SKILL.md or setup.py into web links (.md and .py are TLDs).
+    md.linkify.set({"fuzzy_link": False})
     default_validate = md.validateLink
     # markdown-it rejects file: URLs by default; local image links use them.
     md.validateLink = lambda url: url.strip().lower().startswith("file:") or default_validate(url)
@@ -156,6 +159,9 @@ _IMG_TAG = re.compile(r"<img\b%s>" % _ATTRS, re.IGNORECASE)
 _SRC_ATTR = re.compile(r"""(\ssrc\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""", re.IGNORECASE)
 _URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+# Fixed types for common images: on Windows, mimetypes reads the registry, which varies by machine.
+_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+                ".webp": "image/webp", ".svg": "image/svg+xml", ".bmp": "image/bmp"}
 
 
 def _exif_orientation(app1: bytes) -> int:
@@ -261,8 +267,14 @@ def rewrite_images(html: str, base_dir: Path, mode: str, img_width: int) -> tupl
             warnings.append(f"WARNING: image not found: {shown}")
             return tag
         if mode == "embed":
-            mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            new_src = f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                warnings.append(f"WARNING: image not readable: {shown} ({exc.strerror or exc})")
+                return tag
+            mime = (_IMAGE_TYPES.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0]
+                    or "application/octet-stream")
+            new_src = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
         else:
             new_src = path.resolve().as_uri()
         tag = tag[:sm.start(2)] + '"' + htmllib.escape(new_src) + '"' + tag[sm.end(2):]
@@ -610,6 +622,16 @@ def read_input(args: argparse.Namespace) -> tuple[str, Path]:
 
 
 # ---------------------------------------------------------------------------
+def _same_path(a: str, b: str) -> bool:
+    """True when two paths name the same file (case-insensitively on Windows)."""
+    try:
+        if os.path.exists(a) and os.path.exists(b):
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         prog="md2clip", description="Convert Markdown to styled HTML on the clipboard or in a file.")
@@ -628,6 +650,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         raise UsageError("--dry-run and --output cannot be combined")
     if args.img_width < 0:
         raise UsageError("--img-width must be 0 or more")
+    if args.output and args.file and args.file != "-" and _same_path(args.file, args.output):
+        raise UsageError("--output is the input file; give a different path")
     return args
 
 

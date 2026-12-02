@@ -23,6 +23,8 @@ across two lines.
 
 This is ~~struck~~ text with a link to https://example.com in it.
 
+Edit SKILL.md and setup.py before the release.
+
 - [x] done
 - [ ] todo
 

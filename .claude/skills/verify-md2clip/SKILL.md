@@ -34,13 +34,14 @@ Use `"$PY"` for everything after `setup`. Never write inputs or outputs inside t
 | `nested-list` | `-o` of `basic.md` | 2-space nested lists nest |
 | `table-style` | same | table attributes, header color, kept `:-:` alignment, striping of the 2nd body row only |
 | `checkboxes` | same | `☑ done`, `☐ todo`, no `<input>` |
-| `extras` | same | strikethrough, bare URL link, raw HTML, non-ASCII text, Calibri |
+| `extras` | same | strikethrough, bare URL link, file names (`SKILL.md`, `setup.py`) left as text, raw HTML, non-ASCII text, Calibri |
 | `no-breaks` / `breaks` | without / with `--breaks` | single line breaks |
 | `no-cr` | CRLF input | no carriage return reaches the HTML |
 | `img-embed` | `-o` of `images.md` | local PNG, JPEG, GIF embedded as `data:` URLs |
 | `img-warn` | the `run` evidence `.txt` of that `-o` | exactly `WARNING: image not found: shots/missing.png` and `... shots/missing one.png` (decoded), exit 0 |
 | `img-extra` | `--dry-run` of `images.md` | truncated GIF/PNG headers keep the image unsized (no crash), single-quoted and unquoted raw `src` rewritten, `width=` inside alt text does not block the cap, EXIF-rotated JPEG sized upright (720x1280), raw `<a title="x>y">` intact, single-quoted table `style` merged |
 | `img-file-url` | `-o` of `images-abs.md` | an absolute native path and a `file:///` URL both embedded |
+| `img-unreadable` | no file (run after `fixture`) | an image that exists but cannot be read gives `WARNING: image not readable`, keeps its `src`, and the other images still embed |
 | `no-width` | `-o --img-width 0` of `images.md` | only the raw `width="100"` remains |
 | `img-link` | `--dry-run` of `images.md` | `file:///` links, 720-wide caps (heights 405 and 360), small image unsized, encoded and angle-bracket paths agree, remote and missing srcs untouched, raw `<img width>` kept |
 | `cf-html` (`--text "é — ✓ 😀 مرحبا"`) | `--dry-run` stdout or a `clip-dump` `.cfhtml` | Windows CF_HTML offsets land on their markers, UTF-8 fragment intact |
@@ -56,7 +57,7 @@ Typical runs:
 
 The `-X utf8=0` run proves stdin is read as UTF-8 even when Python's default encoding is not.
 
-Negative paths: empty stdin (`run` without `--stdin`) exits 1; `basic.md --clip` exits 2. `-` as the file reads stdin.
+Negative paths: empty stdin (`run` without `--stdin`) exits 1; `basic.md --clip` exits 2; `basic.md -o basic.md` (also with different letter case on Windows) exits 2 and leaves `basic.md` unchanged. `-` as the file reads stdin.
 
 PowerShell stdin: a UTF-8 `.ps1` with a BOM that sets `$OutputEncoding = [Text.UTF8Encoding]::new($false)` and pipes a here-string with `Café ✓ مرحبا` to `md2clip.py -o`, run with both `powershell.exe` (5.1) and `pwsh` (7), keeps the text. Without the `$OutputEncoding` line, 5.1 turns it into `?`.
 

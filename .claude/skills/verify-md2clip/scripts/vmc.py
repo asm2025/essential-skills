@@ -212,8 +212,10 @@ def chk_checkboxes(html, a):
 
 def chk_extras(html, a):
     for needle in ("<s>struck</s>", '<a href="https://example.com"', '<span style="color:red">raw</span>',
-                   NON_ASCII, "Calibri"):
+                   NON_ASCII, "Calibri", "Edit SKILL.md and setup.py before"):
         assert needle in html, f"missing {needle!r}"
+    for name in ("SKILL.md", "setup.py"):
+        assert f'href="http://{name}"' not in html, f"file name {name} became a web link"
 
 
 def chk_no_breaks(html, a):
@@ -301,6 +303,31 @@ def chk_img_extra(html, a):
 def chk_img_file_url(html, a):
     srcs = [_src(t) for t in re.findall(r"<img\b[^>]*>", html)]
     assert len(srcs) == 2 and all(s.startswith("data:image/png;base64,") for s in srcs), f"srcs: {srcs}"
+
+def chk_img_unreadable(_, a):
+    """An image that exists but cannot be read gives a warning in embed mode, not a crash."""
+    sys.dont_write_bytecode = True  # keep __pycache__ out of the repo
+    sys.path.insert(0, str(SCRIPT.parent))
+    import md2clip
+
+    work = Path(a.run) / "work"
+    real = Path.read_bytes
+
+    def locked(self):
+        if self.name == "wide.png":
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    Path.read_bytes = locked
+    try:
+        html, warnings = md2clip.rewrite_images(
+            '<img src="shots/wide.png" alt="w"><img src="shots/small.jpg" alt="s">', work, "embed", 720)
+    finally:
+        Path.read_bytes = real
+    assert warnings == ["WARNING: image not readable: shots/wide.png (Permission denied)"], f"warnings: {warnings}"
+    assert '<img src="shots/wide.png" alt="w">' in html, f"unreadable src changed: {html}"
+    assert 'src="data:image/jpeg;base64,' in html, f"readable image not embedded: {html}"
+
 
 def chk_no_width(html, a):
     widths = [_attr(t, "width") for t in re.findall(r"<img\b[^>]*>", html)]
@@ -402,6 +429,7 @@ def chk_backends(_, a):
 CHECKS = {
     "img-extra": chk_img_extra,
     "img-file-url": chk_img_file_url,
+    "img-unreadable": chk_img_unreadable,
     "backends": chk_backends,
     "cf-html": chk_cf_html,
     "img-link": chk_img_link,
