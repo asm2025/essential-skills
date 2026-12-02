@@ -20,9 +20,14 @@ Exit codes: 0 success, 1 input/image/clipboard error, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import base64
+import html as htmllib
+import mimetypes
 import re
+import struct
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 from mdit_py_plugins.tasklists import tasklists_plugin
@@ -120,11 +125,103 @@ def render_markdown(md_text: str, breaks: bool) -> str:
     return md.render(md_text)
 
 
+# ---------------------------------------------------------------------------
+# Images
+# ---------------------------------------------------------------------------
+_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_SRC_ATTR = re.compile(r'(\ssrc=")([^"]*)(")', re.IGNORECASE)
+_URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def image_size(path: Path) -> tuple[int, int] | None:
+    """Return (width, height) of a PNG, GIF, or JPEG from its header, else None."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(26)
+            if head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+                return struct.unpack(">II", head[16:24])
+            if head[:6] in (b"GIF87a", b"GIF89a"):
+                return struct.unpack("<HH", head[6:10])
+            if head[:2] != b"\xff\xd8":
+                return None
+            f.seek(2)
+            while True:
+                byte = f.read(1)
+                while byte and byte != b"\xff":
+                    byte = f.read(1)
+                while byte == b"\xff":
+                    byte = f.read(1)
+                if not byte:
+                    return None
+                marker = byte[0]
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                    continue  # markers without a length
+                seg = f.read(2)
+                if len(seg) < 2:
+                    return None
+                length = struct.unpack(">H", seg)[0]
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                    data = f.read(5)
+                    if len(data) < 5:
+                        return None
+                    h, w = struct.unpack(">HH", data[1:5])
+                    return w, h
+                f.seek(length - 2, 1)
+    except OSError:
+        return None
+
+
+def _local_path(src: str, base_dir: Path) -> Path | None:
+    """Return the local file an <img> src points at, or None for URLs."""
+    raw = unquote(htmllib.unescape(src))
+    if not raw or (_URL_SCHEME.match(raw) and not _DRIVE.match(raw)):
+        return None
+    path = Path(raw)
+    return path if path.is_absolute() or _DRIVE.match(raw) else base_dir / path
+
+
+def rewrite_images(html: str, base_dir: Path, mode: str, img_width: int) -> tuple[str, list[str]]:
+    """Point local <img> sources at file:/// URLs (mode "link") or embed them (mode "embed").
+
+    Large local images get width/height attributes capping them at img_width pixels,
+    unless the tag already sets a size. Returns (html, warnings).
+    """
+    warnings: list[str] = []
+
+    def repl(m: re.Match) -> str:
+        tag = m.group(0)
+        sm = _SRC_ATTR.search(tag)
+        if not sm:
+            return tag
+        path = _local_path(sm.group(2), base_dir)
+        if path is None:
+            return tag
+        if not path.is_file():
+            warnings.append(f"WARNING: image not found: {htmllib.unescape(sm.group(2))}")
+            return tag
+        if mode == "embed":
+            mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            new_src = f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+        else:
+            new_src = path.resolve().as_uri()
+        tag = tag[:sm.start(2)] + htmllib.escape(new_src) + tag[sm.end(2):]
+        if img_width > 0 and not re.search(r"\s(width|height)=", tag, re.IGNORECASE):
+            size = image_size(path)
+            if size and size[0] > img_width:
+                w, h = size
+                attrs = f' width="{img_width}" height="{round(h * img_width / w)}"'
+                tag = re.sub(r"\s*/?>$", lambda e: attrs + e.group(0), tag, count=1)
+        return tag
+
+    return _IMG_TAG.sub(repl, html), warnings
+
+
 def markdown_to_fragment(md_text: str, *, breaks: bool, base_dir: Path, image_mode: str,
                          img_width: int) -> tuple[str, list[str]]:
     """Convert Markdown to a styled HTML fragment. Returns (fragment, warnings)."""
     html = style_html(render_markdown(md_text, breaks))
-    warnings: list[str] = []
+    html, warnings = rewrite_images(html, base_dir, image_mode, img_width)
     return f'<div style="{FONT}">\n{html}</div>\n', warnings
 
 

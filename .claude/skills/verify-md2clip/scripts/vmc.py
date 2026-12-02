@@ -157,7 +157,7 @@ def cmd_run(a):
               + f"cwd: {posix(REPO)}\nexit: {p.returncode}\n"
               + "--- stdout ---\n" + (f"(saved to {a.stdout_file})\n" if a.stdout_file else out)
               + "--- stderr ---\n" + err)
-    (ev / f"{a.name}.txt").write_text(record, encoding="utf-8")
+    (ev / f"{a.name}.txt").write_text(record, encoding="utf-8", newline="\n")
     print(record)
     sys.exit(p.returncode)
 
@@ -224,8 +224,56 @@ def chk_breaks(html, a):
 def chk_no_cr(html, a):
     assert "\r" not in html, "a carriage return is in the output"
 
+def _img(html, needle):
+    tags = [t for t in re.findall(r"<img\b[^>]*>", html) if needle in t]
+    assert tags, f"no <img> containing {needle!r}"
+    return tags
+
+def _attr(tag, name):
+    m = re.search(r'\s%s="([^"]*)"' % name, tag)
+    return m.group(1) if m else None
+
+def chk_img_link(html, a):
+    wide = [t for t in _img(html, "wide.png") if _attr(t, "alt") == "w"][0]
+    gif = _img(html, "anim.gif")[0]
+    small = _img(html, "small.jpg")[0]
+    for tag, h in ((wide, "405"), (gif, "360")):
+        assert _attr(tag, "src").startswith("file:///"), f"not a file:/// src: {tag}"
+        assert _attr(tag, "width") == "720" and _attr(tag, "height") == h, f"size wrong: {tag}"
+    assert _attr(small, "src").startswith("file:///") and _attr(small, "width") is None, f"small wrong: {small}"
+    shots = [t for t in re.findall(r"<img\b[^>]*>", html) if _attr(t, "alt") in ("sp", "enc")]
+    assert len(shots) == 2, f"expected 2 'my shot' images, got {len(shots)}"
+    srcs = {_attr(t, "src") for t in shots}
+    assert len(srcs) == 1 and "my%20shot%20%C3%A9.png" in next(iter(srcs)), f"'my shot' srcs: {srcs}"
+    assert _attr(shots[0], "src").startswith("file:///"), "'my shot' not file:///"
+    assert _attr(_img(html, "example.com")[0], "src") == "https://example.com/x.png", "remote src changed"
+    assert _attr(_img(html, "missing.png")[0], "src") == "shots/missing.png", "missing src changed"
+    raw = [t for t in re.findall(r"<img\b[^>]*>", html) if _attr(t, "width") == "100"]
+    assert raw and _attr(raw[0], "height") is None, f"raw <img> width changed or height added: {raw}"
+    assert _attr(raw[0], "src").startswith("file:///"), "raw <img> src not rewritten"
+
+def chk_img_embed(html, a):
+    srcs = [_attr(t, "src") for t in re.findall(r"<img\b[^>]*>", html)]
+    for prefix in ("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/gif;base64,"):
+        assert any(s.startswith(prefix) for s in srcs), f"no src starting {prefix}"
+    assert not any(s.startswith("file:") for s in srcs), "a file: src in embed mode"
+
+def chk_img_warn(text, a):
+    exit_line = re.search(r"^exit: (\d+)\s*$", text, re.M)
+    assert exit_line and exit_line.group(1) == "0", "exit code is not 0"
+    err = text.split("--- stderr ---", 1)[1]
+    warns = [w.strip() for w in re.findall(r"WARNING: image not found: (.*)", err)]
+    assert warns == ["shots/missing.png"], f"warnings: {warns}"
+
+def chk_no_width(html, a):
+    widths = [_attr(t, "width") for t in re.findall(r"<img\b[^>]*>", html)]
+    assert [w for w in widths if w] == ["100"], f"widths: {widths}"
 
 CHECKS = {
+    "img-link": chk_img_link,
+    "img-embed": chk_img_embed,
+    "img-warn": chk_img_warn,
+    "no-width": chk_no_width,
     "nested-list": chk_nested_list,
     "table-style": chk_table_style,
     "checkboxes": chk_checkboxes,
@@ -235,7 +283,6 @@ CHECKS = {
     "no-cr": chk_no_cr,
 }
 
-
 def cmd_check(a):
     fn = CHECKS[a.name]
     try:
@@ -244,7 +291,6 @@ def cmd_check(a):
         print(f"FAIL {a.name}: {exc}")
         sys.exit(1)
     print(f"PASS {a.name}")
-
 
 # --------------------------------------------------------------------------- cleanup
 
@@ -258,7 +304,6 @@ def cmd_cleanup(a):
     if a.venv:
         shutil.rmtree(root / "venv", ignore_errors=True)
         print(f"deleted {posix(root / 'venv')}")
-
 
 # --------------------------------------------------------------------------- main
 
@@ -299,7 +344,6 @@ def main():
 
     a = ap.parse_args()
     a.func(a)
-
 
 if __name__ == "__main__":
     main()
