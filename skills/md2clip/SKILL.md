@@ -19,7 +19,9 @@ description: Converts Markdown to styled HTML and copies it to the clipboard, re
 | says they copied the text | the clipboard | `md2clip.py --clip` |
 | said neither | your own answer, or the part of it they pointed at | stdin, from a quoted heredoc |
 
-For your own answer, pass the Markdown exactly as you wrote it, through a heredoc with a quoted delimiter so the shell leaves `$`, backticks, and backslashes alone:
+For your own answer, pass the Markdown exactly as you wrote it on stdin, quoted so the shell leaves `$`, backticks, and backslashes alone. Stdin keeps the user's clipboard intact until the result lands on it, and needs no temp file.
+
+Bash, zsh, Git Bash: a heredoc with a quoted delimiter.
 
 ```bash
 python <skill-dir>/scripts/md2clip.py <<'MD'
@@ -31,7 +33,20 @@ python <skill-dir>/scripts/md2clip.py <<'MD'
 MD
 ```
 
-Stdin keeps the user's clipboard intact until the result lands on it, and needs no temp file.
+PowerShell: a single-quoted here-string, with the closing `'@` at the start of its line. Set `$OutputEncoding` first: Windows PowerShell 5.1 otherwise pipes non-ASCII text as `?` (PowerShell 7 already uses UTF-8, and the line is harmless there).
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+@'
+## Summary
+
+| Item | Status |
+|---|---|
+| Build | Done |
+'@ | python <skill-dir>/scripts/md2clip.py
+```
+
+`-` as the file also means stdin.
 
 ### 2  Pick the destination
 
@@ -57,8 +72,9 @@ Relay the `OK:` line, and each `WARNING:` line, to the user. Then tell them to p
 
 ## Images
 
-- **Clipboard:** a local image path becomes an absolute `file:///` link, resolved against the Markdown file's folder (the current folder for stdin and `--clip`). Outlook and Word fetch and embed linked images when the HTML is pasted. Web image URLs stay as they are and are fetched the same way.
+- **Clipboard:** a local image (a relative or absolute path, or a `file:///` URL; in Markdown or in a raw `<img>` tag) becomes an absolute `file:///` link, resolved against the Markdown file's folder (the current folder for stdin and `--clip`). Outlook and Word fetch and embed linked images when the HTML is pasted. Web image URLs stay as they are and are fetched the same way.
 - **File (`-o`):** local images are embedded in the HTML, so the file can be moved or attached on its own. Web image URLs stay links.
+- **Size:** PNG, JPEG (upright, following its EXIF rotation), and GIF images wider than `--img-width` get a width and height. An image whose `<img>` tag already sets a size, or whose header cannot be read, keeps its own size.
 
 ## Supported Markdown
 

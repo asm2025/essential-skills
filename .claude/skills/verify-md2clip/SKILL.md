@@ -21,7 +21,7 @@ eval "$(python "$VMC" setup | sed 's/^/export /')"   # sets PY and RUN
 
 - `setup` creates `<tempdir>/verify-md2clip/venv` once (installs `skills/md2clip/requirements.txt` plus Pillow for the fixture images) and a fresh `RUN` with `work/` and `evidence/`.
 - `doctor` must exit 0. A `FAIL` line means fix the environment first.
-- `fixture` copies `fixtures/*.md` into `$RUN/work/` (forced to LF), adds `basic-crlf.md`, the images under `shots/` (`wide.png` 1600x900, `small.jpg` 300x200, `anim.gif` 1000x500, `my shot é.png` 800x400), and `images-abs.md` (an absolute native path).
+- `fixture` copies `fixtures/*.md` into `$RUN/work/` (forced to LF), adds `basic-crlf.md`, the images under `shots/` (`wide.png` 1600x900, `small.jpg` 300x200, `anim.gif` 1000x500, `my shot é.png` 800x400, `portrait.jpg` stored 1600x900 with EXIF rotation, and truncated `trunc.gif`/`trunc.png`), and `images-abs.md` (an absolute native path and a `file:///` URL).
 
 Use `"$PY"` for everything after `setup`. Never write inputs or outputs inside the repo.
 
@@ -38,7 +38,9 @@ Use `"$PY"` for everything after `setup`. Never write inputs or outputs inside t
 | `no-breaks` / `breaks` | without / with `--breaks` | single line breaks |
 | `no-cr` | CRLF input | no carriage return reaches the HTML |
 | `img-embed` | `-o` of `images.md` | local PNG, JPEG, GIF embedded as `data:` URLs |
-| `img-warn` | the `run` evidence `.txt` of that `-o` | one `WARNING: image not found: shots/missing.png`, exit 0 |
+| `img-warn` | the `run` evidence `.txt` of that `-o` | exactly `WARNING: image not found: shots/missing.png` and `... shots/missing one.png` (decoded), exit 0 |
+| `img-extra` | `--dry-run` of `images.md` | truncated GIF/PNG headers keep the image unsized (no crash), single-quoted and unquoted raw `src` rewritten, `width=` inside alt text does not block the cap, EXIF-rotated JPEG sized upright (720x1280), raw `<a title="x>y">` intact, single-quoted table `style` merged |
+| `img-file-url` | `-o` of `images-abs.md` | an absolute native path and a `file:///` URL both embedded |
 | `no-width` | `-o --img-width 0` of `images.md` | only the raw `width="100"` remains |
 | `img-link` | `--dry-run` of `images.md` | `file:///` links, 720-wide caps (heights 405 and 360), small image unsized, encoded and angle-bracket paths agree, remote and missing srcs untouched, raw `<img width>` kept |
 | `cf-html` (`--text "é — ✓ 😀 مرحبا"`) | `--dry-run` stdout or a `clip-dump` `.cfhtml` | Windows CF_HTML offsets land on their markers, UTF-8 fragment intact |
@@ -54,7 +56,9 @@ Typical runs:
 
 The `-X utf8=0` run proves stdin is read as UTF-8 even when Python's default encoding is not.
 
-Negative paths: empty stdin (`run` without `--stdin`) exits 1; `basic.md --clip` exits 2.
+Negative paths: empty stdin (`run` without `--stdin`) exits 1; `basic.md --clip` exits 2. `-` as the file reads stdin.
+
+PowerShell stdin: a UTF-8 `.ps1` with a BOM that sets `$OutputEncoding = [Text.UTF8Encoding]::new($false)` and pipes a here-string with `Café ✓ مرحبا` to `md2clip.py -o`, run with both `powershell.exe` (5.1) and `pwsh` (7), keeps the text. Without the `$OutputEncoding` line, 5.1 turns it into `?`.
 
 ## Windows clipboard round trip
 
@@ -65,7 +69,7 @@ The harness has its own `ctypes` reader and writer. Save the user's clipboard te
 "$PY" "$VMC" run --run "$RUN" --name clip-file -- "$PY" $M "$RUN/work/basic.md"
 "$PY" "$VMC" clip-dump --run "$RUN" --name after-file      # evidence/after-file.cfhtml and .txt
 "$PY" "$VMC" check --run "$RUN" --name cf-html --file "$RUN/evidence/after-file.cfhtml" --text "é — ✓ 😀 مرحبا"
-cmp "$RUN/evidence/after-file.txt" "$RUN/work/basic.md"      # the plain-text fallback is the Markdown
+cmp "$RUN/evidence/after-file.txt" "$RUN/work/basic-crlf.md"  # the plain-text fallback is the Markdown, CRLF
 "$PY" "$VMC" clip-set-text --run "$RUN" --text-file "$RUN/work/basic-crlf.md" --nul
 "$PY" "$VMC" run --run "$RUN" --name clip-clip -- "$PY" $M --clip --breaks
 "$PY" "$VMC" clip-dump --run "$RUN" --name after-clip      # then cf-html, breaks, no-cr, extras on it

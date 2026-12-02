@@ -30,7 +30,8 @@ import struct
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 try:
     import linkify_it  # noqa: F401  (markdown-it-py's linkify option needs it at render time)
@@ -71,9 +72,13 @@ STYLES = {
 ALT_ROW_BG = "background-color: #DEEAF6;"   # applied to every 2nd body row
 TABLE_ATTRS = ' border="1" cellspacing="0" cellpadding="6"'
 
-_OPEN_TAG = re.compile(r"<(%s)(\s[^>]*)?>" % "|".join(STYLES), re.IGNORECASE)
-_STYLE_ATTR = re.compile(r'\sstyle="([^"]*)"', re.IGNORECASE)
-_CHECKBOX = re.compile(r"<input\b[^>]*\btype=\"checkbox\"[^>]*>\s?", re.IGNORECASE)
+# A tag's attributes, where quoted values may contain ">".
+_ATTRS = r"""(\s(?:[^'">]|"[^"]*"|'[^']*')*)?"""
+_OPEN_TAG = re.compile(r"<(%s)%s>" % ("|".join(STYLES), _ATTRS), re.IGNORECASE)
+_TD_TAG = re.compile(r"<td%s>" % _ATTRS, re.IGNORECASE)
+_STYLE_ATTR = re.compile(r"""\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+_INPUT_TAG = re.compile(r"<input\b%s>\s?" % _ATTRS, re.IGNORECASE)
+_QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
 
 
 class UsageError(Exception):
@@ -89,7 +94,8 @@ def _merge_style(attrs: str, style: str) -> str:
     attrs = attrs or ""
     m = _STYLE_ATTR.search(attrs)
     if m:
-        existing = m.group(1).strip()
+        existing = (m.group(1) if m.group(1) is not None else m.group(2)).strip()
+        existing = existing.replace('"', "'")  # it moves into a double-quoted value
         if existing and not existing.endswith(";"):
             existing += ";"
         return attrs[:m.start()] + f' style="{style} {existing}"' + attrs[m.end():]
@@ -103,20 +109,23 @@ def _stripe_tbody(match: re.Match) -> str:
     for chunk in rows:
         if chunk.startswith("<tr"):
             if idx % 2 == 1:
-                chunk = re.sub(r"<td(\s[^>]*)?>",
-                               lambda m: f"<td{_merge_style(m.group(1), ALT_ROW_BG)}>", chunk)
+                chunk = _TD_TAG.sub(lambda m: f"<td{_merge_style(m.group(1), ALT_ROW_BG)}>", chunk)
             idx += 1
         out.append(chunk)
     return "".join(out)
 
 
 def _checkbox(m: re.Match) -> str:
-    return "☑ " if re.search(r"\bchecked\b", m.group(0), re.IGNORECASE) else "☐ "
+    """Replace a checkbox <input> (which rich-text apps drop) with ☑ or ☐."""
+    attrs = m.group(1) or ""
+    if not re.search(r"""\stype\s*=\s*["']?checkbox\b""", attrs, re.IGNORECASE):
+        return m.group(0)
+    return "☑ " if re.search(r"\schecked\b", _QUOTED.sub("", attrs), re.IGNORECASE) else "☐ "
 
 
 def style_html(html: str) -> str:
     """Apply Outlook-friendly inline styles to rendered HTML."""
-    html = _CHECKBOX.sub(_checkbox, html)
+    html = _INPUT_TAG.sub(_checkbox, html)
     html = re.sub(r"<tbody>.*?</tbody>", _stripe_tbody, html, flags=re.DOTALL | re.IGNORECASE)
 
     def repl(m: re.Match) -> str:
@@ -134,30 +143,59 @@ def render_markdown(md_text: str, breaks: bool) -> str:
     md = (MarkdownIt("commonmark", {"breaks": breaks, "linkify": True, "html": True})
           .enable(["table", "strikethrough", "linkify"])
           .use(tasklists_plugin))
+    default_validate = md.validateLink
+    # markdown-it rejects file: URLs by default; local image links use them.
+    md.validateLink = lambda url: url.strip().lower().startswith("file:") or default_validate(url)
     return md.render(md_text)
 
 
 # ---------------------------------------------------------------------------
 # Images
 # ---------------------------------------------------------------------------
-_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
-_SRC_ATTR = re.compile(r'(\ssrc=")([^"]*)(")', re.IGNORECASE)
+_IMG_TAG = re.compile(r"<img\b%s>" % _ATTRS, re.IGNORECASE)
+_SRC_ATTR = re.compile(r"""(\ssrc\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""", re.IGNORECASE)
 _URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
+def _exif_orientation(app1: bytes) -> int:
+    """Return the EXIF Orientation (1-8) from a JPEG APP1 segment body, or 1."""
+    if not app1.startswith(b"Exif\0\0"):
+        return 1
+    tiff = app1[6:]
+    order = {b"II": "<", b"MM": ">"}.get(tiff[:2])
+    if not order or len(tiff) < 8:
+        return 1
+    ifd = struct.unpack(order + "I", tiff[4:8])[0]
+    if ifd + 2 > len(tiff):
+        return 1
+    count = struct.unpack(order + "H", tiff[ifd:ifd + 2])[0]
+    for i in range(count):
+        entry = tiff[ifd + 2 + 12 * i:ifd + 14 + 12 * i]
+        if len(entry) < 12:
+            break
+        if struct.unpack(order + "H", entry[:2])[0] == 0x0112:
+            return struct.unpack(order + "H", entry[8:10])[0]
+    return 1
+
+
 def image_size(path: Path) -> tuple[int, int] | None:
-    """Return (width, height) of a PNG, GIF, or JPEG from its header, else None."""
+    """Return the displayed (width, height) of a PNG, GIF, or JPEG from its header, else None.
+
+    JPEG sizes honor the EXIF orientation, so a rotated phone photo reports its upright size.
+    Sizing is best effort: a short or damaged header gives None.
+    """
     try:
         with open(path, "rb") as f:
             head = f.read(26)
-            if head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+            if head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR" and len(head) >= 24:
                 return struct.unpack(">II", head[16:24])
-            if head[:6] in (b"GIF87a", b"GIF89a"):
+            if head[:6] in (b"GIF87a", b"GIF89a") and len(head) >= 10:
                 return struct.unpack("<HH", head[6:10])
             if head[:2] != b"\xff\xd8":
                 return None
             f.seek(2)
+            orientation = 1
             while True:
                 byte = f.read(1)
                 while byte and byte != b"\xff":
@@ -173,24 +211,34 @@ def image_size(path: Path) -> tuple[int, int] | None:
                 if len(seg) < 2:
                     return None
                 length = struct.unpack(">H", seg)[0]
+                if length < 2:
+                    return None
                 if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
                     data = f.read(5)
                     if len(data) < 5:
                         return None
                     h, w = struct.unpack(">HH", data[1:5])
-                    return w, h
-                f.seek(length - 2, 1)
-    except OSError:
+                    return (h, w) if 5 <= orientation <= 8 else (w, h)
+                if marker == 0xE1 and orientation == 1:
+                    body = f.read(length - 2)
+                    orientation = _exif_orientation(body)
+                else:
+                    f.seek(length - 2, 1)
+    except (OSError, struct.error):
         return None
 
 
-def _local_path(src: str, base_dir: Path) -> Path | None:
-    """Return the local file an <img> src points at, or None for URLs."""
-    raw = unquote(htmllib.unescape(src))
+def _local_path(src: str, base_dir: Path) -> tuple[Path | None, str]:
+    """Return (the local file an <img> src points at or None for web URLs, the path as text)."""
+    unescaped = htmllib.unescape(src)
+    if unescaped.lower().startswith("file:"):
+        raw = url2pathname(urlparse(unescaped).path)
+        return Path(raw), raw
+    raw = unquote(unescaped)
     if not raw or (_URL_SCHEME.match(raw) and not _DRIVE.match(raw)):
-        return None
+        return None, raw
     path = Path(raw)
-    return path if path.is_absolute() or _DRIVE.match(raw) else base_dir / path
+    return (path if path.is_absolute() or _DRIVE.match(raw) else base_dir / path), raw
 
 
 def rewrite_images(html: str, base_dir: Path, mode: str, img_width: int) -> tuple[str, list[str]]:
@@ -206,19 +254,20 @@ def rewrite_images(html: str, base_dir: Path, mode: str, img_width: int) -> tupl
         sm = _SRC_ATTR.search(tag)
         if not sm:
             return tag
-        path = _local_path(sm.group(2), base_dir)
+        path, shown = _local_path(sm.group(2).strip("\"'"), base_dir)
         if path is None:
             return tag
         if not path.is_file():
-            warnings.append(f"WARNING: image not found: {htmllib.unescape(sm.group(2))}")
+            warnings.append(f"WARNING: image not found: {shown}")
             return tag
         if mode == "embed":
             mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             new_src = f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
         else:
             new_src = path.resolve().as_uri()
-        tag = tag[:sm.start(2)] + htmllib.escape(new_src) + tag[sm.end(2):]
-        if img_width > 0 and not re.search(r"\s(width|height)=", tag, re.IGNORECASE):
+        tag = tag[:sm.start(2)] + '"' + htmllib.escape(new_src) + '"' + tag[sm.end(2):]
+        has_size = re.search(r"\s(width|height)\s*=", _QUOTED.sub('""', tag), re.IGNORECASE)
+        if img_width > 0 and not has_size:
             size = image_size(path)
             if size and size[0] > img_width:
                 w, h = size
@@ -335,18 +384,23 @@ def _win_api():
         (kernel32.GlobalLock, [ctypes.c_void_p], ctypes.c_void_p),
         (kernel32.GlobalUnlock, [ctypes.c_void_p], wintypes.BOOL),
         (kernel32.GlobalSize, [ctypes.c_void_p], ctypes.c_size_t),
+        (user32.CreateWindowExW, [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID],
+         wintypes.HWND),
+        (user32.DestroyWindow, [wintypes.HWND], wintypes.BOOL),
     ]
     for fn, argtypes, restype in sigs:
         fn.argtypes, fn.restype = argtypes, restype
     return ctypes, user32, kernel32
 
 
-def _win_open(user32, retries: int = 10, delay: float = 0.1) -> None:
+def _win_open(user32, owner=None, retries: int = 10, delay: float = 0.1) -> None:
     """Open the clipboard, retrying while another app holds it."""
     import time
 
     for attempt in range(retries):
-        if user32.OpenClipboard(None):
+        if user32.OpenClipboard(owner):
             return
         if attempt < retries - 1:
             time.sleep(delay)
@@ -378,27 +432,58 @@ def _win_write(cf_html: bytes, plain_text: str) -> None:
     html_format = user32.RegisterClipboardFormatW("HTML Format")
     if not html_format:
         raise ClipboardError("could not register the HTML clipboard format")
-    items = [(html_format, cf_html + b"\0"),
-             (CF_UNICODETEXT, plain_text.encode("utf-16-le") + b"\0\0")]
-    _win_open(user32)
+    # Windows plain text uses CRLF line endings.
+    crlf = plain_text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    items = [(html_format, cf_html + b"\0"), (CF_UNICODETEXT, crlf.encode("utf-16-le") + b"\0\0")]
+
+    # Fill both memory blocks before touching the clipboard, so a memory failure
+    # leaves the user's clipboard as it was.
+    handles = []
     try:
-        if not user32.EmptyClipboard():
-            raise ClipboardError("could not empty the clipboard")
         for fmt, data in items:
             handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
             if not handle:
                 raise ClipboardError("out of memory for the clipboard data")
+            handles.append((fmt, handle))
             ptr = kernel32.GlobalLock(handle)
             if not ptr:
-                kernel32.GlobalFree(handle)
                 raise ClipboardError("could not lock the clipboard memory")
             ctypes.memmove(ptr, data, len(data))
             kernel32.GlobalUnlock(handle)
+    except ClipboardError:
+        for _, handle in handles:
+            kernel32.GlobalFree(handle)
+        raise
+
+    # A hidden message-only window owns the clipboard data: with a NULL owner,
+    # Windows documents that SetClipboardData may fail after EmptyClipboard.
+    HWND_MESSAGE = ctypes.c_void_p(-3)
+    owner = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, HWND_MESSAGE, None, None, None)
+    try:
+        _win_open(user32, owner)
+    except ClipboardError:
+        for _, handle in handles:
+            kernel32.GlobalFree(handle)
+        if owner:
+            user32.DestroyWindow(owner)
+        raise
+    try:
+        if not user32.EmptyClipboard():
+            for _, handle in handles:
+                kernel32.GlobalFree(handle)
+            raise ClipboardError("could not empty the clipboard")
+        for i, (fmt, handle) in enumerate(handles):
             if not user32.SetClipboardData(fmt, handle):
-                kernel32.GlobalFree(handle)  # the clipboard did not take ownership
-                raise ClipboardError("could not put the data on the clipboard")
+                for _, left in handles[i:]:  # the clipboard did not take ownership of these
+                    kernel32.GlobalFree(left)
+                partial = " (the HTML is on it, the plain text is not)" if i else ""
+                raise ClipboardError("could not put the data on the clipboard" + partial)
     finally:
         user32.CloseClipboard()
+        # The data outlives the owner window: both formats hold real memory, not
+        # delayed rendering, so destroying the window leaves the clipboard intact.
+        if owner:
+            user32.DestroyWindow(owner)
 
 
 def _run_tool(cmd: list[str], **kw) -> subprocess.CompletedProcess:
@@ -504,7 +589,7 @@ def _decode(data: bytes, source: str) -> str:
 
 def read_input(args: argparse.Namespace) -> tuple[str, Path]:
     """Return (markdown, base_dir) from the file, the clipboard, or stdin."""
-    if args.file:
+    if args.file and args.file != "-":
         path = Path(args.file)
         try:
             data = path.read_bytes()
@@ -528,7 +613,7 @@ def read_input(args: argparse.Namespace) -> tuple[str, Path]:
 def parse_args(argv: list[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         prog="md2clip", description="Convert Markdown to styled HTML on the clipboard or in a file.")
-    ap.add_argument("file", nargs="?", help="Markdown file (default: stdin)")
+    ap.add_argument("file", nargs="?", help="Markdown file (default, or -: stdin)")
     ap.add_argument("-c", "--clip", action="store_true", help="read the Markdown from the clipboard")
     ap.add_argument("-o", "--output", help="write an HTML file instead of using the clipboard")
     ap.add_argument("--breaks", action="store_true", help="treat single line breaks as <br>")

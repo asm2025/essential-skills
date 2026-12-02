@@ -130,8 +130,15 @@ def write_images(work: Path):
              ("anim.gif", (1000, 500), "GIF"), ("my shot é.png", (800, 400), "PNG")]
     for name, size, fmt in specs:
         Image.new("RGB", size, (25, 118, 210)).save(shots / name, fmt)
+    # Stored 1600x900 with EXIF Orientation 6 (rotate 90): displayed 900x1600.
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (1600, 900), (25, 118, 210)).save(shots / "portrait.jpg", "JPEG", exif=exif)
+    # Headers cut short: sizing must give up quietly, not crash.
+    (shots / "trunc.gif").write_bytes(b"GIF89a\x01")
+    (shots / "trunc.png").write_bytes((shots / "wide.png").read_bytes()[:20])
     wide = (shots / "wide.png").resolve()
-    (work / "images-abs.md").write_text(f"![a](<{wide}>)\n", encoding="utf-8")
+    (work / "images-abs.md").write_text(f"![a](<{wide}>)\n\n![f]({wide.as_uri()})\n", encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- run
@@ -259,7 +266,41 @@ def chk_img_warn(text, a):
     assert exit_line and exit_line.group(1) == "0", "exit code is not 0"
     err = text.split("--- stderr ---", 1)[1]
     warns = [w.strip() for w in re.findall(r"WARNING: image not found: (.*)", err)]
-    assert warns == ["shots/missing.png"], f"warnings: {warns}"
+    assert warns == ["shots/missing.png", "shots/missing one.png"], f"warnings: {warns}"
+
+
+def _by_alt(html, alt):
+    tags = [t for t in re.findall(r"<img\b[^>]*>", html)
+            if re.search(r"""\salt=(?:"%s"|'%s'|%s[\s>/])""" % ((re.escape(alt),) * 3), t)]
+    assert tags, f"no <img> with alt {alt!r}"
+    return tags[0]
+
+
+def _src(tag):
+    m = re.search(r"""\ssrc=(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag)
+    return next(g for g in m.groups() if g is not None) if m else None
+
+
+def chk_img_extra(html, a):
+    """Review fixes: odd headers, quoting, alt text, EXIF rotation, raw HTML attributes."""
+    for alt in ("t", "tp"):
+        tag = _by_alt(html, alt)
+        assert _src(tag).startswith("file:///") and _attr(tag, "width") is None, f"truncated: {tag}"
+    for alt in ("sq", "uq"):
+        assert _src(_by_alt(html, alt)).startswith("file:///"), f"{alt} src not rewritten"
+    tag = _by_alt(html, "set width=5")
+    assert _attr(tag, "width") == "720" and _attr(tag, "height") == "405", f"alt text blocked the cap: {tag}"
+    tag = _by_alt(html, "p")
+    assert _attr(tag, "width") == "720" and _attr(tag, "height") == "1280", f"EXIF rotation ignored: {tag}"
+    assert re.search(r'<a title="x>y" href="http://e.test" style="[^"]*#0563C1', html), "raw <a> attributes broken"
+    tables = re.findall(r"<table\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*>", html)
+    raw = [t for t in tables if "width:50%" in t]
+    assert raw and raw[0].count("style=") == 1 and "border-collapse" in raw[0], f"table style not merged: {raw}"
+
+
+def chk_img_file_url(html, a):
+    srcs = [_src(t) for t in re.findall(r"<img\b[^>]*>", html)]
+    assert len(srcs) == 2 and all(s.startswith("data:image/png;base64,") for s in srcs), f"srcs: {srcs}"
 
 def chk_no_width(html, a):
     widths = [_attr(t, "width") for t in re.findall(r"<img\b[^>]*>", html)]
@@ -359,6 +400,8 @@ def chk_backends(_, a):
 
 
 CHECKS = {
+    "img-extra": chk_img_extra,
+    "img-file-url": chk_img_file_url,
     "backends": chk_backends,
     "cf-html": chk_cf_html,
     "img-link": chk_img_link,
@@ -448,13 +491,18 @@ def win_get_text() -> str | None:
 def win_set_text(text: str):
     ctypes, u, k = _win()
     data = text.encode("utf-16-le") + b"\0\0"
+    h = k.GlobalAlloc(0x0002, len(data))
+    if not h:
+        sys.exit("GlobalAlloc failed")
+    p = k.GlobalLock(h)
+    if not p:
+        sys.exit("GlobalLock failed")
+    ctypes.memmove(p, data, len(data))
+    k.GlobalUnlock(h)
     _win_open(u)
     try:
-        u.EmptyClipboard()
-        h = k.GlobalAlloc(0x0002, len(data))
-        p = k.GlobalLock(h)
-        ctypes.memmove(p, data, len(data))
-        k.GlobalUnlock(h)
+        if not u.EmptyClipboard():
+            sys.exit("EmptyClipboard failed")
         if not u.SetClipboardData(13, h):
             sys.exit("SetClipboardData failed")
     finally:
