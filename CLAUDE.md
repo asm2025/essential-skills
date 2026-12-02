@@ -35,6 +35,14 @@ Pipeline: Playwright MCP screenshots, then `annotate.py` draws markers on them, 
 - `screenshot_dir.py` picks the screenshots folder (`--dir`, then `DOCUMENT_WEBSITE_SCREENSHOTS`, then `<temp>/screenshots` for a project temp folder, then `screenshots/`). Its rules are also documented in `SKILL.md` step 1; keep the two in sync.
 - Script paths in `SKILL.md` use `<skill-dir>` (the folder holding `SKILL.md`), so they work wherever the skill is installed. Never write repo-root paths like `skills/document-website/scripts/...` there.
 
+## md2clip skill
+
+One script, `scripts/md2clip.py`: Markdown (file, stdin, or `--clip`) to inline-styled HTML on the clipboard, or to a file with `-o`. Design: `docs/specs/2. Md2clip.md`.
+
+- The clipboard goes through `ctypes` on Windows (CF_HTML plus the Markdown as text), `osascript`/`pbpaste` on macOS, and `wl-copy`/`xclip` on Linux. Keep it free of compiled dependencies (no `pywin32`).
+- Flags, exit codes, and image rules are documented in `skills/md2clip/SKILL.md`; keep the two in sync.
+- Verify with `.claude/skills/verify-md2clip/` after any change under `skills/md2clip/`, and add a fixture line and check there when behavior changes.
+
 ## Plans and specs
 
 Design specs go in `docs/specs/`, implementation plans in `docs/plans/`, both git-tracked and committed with the work. Files are numbered: `<n>. <Title>.md` (for example `docs/specs/1. Document Website Capture and Styling.md`). A spec and the plan built from it share the same number. Take the next number after the highest one in either folder. Companion files keep the plan's name with a suffix: `<n>. <Title>-deferred.md` and `<n>. <Title>-verification.md`.

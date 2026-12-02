@@ -5,6 +5,7 @@ Agent skills. Each folder under `skills/` is self-contained: a `SKILL.md` the ag
 | Skill | What it does |
 |---|---|
 | [`document-website`](skills/document-website/SKILL.md) | Screenshots a website with the Playwright MCP, annotates the screenshots (arrows, numbered badges, highlight boxes, labels), and builds a step-by-step tutorial as Word, Markdown, or self-contained HTML, and as PDF when you ask for one. A style file styles the markers and the document; see the [style file example](skills/document-website/references/style-file.md). |
+| [`md2clip`](skills/md2clip/SKILL.md) | Converts Markdown (an agent's answer, text you copied, or a file) to styled HTML and copies it to the clipboard, ready to paste as formatted text into Outlook, Word, Teams, or any rich-text app. It can write an HTML file instead. |
 
 ## What `document-website` can do
 
@@ -16,6 +17,14 @@ Agent skills. Each folder under `skills/` is self-contained: a `SKILL.md` the ag
 - **Follow your template or a reference document.** Build inside a Word `.docx` or `.dotx` template (`--template`) and keep its styles, page setup, headers, and footers. Or have the agent copy the look and structure of a Word or PDF reference document; `describe_docx.py` prints a Word file's fonts, colors, page setup, and outline. See [templates and reference documents](skills/document-website/references/templates.md).
 - **Style the document from the same style file.** Fonts, sizes, colors, alignment, and page size and margins for Word and PDF output, plus CSS for HTML (`--css`). The style file wins over a template for the keys it names. See the [style file example](skills/document-website/references/style-file.md).
 - **Use any Playwright browser mode and keep a sign-in.** Headed, headless, isolated, or your own Chrome (through a second server). A saved sign-in goes only in a git-ignored temp folder and is a live session secret, never to be committed. See [browser modes](skills/document-website/references/browser-modes.md).
+
+## What `md2clip` can do
+
+- **Take Markdown from anywhere.** The agent's own answer (or the part you point at), text you copied (`--clip`), or a `.md` file.
+- **Paste as formatted text.** The HTML uses inline styles only (Calibri 11pt, blue table headers, striped rows), which is what survives a paste into Outlook and Word. The original Markdown goes on the clipboard too, as plain text, for plain-text apps (Windows and macOS).
+- **Handle the Markdown agents write.** Tables with alignment, nested lists with 2-space indents, strikethrough, task lists (shown as ☑ and ☐), bare URLs as links, code blocks, and raw HTML.
+- **Bring images along.** Local images become `file:///` links that Outlook and Word embed when you paste, scaled down to 720 pixels wide by default (`--img-width`). With `-o page.html`, they are embedded in the file instead.
+- **Work on Windows, macOS, and Linux.** Windows and macOS need nothing extra; Linux needs `wl-clipboard` (Wayland) or `xclip` (X11).
 
 ## Install
 
@@ -52,6 +61,8 @@ Or copy a skill's folder into your agent's skills directory, for example `~/.cla
 ## Requirements
 
 `document-website` needs Python 3 with the packages in [`skills/document-website/requirements.txt`](skills/document-website/requirements.txt): `Pillow` and `python-docx`. `python-docx` is needed for Word output, for `.pdf` made by Word or LibreOffice, and for `describe_docx.py`; it is not needed for `.md`, `.html`, or a `.pdf` made by Chrome. `Pillow` is needed by every script, including every `build_docx.py` run (it reads the style file). For `.pdf` output you also need one PDF engine installed: Word (Windows only), LibreOffice, or Chrome/Edge. No Python package is involved, and no PDF is made unless you ask for one. For Arabic, Hebrew, and other right-to-left marker text, also install `arabic-reshaper python-bidi` (not needed when Pillow is built with libraqm).
+
+`md2clip` needs Python 3.10+ with the packages in [`skills/md2clip/requirements.txt`](skills/md2clip/requirements.txt): `markdown-it-py`, `mdit-py-plugins`, and `linkify-it-py`, all pure Python. On Linux it also needs `wl-clipboard` (Wayland) or `xclip` (X11) from your package manager.
 
 You do not have to install them in advance: the skill checks them before it starts and asks before installing anything missing. Packages must go into the Python the agent runs as `python` (Windows) or `python3` (macOS and Linux).
 

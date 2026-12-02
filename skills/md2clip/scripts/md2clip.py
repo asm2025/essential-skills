@@ -32,8 +32,17 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
-from markdown_it import MarkdownIt
-from mdit_py_plugins.tasklists import tasklists_plugin
+try:
+    import linkify_it  # noqa: F401  (markdown-it-py's linkify option needs it at render time)
+    from markdown_it import MarkdownIt
+    from mdit_py_plugins.tasklists import tasklists_plugin
+except ImportError as _exc:
+    _PACKAGES = {"markdown_it": "markdown-it-py", "mdit_py_plugins": "mdit-py-plugins",
+                 "linkify_it": "linkify-it-py"}
+    _name = _PACKAGES.get((_exc.name or "").split(".")[0], _exc.name)
+    print(f"ERROR: {_name} is not installed. Run: python -m pip install -r "
+          f"{Path(__file__).resolve().parent.parent / 'requirements.txt'}", file=sys.stderr)
+    sys.exit(1)
 
 # ---------------------------------------------------------------------------
 # Styling (all inline: Outlook's Word rendering engine ignores most <style> CSS)

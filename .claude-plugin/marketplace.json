@@ -1,6 +1,6 @@
 {
   "name": "essential-skills",
-  "description": "Agent skills by asm2025, starting with document-website: annotated screenshot tutorials.",
+  "description": "Agent skills by asm2025: document-website (annotated screenshot tutorials) and md2clip (Markdown to formatted HTML on the clipboard).",
   "owner": {
     "name": "asm2025"
   },
@@ -8,7 +8,7 @@
     {
       "name": "essential-skills",
       "source": "./",
-      "description": "document-website: annotated screenshot tutorials as Word, Markdown, HTML, or PDF on request. Includes the Playwright MCP server."
+      "description": "document-website: annotated screenshot tutorials as Word, Markdown, HTML, or PDF on request. md2clip: Markdown to styled HTML on the clipboard for Outlook, Word, and Teams. Includes the Playwright MCP server."
     }
   ]
 }

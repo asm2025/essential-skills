@@ -164,10 +164,6 @@ def cmd_run(a):
 
 # --------------------------------------------------------------------------- checks
 
-def _read(path) -> str:
-    return Path(path).read_bytes().decode("utf-8")
-
-
 def _tag_attrs(html: str, tag: str):
     return re.findall(r"<%s(\s[^>]*)?>" % tag, html)
 
@@ -474,7 +470,10 @@ def cmd_clip_save(a):
 
 def cmd_clip_restore(a):
     path = Path(a.run) / "work" / "clip-saved.txt"
+    if not path.exists():
+        sys.exit("clip-restore: nothing saved for this run (run clip-save first)")
     win_set_text(path.read_text(encoding="utf-8", newline=""))
+    path.unlink()  # restored; cleanup checks for this file
     print("restored the saved clipboard text")
 
 
@@ -484,8 +483,8 @@ def cmd_clip_dump(a):
     text = win_get_text()
     (ev / f"{a.name}.cfhtml").write_bytes(html or b"")
     (ev / f"{a.name}.txt").write_text(text or "", encoding="utf-8", newline="")
-    print(f"HTML Format: {len(html) if html else 'absent'} bytes; text: "
-          f"{len(text) if text is not None else 'absent'} characters")
+    print("HTML Format: " + (f"{len(html)} bytes" if html else "absent") + "; text: "
+          + (f"{len(text)} characters" if text is not None else "absent"))
 
 
 def cmd_clip_set_text(a):
@@ -503,11 +502,14 @@ def cmd_cleanup(a):
     root = Path(a.root).resolve()
     if root not in run.parents:
         sys.exit(f"cleanup: refusing {posix(run)}, it is not under {posix(root)}")
+    if (run / "work" / "clip-saved.txt").exists():
+        sys.exit("cleanup: the user's clipboard text is saved but not restored; run clip-restore first")
     shutil.rmtree(run / "work", ignore_errors=True)
     print(f"deleted {posix(run / 'work')}; evidence kept in {posix(run / 'evidence')}")
     if a.venv:
         shutil.rmtree(root / "venv", ignore_errors=True)
         print(f"deleted {posix(root / 'venv')}")
+
 
 # --------------------------------------------------------------------------- main
 
