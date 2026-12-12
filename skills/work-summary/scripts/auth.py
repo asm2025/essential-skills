@@ -20,8 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
 from ws.cli import ArgParser, UsageError, run_main  # noqa: E402
-from ws.keychain import delete_secret, get_secret, set_secret  # noqa: E402
-from ws.sources.bitbucket import secret_name  # noqa: E402
+from ws.keychain import delete_secret, get_secret, secret_name, set_secret  # noqa: E402
+from ws.paths import config_path  # noqa: E402
 
 
 def build_parser() -> ArgParser:
@@ -45,23 +45,6 @@ def read_token() -> str:
     return sys.stdin.read().strip()
 
 
-def cmd_bitbucket(a) -> int:
-    name = secret_name(a.workspace)
-    if a.action == "set-token":
-        token = read_token()
-        if not token:
-            raise UsageError("no token given: pipe it on stdin or type it at the prompt")
-        set_secret(name, token)
-        print(f"stored the token for {a.workspace}")
-        return 0
-    if get_secret(name) is None:
-        print(f"no token for {a.workspace}")
-        return 0
-    delete_secret(name)
-    print(f"removed the token for {a.workspace}")
-    return 0
-
-
 def bitbucket_workspaces(cfg: dict) -> list[str]:
     seen: dict[str, None] = {}
     for client in cfg["clients"].values():
@@ -70,10 +53,41 @@ def bitbucket_workspaces(cfg: dict) -> list[str]:
     return list(seen)
 
 
+def resolve_workspace(name: str) -> str:
+    """The workspace as the config spells it (matched case-insensitively), else as given.
+
+    The reader and `status` look a token up under the configured spelling, so a token stored under
+    another casing would never be found. With no config file the name is used as typed.
+    """
+    if config_path().exists():
+        for configured in bitbucket_workspaces(wsconfig.load_config()):
+            if configured.lower() == name.lower():
+                return configured
+    return name
+
+
+def cmd_bitbucket(a) -> int:
+    workspace = resolve_workspace(a.workspace)
+    name = secret_name("bitbucket", workspace)
+    if a.action == "set-token":
+        token = read_token()
+        if not token:
+            raise UsageError("no token given: pipe it on stdin or type it at the prompt")
+        set_secret(name, token)
+        print(f"stored the token for {workspace}")
+        return 0
+    if get_secret(name) is None:
+        print(f"no token for {workspace}")
+        return 0
+    delete_secret(name)
+    print(f"removed the token for {workspace}")
+    return 0
+
+
 def cmd_status() -> int:
     cfg = wsconfig.load_config()
     for workspace in bitbucket_workspaces(cfg):
-        has = get_secret(secret_name(workspace)) is not None
+        has = get_secret(secret_name("bitbucket", workspace)) is not None
         print(f"{workspace}: {'token set' if has else 'no token'}")
     return 0
 

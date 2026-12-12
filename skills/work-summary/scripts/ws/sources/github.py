@@ -20,14 +20,14 @@ from ws.sources.base import (
     TargetIterator,
     TargetUnavailable,
 )
-from ws.times import parse_source_time, to_utc_z
+from ws.sources.text import comment_detail, one_line
+from ws.times import iso, to_utc_z
 
 HOST = "github.com"
 GH_TIMEOUT_SECONDS = 120
 SEARCH_FIELDS = "number,title,url,createdAt,closedAt,state"
 SEARCH_LIMIT = "200"
 _PULL_NUMBER_RE = re.compile(r"/pulls?/(\d+)\s*$")
-_DETAIL_LIMIT = 200
 
 
 class GhError(Exception):
@@ -105,16 +105,6 @@ def _load_list(text: str) -> list:
     return data
 
 
-def _one_line(text, limit: int = _DETAIL_LIMIT) -> str:
-    flat = " ".join((text or "").split())
-    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
-
-
-def _iso(value) -> str | None:
-    moment = parse_source_time(value)
-    return moment.isoformat() if moment else None
-
-
 def _login(user) -> str:
     return str(user.get("login") or "").lower() if isinstance(user, dict) else ""
 
@@ -131,7 +121,7 @@ def pr_to_item(pr: dict, repo: str, client: str) -> Item:
         id=f"github:{repo}:pr:{pr['number']}",
         source="github",
         kind="pull_request",
-        start=_iso(pr.get("createdAt")) or "",
+        start=iso(pr.get("createdAt")) or "",
         end=None,
         title=title,
         detail=f"state: {str(pr.get('state') or 'unknown').lower()}",
@@ -145,13 +135,13 @@ def pr_to_item(pr: dict, repo: str, client: str) -> Item:
 def review_to_item(review: dict, pr: dict, repo: str, client: str) -> Item:
     """A review I gave on `pr`, from `repos/o/r/pulls/<n>/reviews`."""
     state = str(review.get("state") or "commented").lower().replace("_", " ")
-    body = _one_line(review.get("body"))
+    body = one_line(review.get("body"))
     title = f"Reviewed PR #{pr['number']}: {pr.get('title') or ''}"
     return Item(
         id=f"github:{repo}:review:{review['id']}",
         source="github",
         kind="review",
-        start=_iso(review.get("submitted_at")) or "",
+        start=iso(review.get("submitted_at")) or "",
         end=None,
         title=title,
         detail=f"{state}: {body}" if body else state,
@@ -166,16 +156,14 @@ def review_comment_to_item(comment: dict, repo: str, client: str) -> Item:
     """A review comment I wrote, from `repos/o/r/pulls/comments`."""
     number = _pull_number(comment.get("pull_request_url"))
     path = comment.get("path")
-    body = _one_line(comment.get("body"))
-    detail = "comment: " + (f"{path}: {body}" if path else body)
     return Item(
         id=f"github:{repo}:review-comment:{comment['id']}",
         source="github",
         kind="review",
-        start=_iso(comment.get("created_at")) or "",
+        start=iso(comment.get("created_at")) or "",
         end=None,
         title=f"Review comment on PR #{number}" if number else "Review comment",
-        detail=detail.rstrip(": "),
+        detail=comment_detail(path, comment.get("body")),
         client=client,
         project=repo,
         link=comment.get("html_url"),

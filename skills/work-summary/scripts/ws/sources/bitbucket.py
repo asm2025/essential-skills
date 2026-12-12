@@ -9,36 +9,22 @@ OS keychain as `bitbucket:<workspace>`; requests use basic auth with the configu
 from functools import partial
 
 from ws.items import Item, extract_refs, in_period
-from ws.keychain import get_secret
+from ws.keychain import KeychainUnavailable, get_secret, secret_name
 from ws.period import Period
 from ws.remotes import origin_url, parse_remote
 from ws.sources.base import RunContext, TargetIterator, TargetUnavailable
-from ws.times import parse_source_time, to_utc_z
+from ws.sources.text import comment_detail
+from ws.times import iso, to_utc_z
 
 HOST = "bitbucket.org"
 API = "https://api.bitbucket.org/2.0/"
 TIMEOUT_SECONDS = 30
 PAGE_LENGTH = 50
 STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]
-_DETAIL_LIMIT = 200
-
-
-def secret_name(workspace: str) -> str:
-    return f"bitbucket:{workspace}"
 
 
 def configured(client_cfg: dict) -> bool:
     return bool(client_cfg.get("bitbucket"))
-
-
-def _one_line(text, limit: int = _DETAIL_LIMIT) -> str:
-    flat = " ".join((text or "").split())
-    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
-
-
-def _iso(value) -> str | None:
-    moment = parse_source_time(value)
-    return moment.isoformat() if moment else None
 
 
 def _account(user) -> str:
@@ -73,7 +59,7 @@ def bb_pr_to_items(
 
     if _account(pr.get("author")) == me_account_id:
         add(Item(
-            id=base, source="bitbucket", kind="pull_request", start=_iso(pr.get("created_on")) or "",
+            id=base, source="bitbucket", kind="pull_request", start=iso(pr.get("created_on")) or "",
             end=None, title=title, detail=f"state: {str(pr.get('state') or 'unknown').lower()}",
             client=client, project=repo, link=pr_link, refs=extract_refs(title, pr.get("description") or ""),
         ))
@@ -82,7 +68,7 @@ def bb_pr_to_items(
         if isinstance(approval, dict) and _account(approval.get("user")) == me_account_id:
             add(Item(
                 id=f"{base}:approval", source="bitbucket", kind="review",
-                start=_iso(approval.get("date")) or "", end=None,
+                start=iso(approval.get("date")) or "", end=None,
                 title=f"Approved PR #{number}: {title}", detail="approved",
                 client=client, project=repo, link=pr_link, refs=extract_refs(title),
             ))
@@ -95,12 +81,11 @@ def bb_pr_to_items(
             raw = (comment.get("content") or {}).get("raw") or ""
             inline = comment.get("inline")
             path = inline.get("path") if isinstance(inline, dict) else None
-            body = _one_line(raw)
             add(Item(
                 id=f"{base}:comment:{comment['id']}", source="bitbucket", kind="review",
-                start=_iso(comment.get("created_on")) or "", end=None,
+                start=iso(comment.get("created_on")) or "", end=None,
                 title=f"Review comment on PR #{number}: {title}",
-                detail=("comment: " + (f"{path}: {body}" if path else body)).rstrip(": "),
+                detail=comment_detail(path, raw),
                 client=client, project=repo, link=_html_link(comment) or pr_link,
                 refs=extract_refs(title, raw),
             ))
@@ -155,6 +140,9 @@ def fetch_all(get, url: str, params=None) -> list:
         next_url = page.get("next")
         if not next_url:
             return values
+        if not isinstance(next_url, str) or not next_url.startswith(API):
+            # The session carries the credentials: never follow a link that leaves the API.
+            raise BitbucketError("Bitbucket gave a next-page link outside its API; not followed")
         page = get(next_url, None)
 
 
@@ -197,7 +185,10 @@ def _account_id(session, workspace: str, repo: str) -> str:
 def _job(repo, workspace, slug, client, email, period, state: dict) -> list[Item]:
     """Read one repo; the session and account id are made once per workspace."""
     if workspace not in state:
-        token = get_secret(secret_name(workspace))
+        try:
+            token = get_secret(secret_name("bitbucket", workspace))
+        except KeychainUnavailable as exc:
+            raise TargetUnavailable(repo, str(exc)) from exc
         if not token:
             raise TargetUnavailable(
                 repo, f"no Bitbucket token for {workspace}; run auth.py bitbucket set-token {workspace}"

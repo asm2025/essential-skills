@@ -131,6 +131,30 @@ class FakeSession:
         raise AssertionError(f"unexpected request {url}")
 
 
+def test_fetch_all_refuses_a_next_link_outside_the_api():
+    pages = {
+        "https://api.bitbucket.org/2.0/x": {"values": [1], "next": "https://evil.example.com/steal?page=2"},
+    }
+    seen = []
+
+    def get(url, params=None):
+        seen.append(url)
+        return pages[url]
+
+    with pytest.raises(bitbucket.BitbucketError):
+        fetch_all(get, "https://api.bitbucket.org/2.0/x")
+    assert seen == ["https://api.bitbucket.org/2.0/x"]  # the foreign link was never requested
+
+
+def test_comment_detail_keeps_the_text_intact():
+    activity = [{"comment": {
+        "id": 9, "created_on": "2026-12-09T11:00:00.000000+00:00", "deleted": False,
+        "content": {"raw": "is this right: "}, "user": {"account_id": ME},
+    }}]
+    (item,) = [i for i in bb_pr_to_items(load("pr.json"), activity, ME, "portal", "vigilix") if i.kind == "review"]
+    assert item.detail == "comment: is this right:"  # whitespace collapsed; the colon is the author's
+
+
 def make_repo(path, origin=None):
     path.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
@@ -170,8 +194,7 @@ def test_missing_token_skips(tmp_path):
     assert err.value.reason == "no Bitbucket token for acme; run auth.py bitbucket set-token acme"
 
 
-def test_missing_token_state_line(tmp_path, run_script):
-    repo = make_repo(tmp_path / "portal", "git@bitbucket.org:acme/portal.git")
+def write_config(repo):
     home = Path(__import__("os").environ["WORK_SUMMARY_HOME"])
     home.mkdir(parents=True, exist_ok=True)
     cfg = {
@@ -182,12 +205,30 @@ def test_missing_token_state_line(tmp_path, run_script):
         )},
     }
     (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def test_missing_token_state_line(tmp_path, run_script):
+    repo = make_repo(tmp_path / "portal", "git@bitbucket.org:acme/portal.git")
+    write_config(repo)
     result = run_script("collect.py", "run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "bitbucket")
     assert result.returncode == 0, result.stderr
     assert (
         "skipped bitbucket vigilix portal - no Bitbucket token for acme; run auth.py bitbucket set-token acme"
         in result.stdout.splitlines()
     )
+
+
+def test_unavailable_keychain_is_a_skipped_state_not_a_crash(tmp_path, monkeypatch, run_script):
+    repo = make_repo(tmp_path / "portal", "git@bitbucket.org:acme/portal.git")
+    write_config(repo)
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")
+    result = run_script("collect.py", "run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "bitbucket")
+    assert result.returncode == 0, result.stderr
+    (line,) = [ln for ln in result.stdout.splitlines() if ln.startswith("skipped bitbucket")]
+    assert line.startswith("skipped bitbucket vigilix portal - the OS keychain is not available (")
+    run_dir = Path(result.stdout.splitlines()[0][4:])
+    states = json.loads((run_dir / "sources.json").read_text(encoding="utf-8"))
+    assert [(s["source"], s["status"]) for s in states] == [("bitbucket", "skipped")]
 
 
 def test_no_matching_origin_is_ok_with_no_items(tmp_path):
@@ -222,13 +263,17 @@ def test_reader_with_fake_session(tmp_path, monkeypatch):
     assert params["sort"] == "-updated_on"
 
 
+SECRET = "s3cr3t-tok"
+
+
 def test_rejected_token_is_a_target_problem(tmp_path, monkeypatch):
     repo = make_repo(tmp_path / "portal", "git@bitbucket.org:acme/portal.git")
-    keyring.set_password("work-summary", "bitbucket:acme", "tok")
+    keyring.set_password("work-summary", "bitbucket:acme", SECRET)
     monkeypatch.setattr(bitbucket, "make_session", lambda email, token: FakeSession(status=401))
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
     iterator = bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx)
     with pytest.raises(TargetUnavailable) as err:
         next(iterator)
     assert "401" in err.value.reason and "token" in err.value.reason
-    assert "tok" not in err.value.reason.replace("token", "")  # never echoes the secret
+    for text in (err.value.reason, str(err.value), repr(err.value), err.value.target):
+        assert SECRET not in text  # never echoes the secret

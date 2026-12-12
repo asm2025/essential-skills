@@ -90,6 +90,25 @@ def test_token_is_never_an_argument(run_script):
     assert stored() == {}
 
 
+def test_workspace_is_resolved_against_the_config_case_insensitively(run_script):
+    write_config(["Acme"])
+    assert run_script("auth.py", "bitbucket", "set-token", "ACME", input="abc\n").returncode == 0
+    assert stored() == {"work-summary\nbitbucket:Acme": "abc"}  # the configured spelling
+    assert "Acme: token set" in run_script("auth.py", "status").stdout.splitlines()
+    assert run_script("auth.py", "bitbucket", "remove-token", "acme").returncode == 0
+    assert stored() == {}
+
+
+def test_workspace_not_in_the_config_is_used_as_typed(run_script):
+    write_config(["acme"])
+    assert run_script("auth.py", "bitbucket", "set-token", "Other", input="abc\n").returncode == 0
+    assert stored() == {"work-summary\nbitbucket:Other": "abc"}
+
+
+def test_secret_name():
+    assert keychain.secret_name("bitbucket", "acme") == "bitbucket:acme"
+
+
 def test_remove_missing_token(run_script):
     result = run_script("auth.py", "bitbucket", "remove-token", "ghost")
     assert result.returncode == 0

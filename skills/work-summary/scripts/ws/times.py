@@ -38,6 +38,12 @@ def parse_source_time(value) -> datetime | None:
         return None
 
 
+def iso(value) -> str | None:
+    """The normalized ISO 8601 text (aware, `isoformat()`) of a source time, or None."""
+    moment = parse_source_time(value)
+    return moment.isoformat() if moment else None
+
+
 def to_utc_z(moment: datetime, fraction: bool = False) -> str:
     """`2026-12-07T05:00:00Z` (or with microseconds, as `+00:00`) for an aware datetime."""
     utc = moment.astimezone(timezone.utc)

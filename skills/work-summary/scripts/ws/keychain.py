@@ -8,6 +8,11 @@ from ws.cli import RuntimeFailure
 SERVICE = "work-summary"
 
 
+def secret_name(kind: str, key: str) -> str:
+    """The keychain name of a secret, such as `bitbucket:acme`."""
+    return f"{kind}:{key}"
+
+
 class KeychainUnavailable(RuntimeFailure):
     """No usable `keyring` backend, or the backend failed."""
 
