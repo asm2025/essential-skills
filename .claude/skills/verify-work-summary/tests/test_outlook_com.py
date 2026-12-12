@@ -547,6 +547,6 @@ def test_module_imports_without_win32com():
 
 
 def test_registered_in_the_order():
-    assert list(READERS) == ["git", "github", "bitbucket", "outlook-desktop"]
+    assert list(READERS) == ["git", "github", "bitbucket", "outlook-desktop", "graph"]
     assert READERS["outlook-desktop"] is outlook_com.collect_outlook_desktop
     assert CONFIGURED["outlook-desktop"] is outlook_com.configured

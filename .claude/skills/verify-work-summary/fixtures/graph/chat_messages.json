@@ -1,0 +1,67 @@
+{
+  "value": [
+    {
+      "id": "1733670000001",
+      "messageType": "message",
+      "createdDateTime": "2026-12-08T18:00:00.123Z",
+      "deletedDateTime": null,
+      "from": {
+        "user": {
+          "id": "u-me",
+          "displayName": "u-me"
+        }
+      },
+      "body": {
+        "contentType": "html",
+        "content": "<p>Deployed the <b>hotfix</b> for PMNV-33&nbsp;now<br>please check</p>"
+      },
+      "webUrl": null
+    },
+    {
+      "id": "1733670000002",
+      "messageType": "message",
+      "createdDateTime": "2026-12-08T18:05:00Z",
+      "deletedDateTime": null,
+      "from": {
+        "user": {
+          "id": "u-sara",
+          "displayName": "u-sara"
+        }
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Thanks, looking"
+      },
+      "webUrl": null
+    },
+    {
+      "id": "1733670000003",
+      "messageType": "systemEventMessage",
+      "createdDateTime": "2026-12-08T18:06:00Z",
+      "deletedDateTime": null,
+      "from": null,
+      "body": {
+        "contentType": "html",
+        "content": "<systemEventMessage/>"
+      },
+      "webUrl": null
+    },
+    {
+      "id": "1733670000004",
+      "messageType": "message",
+      "createdDateTime": "2026-12-09T09:00:00Z",
+      "deletedDateTime": "2026-12-09T09:30:00Z",
+      "from": {
+        "user": {
+          "id": "u-me",
+          "displayName": "u-me"
+        }
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Removed message"
+      },
+      "webUrl": null
+    }
+  ]
+}

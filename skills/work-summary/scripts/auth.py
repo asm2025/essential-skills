@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """
-auth.py - keep the secrets the readers need: Bitbucket API tokens (and, later, Graph sign-ins).
+auth.py - keep the secrets the readers need: Bitbucket API tokens and Microsoft Graph sign-ins.
 
     auth.py bitbucket set-token WORKSPACE      read the token from stdin (a prompt on a terminal)
     auth.py bitbucket remove-token WORKSPACE
-    auth.py status                             one line per configured Bitbucket workspace
+    auth.py login MAILBOX [--device-code]      sign a `graph` mailbox in (a browser opens; the owner
+                                               finishes the sign-in there)
+    auth.py logout MAILBOX                     remove the mailbox's cached sign-in
+    auth.py status                             one line per Bitbucket workspace and Graph mailbox
 
-Tokens live in the OS keychain (service work-summary, name bitbucket:<workspace>). A token is never
-taken as an argument and never printed. status reads the config, so it needs one (config.py init).
+Bitbucket tokens live in the OS keychain (service work-summary, name bitbucket:<workspace>). Graph
+tokens live in an encrypted msal cache, <home>/tokens/<mailbox>.bin (a plain file only when
+settings.allow_plaintext_token_cache is true). A token is never taken as an argument and never
+printed. login, logout, and status read the config, so they need one (config.py init).
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
 
@@ -19,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
+from ws import graph_auth  # noqa: E402
 from ws.cli import ArgParser, UsageError, run_main  # noqa: E402
 from ws.keychain import delete_secret, get_secret, secret_name, set_secret  # noqa: E402
 from ws.paths import config_path  # noqa: E402
@@ -35,7 +41,12 @@ def build_parser() -> ArgParser:
     ):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("workspace", metavar="WORKSPACE")
-    sub.add_parser("status", help="show which workspaces have a token")
+    login = sub.add_parser("login", help="sign a graph mailbox in")
+    login.add_argument("mailbox", metavar="MAILBOX")
+    login.add_argument("--device-code", action="store_true", help="use the device code flow, not the browser")
+    logout = sub.add_parser("logout", help="remove a graph mailbox's cached sign-in")
+    logout.add_argument("mailbox", metavar="MAILBOX")
+    sub.add_parser("status", help="show which workspaces have a token and which mailboxes are signed in")
     return ap
 
 
@@ -84,11 +95,57 @@ def cmd_bitbucket(a) -> int:
     return 0
 
 
+def graph_mailboxes(cfg: dict) -> list[dict]:
+    return [
+        mb
+        for client in cfg["clients"].values()
+        for mb in client.get("mailboxes") or []
+        if mb.get("backend") == "graph"
+    ]
+
+
+def find_graph_mailbox(cfg: dict, name: str) -> dict:
+    for client in cfg["clients"].values():
+        for mailbox in client.get("mailboxes") or []:
+            if mailbox["name"] == name:
+                if mailbox.get("backend") != "graph":
+                    raise UsageError(
+                        f"mailbox {name!r} uses the {mailbox.get('backend')} backend: only graph mailboxes sign in here"
+                    )
+                return mailbox
+    raise UsageError(f"no mailbox named {name!r} in the config")
+
+
+def allow_plaintext(cfg: dict) -> bool:
+    return bool((cfg.get("settings") or {}).get("allow_plaintext_token_cache"))
+
+
+def cmd_login(a) -> int:
+    cfg = wsconfig.load_config()
+    mailbox = find_graph_mailbox(cfg, a.mailbox)
+    kind = graph_auth.login(mailbox, allow_plaintext(cfg), a.device_code)
+    print(f"signed in to {mailbox['address']} (token cache: {kind})")
+    return 0
+
+
+def cmd_logout(a) -> int:
+    cfg = wsconfig.load_config()
+    mailbox = find_graph_mailbox(cfg, a.mailbox)
+    if graph_auth.logout(mailbox):
+        print(f"signed out of {mailbox['address']}")
+    else:
+        print(f"no stored sign-in for {mailbox['name']}")
+    return 0
+
+
 def cmd_status() -> int:
     cfg = wsconfig.load_config()
     for workspace in bitbucket_workspaces(cfg):
         has = get_secret(secret_name("bitbucket", workspace)) is not None
         print(f"{workspace}: {'token set' if has else 'no token'}")
+    for mailbox in graph_mailboxes(cfg):
+        signed_in = graph_auth.is_signed_in(mailbox, allow_plaintext(cfg))
+        print(f"{mailbox['name']}: {'signed in' if signed_in else 'not signed in'}")
     return 0
 
 
@@ -96,6 +153,10 @@ def main(argv) -> int:
     a = build_parser().parse_args(argv)
     if a.group == "bitbucket":
         return cmd_bitbucket(a)
+    if a.group == "login":
+        return cmd_login(a)
+    if a.group == "logout":
+        return cmd_logout(a)
     return cmd_status()
 
 

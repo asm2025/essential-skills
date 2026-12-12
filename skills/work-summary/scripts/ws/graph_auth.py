@@ -1,0 +1,239 @@
+"""Microsoft Graph sign-in for a `graph` mailbox, with `msal` and `msal-extensions`.
+
+One token cache per mailbox, `<home>/tokens/<mailbox>.bin`, encrypted by `msal-extensions` (DPAPI
+on Windows, Keychain on macOS, libsecret on Linux). Where no encrypted store works, tokens are not
+cached unless `settings.allow_plaintext_token_cache` is true (a plain file, owner-only on POSIX).
+The authority is the mailbox's own tenant (from its address domain), never `/common`.
+
+`msal` and `msal_extensions` are imported inside the functions, so importing this module is cheap
+and works where they are missing; the failure then comes when a sign-in is attempted. No token,
+secret, or refresh token is ever printed or written anywhere but the msal cache.
+"""
+
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+from ws.cli import RuntimeFailure
+from ws.paths import tokens_dir
+
+DEFAULT_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
+CONSENT_HELP = "see references/admin-consent-request.md"
+_ACCOUNT = "Account"  # msal's TokenCache.CredentialType.ACCOUNT
+
+
+class GraphAuthError(RuntimeFailure):
+    """Sign-in or the token cache failed."""
+
+
+def scopes_for(mailbox: dict) -> list[str]:
+    """The Graph scopes a mailbox needs: mail and calendar, plus Teams chat and transcripts if on."""
+    scopes = ["Mail.Read", "Calendars.Read"]
+    if mailbox.get("teams", True):
+        scopes.append("Chat.Read")
+    if mailbox.get("transcripts"):
+        # OnlineMeetings.Read finds the meeting by its join URL; the transcript scope reads it.
+        scopes += ["OnlineMeetings.Read", "OnlineMeetingTranscript.Read.All"]
+    return scopes
+
+
+def authority_for(address: str) -> str:
+    """`https://login.microsoftonline.com/<domain of the address>`; never `/common`."""
+    _, at, domain = (address or "").strip().rpartition("@")
+    domain = domain.strip().lower()
+    if not at or not domain:
+        raise GraphAuthError(f"cannot take a tenant from {address!r}: not an email address")
+    return f"https://login.microsoftonline.com/{domain}"
+
+
+def cache_path(mailbox: dict) -> Path:
+    """`<home>/tokens/<mailbox name>.bin` (characters unsafe in a file name become `_`)."""
+    safe = re.sub(r"[^\w.@+-]", "_", str(mailbox["name"]))
+    return tokens_dir() / f"{safe}.bin"
+
+
+def _import_msal():
+    try:
+        import msal
+        import msal_extensions
+    except ImportError as exc:
+        raise GraphAuthError(
+            f"msal is not installed ({exc.name}); run pip install -r requirements.txt"
+        ) from None
+    return msal, msal_extensions
+
+
+def _open_cache(mailbox: dict, allow_plaintext: bool) -> tuple[Any, str]:
+    """`(token cache or None, kind)`; kind is `encrypted`, `plaintext`, or `none`."""
+    _, msal_extensions = _import_msal()
+    path = cache_path(mailbox)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    persistence, kind = None, "none"
+    try:
+        persistence = msal_extensions.build_encrypted_persistence(str(path))
+        try:
+            persistence.load()  # a store that cannot be reached fails here, not at the first save
+        except msal_extensions.persistence.PersistenceNotFound:
+            pass
+        kind = "encrypted"
+    except Exception:  # noqa: BLE001 - no libsecret, no keychain, an unsupported platform
+        persistence = None
+    if persistence is None and allow_plaintext:
+        persistence, kind = msal_extensions.FilePersistence(str(path)), "plaintext"
+    if persistence is None:
+        return None, "none"
+    try:
+        return msal_extensions.PersistedTokenCache(persistence), kind
+    except Exception as exc:  # noqa: BLE001
+        raise GraphAuthError(f"cannot read the token cache of {mailbox['name']} ({type(exc).__name__})") from None
+
+
+def build_app(mailbox: dict, allow_plaintext: bool) -> tuple[Any, str]:
+    """`(msal.PublicClientApplication, cache kind)` for the mailbox.
+
+    Creating the application contacts the tenant's metadata endpoint, so this needs the network.
+    """
+    msal, _ = _import_msal()
+    cache, kind = _open_cache(mailbox, allow_plaintext)
+    app = msal.PublicClientApplication(
+        mailbox.get("client_id") or DEFAULT_CLIENT_ID,
+        authority=authority_for(mailbox["address"]),
+        token_cache=cache,
+    )
+    return app, kind
+
+
+def _cached_accounts(cache: Any) -> list[dict]:
+    return list(cache.search(_ACCOUNT)) if cache is not None else []
+
+
+def is_signed_in(mailbox: dict, allow_plaintext: bool) -> bool:
+    """True when the mailbox's token cache holds an account. Reads the cache only: no network."""
+    try:
+        cache, _ = _open_cache(mailbox, allow_plaintext)
+    except GraphAuthError:
+        return False
+    return bool(_cached_accounts(cache))
+
+
+def _pick_account(app: Any, address: str) -> dict | None:
+    accounts = app.get_accounts()
+    wanted = address.strip().lower()
+    for account in accounts:
+        if str(account.get("username", "")).lower() == wanted:
+            return account
+    # The sign-in name can differ from the mailbox address (an alias); a cache holds one mailbox.
+    return accounts[0] if len(accounts) == 1 else None
+
+
+def silent_token(mailbox: dict, allow_plaintext: bool) -> str | None:
+    """An access token from the cache (refreshed when needed), or None when not signed in."""
+    cache, _ = _open_cache(mailbox, allow_plaintext)
+    if not _cached_accounts(cache):
+        return None  # nothing to refresh: skip the network
+    app, _ = build_app(mailbox, allow_plaintext)
+    account = _pick_account(app, mailbox["address"])
+    if account is None:
+        return None
+    result = app.acquire_token_silent(scopes_for(mailbox), account=account)
+    if isinstance(result, dict) and result.get("access_token"):
+        return result["access_token"]
+    return None
+
+
+def classify_auth_error(result: dict, tenant: str | None = None) -> str:
+    """One line for a failed msal result (never the token), naming the fix where there is one."""
+    description = str(result.get("error_description") or "")
+    codes = " ".join(f"AADSTS{code}" for code in result.get("error_codes") or [])
+    text = f"{description} {codes}"
+
+    def has(*wanted: str) -> bool:
+        return any(code in text for code in wanted)
+
+    if has("AADSTS65001", "AADSTS90094"):
+        return f"admin consent required ({CONSENT_HELP})"
+    if has("AADSTS50105"):
+        return f"this app is blocked for your account in {tenant or 'your tenant'}; set a client_id"
+    if has("AADSTS50199", "AADSTS530033"):
+        return "device code sign-in blocked; use interactive sign-in"
+    first = next((line.strip() for line in description.splitlines() if line.strip()), "")
+    return first or str(result.get("error") or "sign-in failed")
+
+
+def _tenant(mailbox: dict) -> str:
+    return mailbox["address"].rpartition("@")[2].strip().lower()
+
+
+def _announce(message: str) -> None:
+    """The device-code instructions (a public URL and a one-time code) go to stderr."""
+    print(message, file=sys.stderr, flush=True)
+
+
+def _device_flow(app: Any, mailbox: dict, announce: Callable[[str], None]) -> dict:
+    flow = app.initiate_device_flow(scopes=scopes_for(mailbox))
+    if "user_code" not in flow:
+        raise GraphAuthError(classify_auth_error(flow, _tenant(mailbox)))
+    announce(str(flow.get("message") or f"Open {flow.get('verification_uri')} and enter {flow['user_code']}"))
+    return app.acquire_token_by_device_flow(flow)
+
+
+def login(
+    mailbox: dict,
+    allow_plaintext: bool,
+    device_code: bool,
+    announce: Callable[[str], None] = _announce,
+) -> str:
+    """Sign in and cache the tokens; returns the cache kind (`encrypted`, `plaintext`, `none`).
+
+    Interactive browser sign-in first; the device code flow when `device_code` is set or when no
+    browser can be opened. Raises GraphAuthError with `classify_auth_error`'s text on failure.
+    """
+    app, kind = build_app(mailbox, allow_plaintext)
+    scopes = scopes_for(mailbox)
+    if device_code:
+        result = _device_flow(app, mailbox, announce)
+    else:
+        announce(f"Finish the sign-in for {mailbox['address']} in the browser window that opens.")
+        try:
+            result = app.acquire_token_interactive(scopes, login_hint=mailbox["address"])
+        except Exception:  # noqa: BLE001 - no browser available (a server, a container, ssh)
+            announce("No browser could be opened; falling back to the device code flow.")
+            result = _device_flow(app, mailbox, announce)
+    if not isinstance(result, dict) or "access_token" not in result:
+        raise GraphAuthError(classify_auth_error(result or {}, _tenant(mailbox)))
+    if kind == "plaintext" and os.name != "nt":
+        try:
+            os.chmod(cache_path(mailbox), 0o600)
+        except OSError:
+            pass
+    return kind
+
+
+def logout(mailbox: dict) -> bool:
+    """Remove the mailbox's token cache; True when there was one.
+
+    The cache file is deleted. Keychain and libsecret entries have no delete in `msal-extensions`,
+    so those are overwritten with an empty cache.
+    """
+    path = cache_path(mailbox)
+    existed = path.exists()
+    try:
+        _, msal_extensions = _import_msal()
+        persistence = msal_extensions.build_encrypted_persistence(str(path))
+        try:
+            persistence.load()
+            existed = True
+            persistence.save("{}")
+        except Exception:  # noqa: BLE001 - nothing stored, or the store is not reachable
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise GraphAuthError(f"cannot remove {path}: {exc.strerror or exc}") from None
+    return existed

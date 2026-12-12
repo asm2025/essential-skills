@@ -1,0 +1,44 @@
+{
+  "value": [
+    {
+      "id": "19:chat-1@unq.gbl.spaces",
+      "topic": null,
+      "chatType": "oneOnOne",
+      "lastMessagePreview": {
+        "createdDateTime": "2026-12-09T10:00:00Z"
+      },
+      "members": [
+        {
+          "userId": "u-me",
+          "displayName": "Ahmed Assem",
+          "email": "ahmed.assem@vigilix.com"
+        },
+        {
+          "userId": "u-sara",
+          "displayName": "Sara Lee",
+          "email": "Sara@Vigilix.com"
+        }
+      ]
+    },
+    {
+      "id": "19:chat-2@thread.v2",
+      "topic": "Release crew",
+      "chatType": "group",
+      "lastMessagePreview": {
+        "createdDateTime": "2026-11-20T10:00:00Z"
+      },
+      "members": [
+        {
+          "userId": "u-me",
+          "displayName": "Ahmed Assem",
+          "email": "ahmed.assem@vigilix.com"
+        },
+        {
+          "userId": "u-sara",
+          "displayName": "Sara Lee",
+          "email": "sara@vigilix.com"
+        }
+      ]
+    }
+  ]
+}

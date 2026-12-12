@@ -1,0 +1,175 @@
+{
+  "sentitems": [
+    {
+      "id": "AAMk-sent-1",
+      "subject": "RE: Build pipeline failing",
+      "sentDateTime": "2026-12-08T15:04:05Z",
+      "receivedDateTime": "2026-12-08T15:04:06Z",
+      "from": {
+        "emailAddress": {
+          "name": "Ahmed Assem",
+          "address": "Ahmed.Assem@Vigilix.com"
+        }
+      },
+      "toRecipients": [
+        {
+          "emailAddress": {
+            "name": "Sara",
+            "address": "sara@vigilix.com"
+          }
+        }
+      ],
+      "ccRecipients": [
+        {
+          "emailAddress": {
+            "name": "Dev Team",
+            "address": "dev@vigilix.com"
+          }
+        }
+      ],
+      "conversationId": "conv-1",
+      "importance": "normal",
+      "flag": {
+        "flagStatus": "notFlagged"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk-sent-1",
+      "isDraft": false
+    },
+    {
+      "id": "AAMk-draft-1",
+      "subject": "Unfinished",
+      "sentDateTime": null,
+      "from": {
+        "emailAddress": {
+          "name": "ahmed.assem",
+          "address": "ahmed.assem@vigilix.com"
+        }
+      },
+      "toRecipients": [],
+      "ccRecipients": [],
+      "conversationId": "conv-9",
+      "importance": "normal",
+      "flag": {
+        "flagStatus": "notFlagged"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk-draft-1",
+      "isDraft": true
+    }
+  ],
+  "inbox": [
+    {
+      "id": "AAMk-in-1",
+      "subject": "Build pipeline failing",
+      "sentDateTime": "2026-12-08T14:29:58Z",
+      "receivedDateTime": "2026-12-08T14:30:00Z",
+      "from": {
+        "emailAddress": {
+          "name": "Sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "toRecipients": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          }
+        }
+      ],
+      "ccRecipients": [],
+      "conversationId": "conv-1",
+      "importance": "normal",
+      "flag": {
+        "flagStatus": "notFlagged"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk-in-1",
+      "isDraft": false
+    },
+    {
+      "id": "AAMk-in-2",
+      "subject": "Quarterly invoice",
+      "sentDateTime": "2026-12-09T13:00:00Z",
+      "receivedDateTime": "2026-12-09T13:00:03Z",
+      "from": {
+        "emailAddress": {
+          "name": "Billing",
+          "address": "billing@vigilix.com"
+        }
+      },
+      "toRecipients": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          }
+        }
+      ],
+      "ccRecipients": [],
+      "conversationId": "conv-2",
+      "importance": "high",
+      "flag": {
+        "flagStatus": "flagged"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk-in-2",
+      "isDraft": false
+    },
+    {
+      "id": "AAMk-in-3",
+      "subject": "Weekly newsletter",
+      "sentDateTime": "2026-12-09T09:00:00Z",
+      "receivedDateTime": "2026-12-09T09:00:01Z",
+      "from": {
+        "emailAddress": {
+          "name": "News",
+          "address": "news@example.com"
+        }
+      },
+      "toRecipients": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          }
+        }
+      ],
+      "ccRecipients": [],
+      "conversationId": "conv-3",
+      "importance": "low",
+      "flag": {
+        "flagStatus": "notFlagged"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk-in-3",
+      "isDraft": false
+    }
+  ],
+  "vigilix": [
+    {
+      "id": "AAMk-vig-1",
+      "subject": "Vigilix onboarding",
+      "sentDateTime": "2026-12-10T16:00:00Z",
+      "receivedDateTime": "2026-12-10T16:00:02Z",
+      "from": {
+        "emailAddress": {
+          "name": "PM",
+          "address": "pm@vigilix.com"
+        }
+      },
+      "toRecipients": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          }
+        }
+      ],
+      "ccRecipients": [],
+      "conversationId": "conv-4",
+      "importance": "high",
+      "flag": {
+        "flagStatus": "notFlagged"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk-vig-1",
+      "isDraft": false
+    }
+  ]
+}

@@ -1,0 +1,355 @@
+import json
+import os
+from pathlib import Path
+
+import msal
+import msal_extensions
+import pytest
+
+import auth
+from ws import graph_auth
+from ws.cli import run_main
+
+MAILBOX = {
+    "name": "ahmed", "address": "Ahmed.Assem@Flairstech.com", "backend": "graph",
+    "folders": ["Sent Items", "Inbox"], "client_id": None, "teams": True, "calendar": True,
+    "transcripts": False,
+}
+SECRET = "eyJ-SECRET-ACCESS-TOKEN"
+
+
+def write_config(mailboxes, settings=None):
+    home = Path(os.environ["WORK_SUMMARY_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        "version": 1, "me": {"name": "Ahmed"}, "settings": settings or {}, "audiences": {}, "targets": {},
+        "rules": [],
+        "clients": {"flairstech": {
+            "domains": [], "timezone": "America/Toronto", "work_week": ["mon", "tue", "wed", "thu", "fri"],
+            "author_emails": [], "repos": [], "mailboxes": mailboxes,
+        }},
+    }
+    (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+
+@pytest.fixture
+def file_cache(monkeypatch):
+    """A file persistence stands in for the encrypted store (DPAPI, Keychain, libsecret)."""
+    monkeypatch.setattr(msal_extensions, "build_encrypted_persistence", lambda location: msal_extensions.FilePersistence(location))
+
+
+class FakeApp:
+    """Stands in for msal.PublicClientApplication; records how it was built and called."""
+
+    instances = []
+    interactive = {"access_token": SECRET}
+    interactive_error = None
+    flow = {"user_code": "ABCD1234", "message": "Open https://microsoft.com/devicelogin and enter ABCD1234"}
+    device_result = {"access_token": SECRET}
+    accounts = []
+    silent = {"access_token": SECRET}
+
+    def __init__(self, client_id, authority=None, token_cache=None, **kw):
+        self.client_id, self.authority, self.token_cache = client_id, authority, token_cache
+        self.calls = []
+        FakeApp.instances.append(self)
+
+    def acquire_token_interactive(self, scopes, **kw):
+        self.calls.append(("interactive", list(scopes), kw))
+        if FakeApp.interactive_error:
+            raise FakeApp.interactive_error
+        return FakeApp.interactive
+
+    def initiate_device_flow(self, scopes=None):
+        self.calls.append(("initiate", list(scopes)))
+        return FakeApp.flow
+
+    def acquire_token_by_device_flow(self, flow):
+        self.calls.append(("device", flow))
+        return FakeApp.device_result
+
+    def get_accounts(self, username=None):
+        return list(FakeApp.accounts)
+
+    def acquire_token_silent(self, scopes, account=None):
+        self.calls.append(("silent", list(scopes), account))
+        return FakeApp.silent
+
+
+@pytest.fixture
+def fake_app(monkeypatch, file_cache):
+    FakeApp.instances = []
+    FakeApp.interactive = {"access_token": SECRET}
+    FakeApp.interactive_error = None
+    FakeApp.flow = {"user_code": "ABCD1234", "message": "Open https://microsoft.com/devicelogin and enter ABCD1234"}
+    FakeApp.device_result = {"access_token": SECRET}
+    FakeApp.accounts = []
+    FakeApp.silent = {"access_token": SECRET}
+    monkeypatch.setattr(msal, "PublicClientApplication", FakeApp)
+    return FakeApp
+
+
+def test_scopes_for():
+    assert graph_auth.scopes_for({"teams": False, "transcripts": False}) == ["Mail.Read", "Calendars.Read"]
+    assert graph_auth.scopes_for({"teams": True}) == ["Mail.Read", "Calendars.Read", "Chat.Read"]
+    assert graph_auth.scopes_for({}) == ["Mail.Read", "Calendars.Read", "Chat.Read"]  # teams defaults on
+    scopes = graph_auth.scopes_for({"teams": False, "transcripts": True})
+    assert "OnlineMeetings.Read" in scopes and "OnlineMeetingTranscript.Read.All" in scopes
+    assert "Chat.Read" not in scopes
+
+
+def test_authority_for():
+    assert graph_auth.authority_for("Ahmed@Flairstech.com") == "https://login.microsoftonline.com/flairstech.com"
+    assert "common" not in graph_auth.authority_for("a@b.co")
+    with pytest.raises(graph_auth.GraphAuthError):
+        graph_auth.authority_for("not-an-address")
+
+
+def test_default_client_id():
+    assert graph_auth.DEFAULT_CLIENT_ID == "14d82eec-204b-4c2f-b7e8-296a70dab67e"
+
+
+@pytest.mark.parametrize("result, expected", [
+    ({"error_description": "AADSTS65001: The user or administrator has not consented"},
+     "admin consent required (see references/admin-consent-request.md)"),
+    ({"error_description": "AADSTS90094: The grant requires admin permission"},
+     "admin consent required (see references/admin-consent-request.md)"),
+    ({"error": "invalid_grant", "error_codes": [65001], "error_description": ""},
+     "admin consent required (see references/admin-consent-request.md)"),
+    ({"error_description": "AADSTS50105: Your administrator has configured the application to block users"},
+     "this app is blocked for your account in your tenant; set a client_id"),
+    ({"error_description": "AADSTS50199: Device code is not allowed"},
+     "device code sign-in blocked; use interactive sign-in"),
+    ({"error_description": "AADSTS530033: Device code flow is blocked"},
+     "device code sign-in blocked; use interactive sign-in"),
+    ({"error_description": "AADSTS700016: Application not found in the directory\r\nTrace ID: abc\r\nCorrelation ID: def"},
+     "AADSTS700016: Application not found in the directory"),
+    ({"error": "access_denied"}, "access_denied"),
+    ({}, "sign-in failed"),
+])
+def test_classify_auth_error(result, expected):
+    assert graph_auth.classify_auth_error(result) == expected
+
+
+def test_classify_names_the_tenant():
+    text = graph_auth.classify_auth_error({"error_description": "AADSTS50105: blocked"}, "flairstech.com")
+    assert text == "this app is blocked for your account in flairstech.com; set a client_id"
+
+
+def test_no_plaintext_without_optin(monkeypatch):
+    def broken(location):
+        raise RuntimeError("no libsecret")
+
+    monkeypatch.setattr(msal_extensions, "build_encrypted_persistence", broken)
+    cache, kind = graph_auth._open_cache(MAILBOX, allow_plaintext=False)
+    assert (cache, kind) == (None, "none")
+    assert not graph_auth.cache_path(MAILBOX).exists()
+    cache, kind = graph_auth._open_cache(MAILBOX, allow_plaintext=True)
+    assert kind == "plaintext" and cache is not None
+
+
+def test_unreachable_store_counts_as_unavailable(monkeypatch):
+    """A store that builds but fails to load (no D-Bus, locked keychain) is not used silently."""
+
+    class Locked:
+        def load(self):
+            raise OSError("keychain locked")
+
+    monkeypatch.setattr(msal_extensions, "build_encrypted_persistence", lambda location: Locked())
+    assert graph_auth._open_cache(MAILBOX, False) == (None, "none")
+
+
+def test_build_app_uses_tenant_and_client_id(fake_app):
+    app, kind = graph_auth.build_app(MAILBOX, False)
+    assert kind == "encrypted"
+    assert app.authority == "https://login.microsoftonline.com/flairstech.com"
+    assert app.client_id == graph_auth.DEFAULT_CLIENT_ID
+    app, _ = graph_auth.build_app({**MAILBOX, "client_id": "my-app-id"}, False)
+    assert app.client_id == "my-app-id"
+
+
+def test_cache_path_is_per_mailbox(tmp_path):
+    path = graph_auth.cache_path(MAILBOX)
+    assert path == Path(os.environ["WORK_SUMMARY_HOME"]) / "tokens" / "ahmed.bin"
+    assert graph_auth.cache_path({"name": "a/b:c"}).name == "a_b_c.bin"
+
+
+def test_login_interactive(fake_app):
+    announced = []
+    kind = graph_auth.login(MAILBOX, False, False, announce=announced.append)
+    assert kind == "encrypted"
+    app = fake_app.instances[-1]
+    assert app.calls == [("interactive", ["Mail.Read", "Calendars.Read", "Chat.Read"], {"login_hint": MAILBOX["address"]})]
+    assert any("browser" in line for line in announced)
+    assert SECRET not in "".join(announced)
+
+
+def test_login_falls_back_to_device_code_without_a_browser(fake_app):
+    fake_app.interactive_error = RuntimeError("no browser")
+    announced = []
+    assert graph_auth.login(MAILBOX, False, False, announce=announced.append) == "encrypted"
+    steps = [call[0] for call in fake_app.instances[-1].calls]
+    assert steps == ["interactive", "initiate", "device"]
+    assert any("ABCD1234" in line for line in announced)
+
+
+def test_login_device_code_flag_skips_the_browser(fake_app):
+    graph_auth.login(MAILBOX, False, True, announce=lambda line: None)
+    assert [c[0] for c in fake_app.instances[-1].calls] == ["initiate", "device"]
+
+
+def test_login_failure_is_classified_and_hides_the_trace(fake_app):
+    fake_app.interactive = {"error": "invalid_grant", "error_description": "AADSTS65001: consent\r\nTrace ID: 1234"}
+    with pytest.raises(graph_auth.GraphAuthError) as info:
+        graph_auth.login(MAILBOX, False, False, announce=lambda line: None)
+    assert str(info.value) == "admin consent required (see references/admin-consent-request.md)"
+
+
+def test_login_device_code_blocked(fake_app):
+    fake_app.flow = {"error": "invalid_request", "error_description": "AADSTS530033: device code blocked"}
+    with pytest.raises(graph_auth.GraphAuthError, match="device code sign-in blocked; use interactive sign-in"):
+        graph_auth.login(MAILBOX, False, True, announce=lambda line: None)
+
+
+def test_login_blocked_app_names_the_tenant(fake_app):
+    fake_app.interactive = {"error_description": "AADSTS50105: blocked"}
+    with pytest.raises(graph_auth.GraphAuthError, match="in flairstech.com; set a client_id"):
+        graph_auth.login(MAILBOX, False, False, announce=lambda line: None)
+
+
+def test_login_reports_a_plaintext_cache(monkeypatch, fake_app):
+    def broken(location):
+        raise RuntimeError("no store")
+
+    monkeypatch.setattr(msal_extensions, "build_encrypted_persistence", broken)
+    assert graph_auth.login(MAILBOX, True, False, announce=lambda line: None) == "plaintext"
+    assert graph_auth.login(MAILBOX, False, False, announce=lambda line: None) == "none"
+
+
+def test_silent_token_without_an_account_makes_no_network_call(fake_app, monkeypatch):
+    monkeypatch.setattr(msal, "PublicClientApplication", lambda *a, **k: pytest.fail("must not contact the tenant"))
+    assert graph_auth.silent_token(MAILBOX, False) is None
+
+
+def test_silent_token_from_the_cache(fake_app, monkeypatch):
+    monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
+    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    assert graph_auth.silent_token(MAILBOX, False) == SECRET
+    call = fake_app.instances[-1].calls[-1]
+    assert call[0] == "silent" and call[2] == fake_app.accounts[0]
+    fake_app.silent = {"error": "invalid_grant"}
+    assert graph_auth.silent_token(MAILBOX, False) is None
+
+
+def test_silent_token_with_an_alias_account_and_two_accounts(fake_app, monkeypatch):
+    monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
+    fake_app.accounts = [{"username": "ahmed@flairstech.onmicrosoft.com"}]
+    assert graph_auth.silent_token(MAILBOX, False) == SECRET  # one account: the sign-in name may differ
+    fake_app.accounts = [{"username": "a@x.com"}, {"username": "b@x.com"}]
+    assert graph_auth.silent_token(MAILBOX, False) is None  # ambiguous
+
+
+def test_is_signed_in_reads_the_cache_only(fake_app, monkeypatch):
+    monkeypatch.setattr(msal, "PublicClientApplication", lambda *a, **k: pytest.fail("must not contact the tenant"))
+    assert graph_auth.is_signed_in(MAILBOX, False) is False
+    monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
+    assert graph_auth.is_signed_in(MAILBOX, False) is True
+
+
+def test_logout_removes_the_cache_file(file_cache):
+    path = graph_auth.cache_path(MAILBOX)
+    path.parent.mkdir(parents=True)
+    path.write_text("{}", encoding="utf-8")
+    assert graph_auth.logout(MAILBOX) is True
+    assert not path.exists()
+    assert graph_auth.logout(MAILBOX) is False
+
+
+def run(argv):
+    return run_main(auth.main, argv)
+
+
+def test_cli_login_and_logout(monkeypatch, capsys, file_cache):
+    write_config([MAILBOX])
+    seen = {}
+
+    def fake_login(mailbox, allow_plaintext, device_code, **kw):
+        seen.update(mailbox=mailbox["name"], plaintext=allow_plaintext, device=device_code)
+        return "encrypted"
+
+    monkeypatch.setattr(graph_auth, "login", fake_login)
+    assert run(["login", "ahmed"]) == 0
+    assert capsys.readouterr().out == "signed in to Ahmed.Assem@Flairstech.com (token cache: encrypted)\n"
+    assert seen == {"mailbox": "ahmed", "plaintext": False, "device": False}
+    assert run(["login", "ahmed", "--device-code"]) == 0
+    assert seen["device"] is True
+    capsys.readouterr()
+    assert run(["logout", "ahmed"]) == 0
+    assert capsys.readouterr().out.strip() == "no stored sign-in for ahmed"
+
+
+def test_cli_login_passes_the_plaintext_setting(monkeypatch, capsys):
+    write_config([MAILBOX], {"allow_plaintext_token_cache": True})
+    seen = {}
+    monkeypatch.setattr(graph_auth, "login", lambda mb, plain, device, **kw: seen.setdefault("plain", plain) and "plaintext")
+    assert run(["login", "ahmed"]) == 0
+    assert seen["plain"] is True
+    assert "(token cache: plaintext)" in capsys.readouterr().out
+
+
+def test_cli_login_failure_exits_1(monkeypatch, capsys):
+    write_config([MAILBOX])
+
+    def failing(*a, **k):
+        raise graph_auth.GraphAuthError("admin consent required (see references/admin-consent-request.md)")
+
+    monkeypatch.setattr(graph_auth, "login", failing)
+    assert run(["login", "ahmed"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == "ERROR: admin consent required (see references/admin-consent-request.md)\n"
+    assert captured.out == ""
+
+
+def test_cli_login_unknown_or_wrong_backend_is_a_usage_error(capsys):
+    write_config([MAILBOX, {**MAILBOX, "name": "desk", "backend": "outlook-desktop"}])
+    assert run(["login", "ghost"]) == 2
+    assert "no mailbox named 'ghost'" in capsys.readouterr().err
+    assert run(["login", "desk"]) == 2
+    assert "outlook-desktop" in capsys.readouterr().err
+    assert run(["logout", "desk"]) == 2
+
+
+def test_status_lists_mailboxes(run_script):
+    write_config([MAILBOX, {**MAILBOX, "name": "desk", "backend": "outlook-desktop"}])
+    result = run_script("auth.py", "status")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["ahmed: not signed in"]  # the outlook-desktop mailbox is not listed
+
+
+def test_status_keeps_the_bitbucket_lines(run_script):
+    write_config([MAILBOX])
+    cfg_path = Path(os.environ["WORK_SUMMARY_HOME"]) / "config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["clients"]["flairstech"]["bitbucket"] = [{"workspace": "acme", "email": "me@acme.com"}]
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    assert run_script("auth.py", "status").stdout.splitlines() == ["acme: no token", "ahmed: not signed in"]
+
+
+def test_status_says_signed_in_when_the_cache_has_an_account(run_script, monkeypatch, capsys):
+    write_config([MAILBOX])
+    monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
+    assert run(["status"]) == 0
+    assert capsys.readouterr().out == "ahmed: signed in\n"
+
+
+def test_a_real_msal_cache_file_is_read_and_removed(file_cache):
+    path = graph_auth.cache_path(MAILBOX)
+    path.parent.mkdir(parents=True)
+    account = {
+        "home_account_id": "1.2", "environment": "login.microsoftonline.com", "realm": "t",
+        "local_account_id": "1", "username": "ahmed.assem@flairstech.com", "authority_type": "MSSTS",
+    }
+    path.write_text(json.dumps({"Account": {"1.2-login.microsoftonline.com-t": account}}), encoding="utf-8")
+    assert graph_auth.is_signed_in(MAILBOX, False) is True
+    assert graph_auth.logout(MAILBOX) is True
+    assert graph_auth.is_signed_in(MAILBOX, False) is False

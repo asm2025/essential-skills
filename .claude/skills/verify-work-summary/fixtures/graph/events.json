@@ -1,0 +1,322 @@
+{
+  "value": [
+    {
+      "id": "EV-standup",
+      "subject": "Daily standup",
+      "start": {
+        "dateTime": "2026-12-08T14:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-08T14:30:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": {
+        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-standup"
+    },
+    {
+      "id": "EV-declined",
+      "subject": "Offsite planning",
+      "start": {
+        "dateTime": "2026-12-08T16:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-08T17:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "declined",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-declined"
+    },
+    {
+      "id": "EV-tentative",
+      "subject": "Maybe sync",
+      "start": {
+        "dateTime": "2026-12-09T15:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-09T15:30:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "tentativelyAccepted",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "tentative",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-tentative"
+    },
+    {
+      "id": "EV-notresponded",
+      "subject": "Unanswered invite",
+      "start": {
+        "dateTime": "2026-12-09T17:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-09T18:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "notResponded",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-notresponded"
+    },
+    {
+      "id": "EV-free",
+      "subject": "Focus block",
+      "start": {
+        "dateTime": "2026-12-10T14:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-10T16:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "ahmed.assem",
+          "address": "ahmed.assem@vigilix.com"
+        }
+      },
+      "attendees": [],
+      "responseStatus": {
+        "response": "organizer",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "free",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-free"
+    },
+    {
+      "id": "EV-allday",
+      "subject": "Company holiday",
+      "start": {
+        "dateTime": "2026-12-10T05:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-11T05:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": true,
+      "isCancelled": false,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-allday"
+    },
+    {
+      "id": "EV-cancelled",
+      "subject": "Cancelled review",
+      "start": {
+        "dateTime": "2026-12-10T18:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-10T19:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": false,
+      "isCancelled": true,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-cancelled"
+    },
+    {
+      "id": "EV-mine",
+      "subject": "Architecture review (PMNV-33)",
+      "start": {
+        "dateTime": "2026-12-10T19:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-10T20:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "ahmed.assem",
+          "address": "ahmed.assem@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "sara",
+            "address": "sara@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "organizer",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-mine"
+    },
+    {
+      "id": "EV-next",
+      "subject": "Sprint planning",
+      "start": {
+        "dateTime": "2026-12-14T15:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-14T16:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": null,
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-next"
+    }
+  ]
+}
