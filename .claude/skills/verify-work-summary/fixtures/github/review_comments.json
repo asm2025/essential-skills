@@ -1,0 +1,29 @@
+[
+  {
+    "id": 7001,
+    "user": {"login": "asm2025"},
+    "path": "src/export.py",
+    "body": "nit: rename this, see PMNV-80",
+    "created_at": "2026-12-10T09:00:00Z",
+    "html_url": "https://github.com/acme/portal/pull/51#discussion_r7001",
+    "pull_request_url": "https://api.github.com/repos/acme/portal/pulls/51"
+  },
+  {
+    "id": 7002,
+    "user": {"login": "someoneelse"},
+    "path": "src/export.py",
+    "body": "agreed",
+    "created_at": "2026-12-10T09:05:00Z",
+    "html_url": "https://github.com/acme/portal/pull/51#discussion_r7002",
+    "pull_request_url": "https://api.github.com/repos/acme/portal/pulls/51"
+  },
+  {
+    "id": 7003,
+    "user": {"login": "asm2025"},
+    "path": "src/old.py",
+    "body": "earlier note",
+    "created_at": "2026-12-01T09:00:00Z",
+    "html_url": "https://github.com/acme/portal/pull/40#discussion_r7003",
+    "pull_request_url": "https://api.github.com/repos/acme/portal/pulls/40"
+  }
+]

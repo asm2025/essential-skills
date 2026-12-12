@@ -8,13 +8,19 @@ does not, collect records one "not configured" state and never calls the reader.
 from typing import Callable
 
 from ws.sources.base import Reader
+from ws.sources.bitbucket import collect_bitbucket
+from ws.sources.bitbucket import configured as bitbucket_configured
 from ws.sources.git import collect_git
 from ws.sources.git import configured as git_configured
+from ws.sources.github import collect_github
+from ws.sources.github import configured as github_configured
 
 ORDER = ("git", "github", "bitbucket", "outlook-desktop", "graph", "transcripts")
 
 _AVAILABLE: dict[str, tuple[Reader, Callable[[dict], bool]]] = {
     "git": (collect_git, git_configured),
+    "github": (collect_github, github_configured),
+    "bitbucket": (collect_bitbucket, bitbucket_configured),
 }
 
 READERS: dict[str, Reader] = {name: _AVAILABLE[name][0] for name in ORDER if name in _AVAILABLE}

@@ -1,0 +1,230 @@
+"""The Bitbucket Cloud reader: pull requests opened, approved, and commented on, over REST.
+
+Runs for the client's repos whose `origin` is on bitbucket.org in a workspace configured for the
+client (`bitbucket: [{workspace, email}]`). The Atlassian API token for a workspace lives in the
+OS keychain as `bitbucket:<workspace>`; requests use basic auth with the configured email.
+`bb_pr_to_items` is a pure conversion; `make_session`, `fetch_all`, and `read_repo` do the HTTP.
+"""
+
+from functools import partial
+
+from ws.items import Item, extract_refs, in_period
+from ws.keychain import get_secret
+from ws.period import Period
+from ws.remotes import origin_url, parse_remote
+from ws.sources.base import RunContext, TargetIterator, TargetUnavailable
+from ws.times import parse_source_time, to_utc_z
+
+HOST = "bitbucket.org"
+API = "https://api.bitbucket.org/2.0/"
+TIMEOUT_SECONDS = 30
+PAGE_LENGTH = 50
+STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]
+_DETAIL_LIMIT = 200
+
+
+def secret_name(workspace: str) -> str:
+    return f"bitbucket:{workspace}"
+
+
+def configured(client_cfg: dict) -> bool:
+    return bool(client_cfg.get("bitbucket"))
+
+
+def _one_line(text, limit: int = _DETAIL_LIMIT) -> str:
+    flat = " ".join((text or "").split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def _iso(value) -> str | None:
+    moment = parse_source_time(value)
+    return moment.isoformat() if moment else None
+
+
+def _account(user) -> str:
+    return str(user.get("account_id") or "") if isinstance(user, dict) else ""
+
+
+def _html_link(obj) -> str | None:
+    links = obj.get("links") if isinstance(obj, dict) else None
+    html = links.get("html") if isinstance(links, dict) else None
+    return html.get("href") if isinstance(html, dict) else None
+
+
+def bb_pr_to_items(
+    pr: dict, activity: list[dict], me_account_id: str, repo: str, client: str,
+    period: Period | None = None,
+) -> list[Item]:
+    """My items on one pull request: its opening (when I wrote it), my approval, my comments.
+
+    `activity` is the `values` of `.../pullrequests/<id>/activity`. `repo` is the config repo name.
+    With a `period`, items that start outside it are dropped. Bitbucket gives no e-mail address
+    for a person, so `people` stays empty.
+    """
+    number = pr["id"]
+    title = pr.get("title") or ""
+    pr_link = _html_link(pr)
+    base = f"bitbucket:{repo}:pr:{number}"
+    items: list[Item] = []
+
+    def add(item: Item) -> None:
+        if item.start and (period is None or in_period(item, period)):
+            items.append(item)
+
+    if _account(pr.get("author")) == me_account_id:
+        add(Item(
+            id=base, source="bitbucket", kind="pull_request", start=_iso(pr.get("created_on")) or "",
+            end=None, title=title, detail=f"state: {str(pr.get('state') or 'unknown').lower()}",
+            client=client, project=repo, link=pr_link, refs=extract_refs(title, pr.get("description") or ""),
+        ))
+    for entry in activity:
+        approval = entry.get("approval")
+        if isinstance(approval, dict) and _account(approval.get("user")) == me_account_id:
+            add(Item(
+                id=f"{base}:approval", source="bitbucket", kind="review",
+                start=_iso(approval.get("date")) or "", end=None,
+                title=f"Approved PR #{number}: {title}", detail="approved",
+                client=client, project=repo, link=pr_link, refs=extract_refs(title),
+            ))
+        comment = entry.get("comment")
+        if (
+            isinstance(comment, dict)
+            and not comment.get("deleted")
+            and _account(comment.get("user")) == me_account_id
+        ):
+            raw = (comment.get("content") or {}).get("raw") or ""
+            inline = comment.get("inline")
+            path = inline.get("path") if isinstance(inline, dict) else None
+            body = _one_line(raw)
+            add(Item(
+                id=f"{base}:comment:{comment['id']}", source="bitbucket", kind="review",
+                start=_iso(comment.get("created_on")) or "", end=None,
+                title=f"Review comment on PR #{number}: {title}",
+                detail=("comment: " + (f"{path}: {body}" if path else body)).rstrip(": "),
+                client=client, project=repo, link=_html_link(comment) or pr_link,
+                refs=extract_refs(title, raw),
+            ))
+    return items
+
+
+def make_session(email: str, token: str):
+    """A `requests` session that signs every call with basic auth (email, API token)."""
+    import requests
+
+    session = requests.Session()
+    session.auth = (email, token)
+    session.headers["Accept"] = "application/json"
+    return session
+
+
+class BitbucketError(Exception):
+    """A Bitbucket call failed; the message never holds the token."""
+
+
+def _get(session, url: str, params=None) -> dict:
+    try:
+        response = session.get(url, params=params, timeout=TIMEOUT_SECONDS)
+    except Exception as exc:  # requests.RequestException and its kin
+        raise BitbucketError(f"cannot reach Bitbucket ({type(exc).__name__})") from None
+    status = response.status_code
+    if status in (401, 403):
+        raise BitbucketError(f"Bitbucket rejected the email and token (HTTP {status})")
+    if status == 404:
+        raise BitbucketError("not found on Bitbucket (HTTP 404)")
+    if status != 200:
+        raise BitbucketError(f"Bitbucket answered HTTP {status}")
+    try:
+        data = response.json()
+    except ValueError:
+        raise BitbucketError("Bitbucket returned something that is not JSON") from None
+    if not isinstance(data, dict):
+        raise BitbucketError("Bitbucket returned an unexpected answer")
+    return data
+
+
+def fetch_all(get, url: str, params=None) -> list:
+    """Every `values` entry of a paged call, following `next` links.
+
+    `get(url, params=None)` returns the decoded JSON of one page. A `next` link already carries
+    its query, so only the first call gets `params`.
+    """
+    values: list = []
+    page = get(url, params)
+    while True:
+        values.extend(page.get("values") or [])
+        next_url = page.get("next")
+        if not next_url:
+            return values
+        page = get(next_url, None)
+
+
+def read_repo(
+    repo: str, workspace: str, slug: str, client: str, session, me: str, period: Period
+) -> list[Item]:
+    """The client's Bitbucket items in one repo. Raises TargetUnavailable when a call fails."""
+    def get(url, params=None):
+        return _get(session, url, params)
+
+    base = f"{API}repositories/{workspace}/{slug}/pullrequests"
+    params = {
+        "q": f"updated_on >= {to_utc_z(period.start, fraction=True)}",
+        "state": STATES,
+        "sort": "-updated_on",
+        "pagelen": PAGE_LENGTH,
+    }
+    items: dict[str, Item] = {}
+    try:
+        for pr in fetch_all(get, base, params):
+            activity = fetch_all(get, f"{base}/{pr['id']}/activity", {"pagelen": PAGE_LENGTH})
+            for item in bb_pr_to_items(pr, activity, me, repo, client, period):
+                items.setdefault(item.id, item)
+    except BitbucketError as exc:
+        raise TargetUnavailable(repo, str(exc)) from exc
+    return sorted(items.values(), key=lambda i: (i.start, i.id))
+
+
+def _account_id(session, workspace: str, repo: str) -> str:
+    try:
+        who = _get(session, f"{API}user")
+    except BitbucketError as exc:
+        raise TargetUnavailable(repo, f"{exc} for workspace {workspace}") from exc
+    account = who.get("account_id")
+    if not account:
+        raise TargetUnavailable(repo, f"Bitbucket gave no account for workspace {workspace}")
+    return str(account)
+
+
+def _job(repo, workspace, slug, client, email, period, state: dict) -> list[Item]:
+    """Read one repo; the session and account id are made once per workspace."""
+    if workspace not in state:
+        token = get_secret(secret_name(workspace))
+        if not token:
+            raise TargetUnavailable(
+                repo, f"no Bitbucket token for {workspace}; run auth.py bitbucket set-token {workspace}"
+            )
+        session = make_session(email, token)
+        state[workspace] = (session, _account_id(session, workspace, repo))
+    session, me = state[workspace]
+    return read_repo(repo, workspace, slug, client, session, me, period)
+
+
+def collect_bitbucket(
+    cfg: dict, client: str, client_cfg: dict, period: Period, ctx: RunContext
+) -> TargetIterator:
+    emails = {
+        entry["workspace"].lower(): (entry["workspace"], entry["email"])
+        for entry in client_cfg.get("bitbucket") or []
+    }
+    state: dict = {}
+    jobs = []
+    for repo in client_cfg.get("repos") or []:
+        url = origin_url(repo["path"])
+        parsed = parse_remote(url) if url else None
+        if not parsed or parsed[0] != HOST or parsed[1].lower() not in emails:
+            continue
+        workspace, email = emails[parsed[1].lower()]
+        jobs.append((repo["name"], partial(_job, repo["name"], workspace, parsed[2], client, email, period, state)))
+    if not jobs:
+        # No repo reads from a configured workspace: the source is still read, and finds nothing.
+        jobs = [("", list)]
+    return TargetIterator(jobs)

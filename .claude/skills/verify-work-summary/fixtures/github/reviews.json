@@ -1,0 +1,38 @@
+[
+  {
+    "id": 9001,
+    "user": {"login": "Asm2025"},
+    "state": "APPROVED",
+    "body": "Looks good,\nPMNV-80 verified",
+    "submitted_at": "2026-12-09T15:00:00Z",
+    "html_url": "https://github.com/acme/portal/pull/51#pullrequestreview-9001",
+    "pull_request_url": "https://api.github.com/repos/acme/portal/pulls/51"
+  },
+  {
+    "id": 9002,
+    "user": {"login": "asm2025"},
+    "state": "COMMENTED",
+    "body": "",
+    "submitted_at": "2026-11-20T10:00:00Z",
+    "html_url": "https://github.com/acme/portal/pull/51#pullrequestreview-9002",
+    "pull_request_url": "https://api.github.com/repos/acme/portal/pulls/51"
+  },
+  {
+    "id": 9003,
+    "user": {"login": "someoneelse"},
+    "state": "APPROVED",
+    "body": "",
+    "submitted_at": "2026-12-09T16:00:00Z",
+    "html_url": "https://github.com/acme/portal/pull/51#pullrequestreview-9003",
+    "pull_request_url": "https://api.github.com/repos/acme/portal/pulls/51"
+  },
+  {
+    "id": 9004,
+    "user": {"login": "asm2025"},
+    "state": "PENDING",
+    "body": "draft",
+    "submitted_at": null,
+    "html_url": "https://github.com/acme/portal/pull/51#pullrequestreview-9004",
+    "pull_request_url": "https://api.github.com/repos/acme/portal/pulls/51"
+  }
+]
