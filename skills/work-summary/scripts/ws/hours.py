@@ -40,6 +40,15 @@ class Row:
     long_day: bool = False
 
 
+def order_key(date: str, client: str, task: str, task_key: str = "") -> tuple:
+    """Rows are ordered by date, client, then task, ignoring case."""
+    return (date, client.casefold(), task.casefold(), task_key)
+
+
+def sort_key(row: Row) -> tuple:
+    return order_key(row.date, row.client, row.task, row.task_key)
+
+
 def task_key_for(item: Item) -> str:
     if item.refs:
         return item.refs[0]
@@ -119,14 +128,14 @@ def _sessions(commits: list, gap: timedelta, lead_in: timedelta, key: str) -> li
     return intervals
 
 
-def _settings(settings: dict) -> dict:
-    hours = settings.get("hours", settings) if isinstance(settings.get("hours"), dict) else settings
+def _settings(hours: dict) -> dict:
+    """The hours settings (settings.hours), with a default for each key that is missing."""
     merged = dict(HOURS_DEFAULTS)
     merged.update({k: v for k, v in hours.items() if k in HOURS_DEFAULTS and v is not None})
     return merged
 
 
-def _build_intervals(items: list, cfg: dict, tz: ZoneInfo) -> list[_Interval]:
+def _build_intervals(items: list, cfg: dict) -> list[_Interval]:
     """Intervals for one client's items, before the split at midnight."""
     gap = timedelta(minutes=cfg["session_gap_minutes"])
     lead_in = timedelta(minutes=cfg["session_lead_in_minutes"])
@@ -162,7 +171,7 @@ def _walk(intervals: list[_Interval]) -> None:
     for left, right in zip(points, points[1:]):
         covering = [iv for iv in intervals if iv.start <= left and iv.end >= right]
         if covering:
-            best = min(covering, key=lambda iv: (iv.priority, iv.start))
+            best = min(covering, key=lambda iv: (iv.priority, iv.start, iv.key, iv.item_ids[0]))
             best.counted += right - left
 
 
@@ -258,7 +267,7 @@ def _task_text(key: str, group_items: list) -> str:
 
 def estimate(
     items: list,
-    settings: dict,
+    settings: dict,  # the settings.hours object of the config
     tz_by_client: dict,
     now: datetime | None = None,
 ) -> list[Row]:
@@ -283,7 +292,7 @@ def estimate(
         if tz is None:
             raise RuntimeFailure(f"no time zone known for client {client!r}")
         rows.extend(_client_rows(client, client_items, cfg, tz, step_us, step, long_day))
-    rows.sort(key=lambda r: (r.date, r.client, r.task, r.task_key))
+    rows.sort(key=sort_key)
     return rows
 
 
@@ -298,7 +307,7 @@ def _client_rows(client, items, cfg, tz, step_us, step, long_day) -> list[Row]:
 
     # Intervals, split at local midnights, per day.
     days: dict = {}
-    for interval in _build_intervals(items, cfg, tz):
+    for interval in _build_intervals(items, cfg):
         for day, piece in _split_at_midnight(interval, tz):
             days.setdefault(day, []).append(piece)
 

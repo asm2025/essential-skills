@@ -63,7 +63,7 @@ def test_estimate_prints_numbered_rows(tmp_path, run_script):
     assert table_lines(r.stdout)[0].split()[:3] == ["1", "2026-12-08", "acme"]
     rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
     assert [(x["date"], x["task_key"], x["proposed_hours"]) for x in rows] == [
-        ("2026-12-08", "meeting:standup", 1.0), ("2026-12-08", "repo:portal", 2.5), ("2026-12-09", "repo:api", 0.5),
+        ("2026-12-08", "repo:portal", 2.5), ("2026-12-08", "meeting:standup", 1.0), ("2026-12-09", "repo:api", 0.5),
     ]
     assert all(x["final_hours"] is None for x in rows)
 
@@ -93,8 +93,9 @@ def test_adjust_day_total_spreads(tmp_path, run_script):
     assert r.returncode == 0, r.stderr
     rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
     finals = {(x["date"], x["task_key"]): x["final_hours"] for x in rows}
-    assert finals[("2026-12-08", "meeting:standup")] + finals[("2026-12-08", "repo:portal")] == 6.0
-    assert finals[("2026-12-08", "meeting:standup")] == pytest.approx(6 / 3.5, abs=0.13)
+    # 6h in proportion to 2.5h and 1h is 4.2857h and 1.7143h, rounded to 0.25h.
+    assert finals[("2026-12-08", "repo:portal")] == 4.25
+    assert finals[("2026-12-08", "meeting:standup")] == 1.75
     assert finals[("2026-12-09", "repo:api")] is None
 
 
@@ -121,11 +122,10 @@ def test_adjust_day_needs_client_when_ambiguous(tmp_path, run_script):
     ok = run_script("timesheet.py", "adjust", "--run", run, "--day", "2026-12-08", "--client", "beta", "--total", "6")
     assert ok.returncode == 0, ok.stderr
     rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
-    assert {x["client"]: x["final_hours"] for x in rows if x["date"] == "2026-12-08" and x["task_key"] != "repo:portal"} == {
-        "beta": 6.0, "acme": None,
-    }
-    beta = [x for x in rows if x["client"] == "beta"]
-    assert [x["final_hours"] for x in beta] == [6.0]
+    beta = {x["task_key"]: x["final_hours"] for x in rows if x["client"] == "beta"}
+    assert beta == {"meeting:beta sync": 6.0}
+    acme = [x["final_hours"] for x in rows if x["client"] == "acme"]
+    assert acme == [None, None, None]
 
 
 def test_adjust_argument_combinations(tmp_path, run_script):
@@ -141,18 +141,18 @@ def test_adjust_argument_combinations(tmp_path, run_script):
 def test_confirm_writes_ledger_and_timesheet(tmp_path, run_script):
     run = build_run(tmp_path, acme_items())
     run_script("timesheet.py", "estimate", "--run", run)
-    run_script("timesheet.py", "adjust", "--run", run, "--row", "2", "--hours", "3")
+    run_script("timesheet.py", "adjust", "--run", run, "--row", "1", "--hours", "3")
     r = run_script("timesheet.py", "confirm", "--run", run)
     assert r.returncode == 0, r.stderr
     path = ledger_dir() / "acme" / "2026-12.json"
     assert path.is_file()
     stored = json.loads(path.read_text(encoding="utf-8"))
     assert [(x["task_key"], x["proposed_hours"], x["final_hours"]) for x in stored] == [
-        ("meeting:standup", 1.0, 1.0), ("repo:portal", 2.5, 3.0), ("repo:api", 0.5, 0.5),
+        ("repo:portal", 2.5, 3.0), ("meeting:standup", 1.0, 1.0), ("repo:api", 0.5, 0.5),
     ]
     assert all(x["confirmed_at"] for x in stored)
     sheet = json.loads((run / "timesheet.json").read_text(encoding="utf-8"))
-    assert [x["task_key"] for x in sheet] == ["meeting:standup", "repo:portal", "repo:api"]
+    assert [x["task_key"] for x in sheet] == ["repo:portal", "meeting:standup", "repo:api"]
     assert set(sheet[0]) == {
         "date", "client", "project", "task", "task_key", "proposed_hours", "final_hours", "basis", "items",
         "confirmed_at",
@@ -162,13 +162,13 @@ def test_confirm_writes_ledger_and_timesheet(tmp_path, run_script):
 def test_estimate_again_reuses_final(tmp_path, run_script):
     run = build_run(tmp_path, acme_items())
     run_script("timesheet.py", "estimate", "--run", run)
-    run_script("timesheet.py", "adjust", "--run", run, "--row", "2", "--hours", "3")
+    run_script("timesheet.py", "adjust", "--run", run, "--row", "1", "--hours", "3")
     run_script("timesheet.py", "confirm", "--run", run)
 
     r = run_script("timesheet.py", "estimate", "--run", run)
     assert r.returncode == 0, r.stderr
     rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
-    assert [x["final_hours"] for x in rows] == [1.0, 3.0, 0.5]
+    assert [x["final_hours"] for x in rows] == [3.0, 1.0, 0.5]
     assert not any(x["new"] for x in rows)
 
     items = acme_items() + [item("c4", "commit", "2026-12-08T12:30:00+00:00", project="portal")]
@@ -214,6 +214,42 @@ def test_ledger_remove_needs_a_filter(tmp_path, run_script):
     r = run_script("timesheet.py", "ledger", "remove", "--client", "acme", "--all")
     assert r.returncode == 0, r.stderr
     assert ledger.load("acme", "2026-12") == []
+
+
+def test_bad_month_is_a_usage_error(tmp_path, run_script):
+    assert run_script("timesheet.py", "ledger", "show", "--client", "acme", "--month", "December").returncode == 2
+    r = run_script("timesheet.py", "ledger", "remove", "--client", "acme", "--month", "2026-13")
+    assert r.returncode == 2
+    assert "YYYY-MM" in r.stderr
+
+
+@pytest.mark.parametrize("created", [None, "yesterday", 5])
+def test_bad_created_is_a_runtime_error(tmp_path, run_script, created):
+    run = build_run(tmp_path, acme_items())
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    meta["created"] = created
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    r = run_script("timesheet.py", "estimate", "--run", run)
+    assert r.returncode == 1
+    assert "run.json" in r.stderr and "created" in r.stderr
+    assert not (run / "timesheet-proposed.json").exists()
+
+
+def test_new_flag_on_a_non_commit_item(tmp_path, run_script):
+    worklog = item("w1", "jira_worklog", "2026-12-08T09:00:00+00:00", "2026-12-08T11:00:00+00:00",
+                   refs=["PMNV-7"], source="jira", title="Fix login")
+    run = build_run(tmp_path, [worklog])
+    run_script("timesheet.py", "estimate", "--run", run)
+    run_script("timesheet.py", "confirm", "--run", run)
+    pull_request = item("p1", "pull_request", "2026-12-08T13:00:00+00:00", refs=["PMNV-7"], project="portal")
+    write_items(run / "hours-items.jsonl", [worklog, pull_request])
+    r = run_script("timesheet.py", "estimate", "--run", run)
+    assert r.returncode == 0, r.stderr
+    rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
+    assert [(x["task_key"], x["items"], x["new"], x["final_hours"]) for x in rows] == [
+        ("PMNV-7", ["w1", "p1"], True, 2.0)
+    ]
+    assert r.stdout.splitlines()[1].rstrip().endswith("new")
 
 
 def test_not_a_run_folder(tmp_path, run_script):

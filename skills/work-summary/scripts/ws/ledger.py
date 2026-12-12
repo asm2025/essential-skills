@@ -6,14 +6,13 @@ proposed_hours, final_hours, basis, items, and confirmed_at. A row is identified
 """
 
 import json
-import os
 import re
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 
 from ws.cli import RuntimeFailure
-from ws.hours import Row
+from ws.fsutil import write_json_atomic
+from ws.hours import Row, order_key
 from ws.paths import ledger_dir
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -30,9 +29,13 @@ def _client_dir(client: str) -> Path:
 
 
 def _path(client: str, month: str) -> Path:
-    if not _MONTH_RE.match(month or ""):
+    if not is_month(month):
         raise RuntimeFailure(f"{month!r} is not a month (use YYYY-MM)")
     return _client_dir(client) / f"{month}.json"
+
+
+def is_month(text: str) -> bool:
+    return bool(_MONTH_RE.match(text or ""))
 
 
 def months(client: str) -> list[str]:
@@ -64,28 +67,13 @@ def load(client: str, month: str) -> list[dict]:
 
 
 def save(client: str, month: str, rows: list) -> None:
-    """Write the month file atomically: a temp file in the same folder, then os.replace."""
+    """Write the month file atomically."""
     path = _path(client, month)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-                json.dump(rows, fh, indent=2, ensure_ascii=False)
-                fh.write("\n")
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    except OSError as exc:
-        raise RuntimeFailure(f"cannot write the ledger file {path}: {exc}") from exc
+    write_json_atomic(path, rows, what=f"the ledger file {path}")
 
 
 def _sort_key(row: dict) -> tuple:
-    return (row.get("date", ""), row.get("task", ""), row.get("task_key", ""))
+    return order_key(row.get("date", ""), row.get("client", ""), row.get("task", ""), row.get("task_key", ""))
 
 
 def reuse(rows: list) -> list:

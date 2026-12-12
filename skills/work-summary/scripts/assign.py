@@ -22,8 +22,6 @@ file and line.
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
 
-import json
-import os
 import sys
 from pathlib import Path
 
@@ -32,7 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ws import config as wsconfig  # noqa: E402
 from ws.assign import assign_clients, count_dropped, levels_for, merge_meetings, select_items  # noqa: E402
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
-from ws.items import read_items, write_items  # noqa: E402
+from ws.fsutil import write_json_atomic, write_text_atomic  # noqa: E402
+from ws.items import items_to_text, read_items  # noqa: E402
 
 SELECTION = "selection.json"
 OUTPUTS = ("report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl", SELECTION)
@@ -64,7 +63,7 @@ def read_run_items(run_dir: Path) -> tuple:
 def remove_outputs(run_dir: Path) -> None:
     """Delete the outputs of an earlier run (and temp files), so a failed run leaves nothing stale."""
     for name in OUTPUTS:
-        for path in (run_dir / name, run_dir / (name + ".tmp")):
+        for path in [run_dir / name, *run_dir.glob(name + ".*tmp")]:
             try:
                 path.unlink()
             except FileNotFoundError:
@@ -74,10 +73,9 @@ def remove_outputs(run_dir: Path) -> None:
 
 
 def write_atomic(path: Path, items) -> int:
-    tmp = path.with_name(path.name + ".tmp")
-    count = write_items(tmp, items)
-    os.replace(tmp, path)
-    return count
+    items = list(items)
+    write_text_atomic(path, items_to_text(items), what=str(path))
+    return len(items)
 
 
 def clean_after_bad_arguments(argv) -> None:
@@ -128,9 +126,7 @@ def main(argv) -> int:
     write_atomic(run_dir / "report-items.jsonl", report)
     write_atomic(run_dir / "hours-items.jsonl", hours)
     write_atomic(run_dir / "unassigned.jsonl", unassigned)
-    tmp = run_dir / (SELECTION + ".tmp")
-    tmp.write_text(json.dumps(selection, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, run_dir / SELECTION)
+    write_json_atomic(run_dir / SELECTION, selection, what=str(run_dir / SELECTION))
 
     print(f"report-items: {len(report)}")
     print(f"hours-items: {len(hours)}")

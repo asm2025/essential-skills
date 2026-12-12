@@ -27,9 +27,7 @@ Exit: 0 success, 1 runtime error, 2 usage error.
 
 import json
 import math
-import os
 import sys
-import tempfile
 from dataclasses import asdict, fields
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -40,7 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ws import config as wsconfig  # noqa: E402
 from ws import ledger  # noqa: E402
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
-from ws.hours import Row, estimate, spread_total  # noqa: E402
+from ws.fsutil import write_json_atomic  # noqa: E402
+from ws.hours import Row, estimate, order_key, spread_total  # noqa: E402
 from ws.items import read_items  # noqa: E402
 from ws.period import client_tz  # noqa: E402
 from ws.times import parse_source_time  # noqa: E402
@@ -57,6 +56,12 @@ def parse_date(text: str) -> str:
         return date.fromisoformat(text).isoformat()
     except ValueError:
         raise UsageError(f"{text!r} is not a date (use YYYY-MM-DD)") from None
+
+
+def parse_month(text: str) -> str:
+    if not ledger.is_month(text):
+        raise UsageError(f"{text!r} is not a month (use YYYY-MM)")
+    return text
 
 
 def number(text: str) -> float:
@@ -102,22 +107,7 @@ def build_parser() -> ArgParser:
 # --------------------------------------------------------------------------- files
 
 def write_json(path: Path, data) -> None:
-    """Write JSON atomically: a temp file in the same folder, then os.replace."""
-    try:
-        fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-                json.dump(data, fh, indent=2, ensure_ascii=False)
-                fh.write("\n")
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    except OSError as exc:
-        raise RuntimeFailure(f"cannot write {path}: {exc}") from exc
+    write_json_atomic(path, data, what=str(path))
 
 
 def read_json(path: Path):
@@ -202,7 +192,10 @@ def cmd_estimate(a) -> int:
         raise RuntimeFailure(f"no {items_path}; run assign.py --run {run_dir} first")
     run_meta = read_json(run_dir / RUN_FILE)
     cfg = wsconfig.load_config()
-    now = parse_source_time(run_meta.get("created")) if isinstance(run_meta, dict) else None
+    created = run_meta.get("created") if isinstance(run_meta, dict) else None
+    now = parse_source_time(created)
+    if now is None:
+        raise RuntimeFailure(f"{run_dir / RUN_FILE} has no valid 'created' time (got {created!r})")
     rows = estimate(read_items(items_path), cfg["settings"]["hours"], zones(cfg, run_meta), now=now)
     rows = ledger.reuse(rows)
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
@@ -257,7 +250,7 @@ def cmd_confirm(a) -> int:
     confirmed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     ledger.upsert(rows, confirmed_at)
     entries = sorted(
-        (ledger.stored_row(r, confirmed_at) for r in rows), key=lambda e: (e["date"], e["client"], e["task"])
+        (ledger.stored_row(r, confirmed_at) for r in rows), key=lambda e: order_key(e["date"], e["client"], e["task"])
     )
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     write_json(run_dir / SHEET_FILE, entries)
@@ -280,7 +273,7 @@ def cmd_ledger(a) -> int:
             print("no ledger entries")
         return 0
     if a.ledger_command == "show":
-        rows = ledger.load(a.client, a.month)
+        rows = ledger.load(a.client, parse_month(a.month))
         if not rows:
             print(f"no ledger entries for {a.client} {a.month}")
             return 0
@@ -298,7 +291,8 @@ def cmd_ledger(a) -> int:
     if a.all == any(f is not None for f in filters):
         raise UsageError("give --all, or at least one of --date, --task, --month")
     day = parse_date(a.date) if a.date else None
-    removed = ledger.remove(a.client, day, a.task, a.month)
+    month = parse_month(a.month) if a.month else None
+    removed = ledger.remove(a.client, day, a.task, month)
     print(f"removed {removed} entries")
     return 0
 

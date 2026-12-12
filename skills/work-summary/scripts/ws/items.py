@@ -146,18 +146,21 @@ def read_items(path: Path) -> list[Item]:
     return items
 
 
+def items_to_text(items: Iterable[Item]) -> str:
+    """The items as JSON lines (one object per line, each ending in a newline)."""
+    return "".join(json.dumps(asdict(item), ensure_ascii=False) + "\n" for item in items)
+
+
 def write_items(path: Path, items: Iterable[Item]) -> int:
     path = Path(path)
-    count = 0
+    items = list(items)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8", newline="\n") as fh:
-            for item in items:
-                fh.write(json.dumps(asdict(item), ensure_ascii=False) + "\n")
-                count += 1
+            fh.write(items_to_text(items))
     except OSError as exc:
         raise ItemError(f"cannot write {path}: {exc}") from exc
-    return count
+    return len(items)
 
 
 def in_period(item: Item, period: Period) -> bool:

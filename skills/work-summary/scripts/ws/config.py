@@ -7,14 +7,13 @@ inside the client object, in the containers named in ENTITIES.
 
 import copy
 import json
-import os
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ws.cli import RuntimeFailure, UsageError
+from ws.fsutil import write_json_atomic
 from ws.paths import config_path
 
 VERSION = 1
@@ -197,19 +196,7 @@ def load_config(path: Path | None = None) -> dict:
 
 def save_config(cfg: dict, path: Path | None = None) -> None:
     path = Path(path) if path is not None else config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(cfg, fh, indent=2, ensure_ascii=False)
-            fh.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_json_atomic(path, cfg, what=f"the config at {path}")
 
 
 # --------------------------------------------------------------------------- validation

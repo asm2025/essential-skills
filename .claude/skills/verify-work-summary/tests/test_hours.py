@@ -208,6 +208,30 @@ def test_long_day():
     assert run([meeting("m2", "08:00", "18:00", title="Workshop")])[0].long_day is False
 
 
+def test_long_day_with_several_rows_flags_every_row():
+    items = [
+        meeting("m1", "08:00", "11:00", title="Workshop"),
+        meeting("m2", "12:00", "16:00", title="Review"),
+        meeting("m3", "16:00", "19:30", title="Planning"),
+        mk("m4", "meeting", at("08:00", "2026-12-08"), at("09:00", "2026-12-08"), title="Short day", source="graph"),
+    ]
+    rows = run(items)
+    long_rows = [r for r in rows if r.date == DAY]
+    assert len(long_rows) == 3
+    assert sum(r.proposed_hours for r in long_rows) == 10.5
+    assert all(r.long_day for r in long_rows)
+    assert [r.long_day for r in rows if r.date == "2026-12-08"] == [False]
+
+
+def test_rows_sorted_by_task_ignoring_case():
+    items = [
+        meeting("m1", "09:00", "10:00", title="Zebra"),
+        meeting("m2", "11:00", "12:00", title="apple"),
+        meeting("m3", "13:00", "14:00", title="Mango"),
+    ]
+    assert [r.task for r in run(items)] == ["apple", "Mango", "Zebra"]
+
+
 def test_no_empty_days():
     assert run([]) == []
     assert run([mk("ch", "chat", at("10:00"), thread="t")]) == []
@@ -240,6 +264,15 @@ def test_priority_tie_goes_to_earlier_start():
     assert rows["meeting:early"].proposed_hours == 1.0
     assert rows["meeting:late"].proposed_hours == 0.5
     assert rows["meeting:late"].basis == "meeting 60m (30m counted)"
+
+
+def test_equal_priority_and_start_is_decided_by_task_key():
+    first = [meeting("m1", "10:00", "11:00", title="Bravo"), meeting("m2", "10:00", "10:30", title="Alpha")]
+    for items in (first, list(reversed(first))):
+        rows = by_key(run(items))
+        assert rows["meeting:alpha"].proposed_hours == 0.5
+        assert rows["meeting:bravo"].proposed_hours == 0.5
+        assert rows["meeting:bravo"].basis == "meeting 60m (30m counted)"
 
 
 def test_unknown_client_zone_is_an_error():
