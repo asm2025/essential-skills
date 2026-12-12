@@ -13,7 +13,7 @@ A collection of agent skills (remote: `asm2025/essential-skills`). Each skill is
 
 The repo is also a Claude Code plugin and its own marketplace (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`). The plugin ships every folder under `skills/` and registers the Playwright MCP server through `mcpServers` in `plugin.json`. That server lives in `plugin.json`, not in a root `.mcp.json`, so it does not also become a project MCP server when working in this repo. `.claude/skills/` holds dev-only skills and is not shipped. Bump `version` in `plugin.json` when a release should reach installed copies.
 
-There is no build system, package manifest, linter, or test suite. Verification means running the scripts.
+There is no build system, package manifest, or linter. Verification means running the scripts, or for work-summary its pytest suite (see "work-summary skill" below).
 
 ## Running the scripts
 
@@ -42,6 +42,18 @@ One script, `scripts/md2clip.py`: Markdown (file, stdin, or `--clip`) to inline-
 - The clipboard goes through `ctypes` on Windows (CF_HTML plus the Markdown as text), `osascript`/`pbpaste` on macOS, and `wl-copy`/`xclip` on Linux. Keep it free of compiled dependencies (no `pywin32`).
 - Flags, exit codes, and image rules are documented in `skills/md2clip/SKILL.md`; keep the two in sync.
 - Verify with `.claude/skills/verify-md2clip/` after any change under `skills/md2clip/`, and add a fixture line and check there when behavior changes.
+
+## work-summary skill
+
+Pipeline: `collect.py` reads the local sources (git, GitHub, Bitbucket, Outlook COM, Graph, transcript folders) into a run folder, the agent adds connector items (Jira, Microsoft 365, notetakers), `assign.py` assigns clients and filters by audience, `timesheet.py` estimates and confirms hours, the agent writes a report file, and `render.py` validates it and writes chat output or a `.md`, `.xlsx`, or `.csv` file. `config.py` and `auth.py` set up clients and sign-ins. Design: `docs/specs/3. Work Summary.md`.
+
+- `references/config.md` and `scripts/config.py` (with `ws/config.py`) must agree: every entity and field, default, and example.
+- `references/sources.md` and the readers under `scripts/ws/sources/` must agree: what each source reads, when it is skipped, and the sign-in errors.
+- The item schema in `references/connectors.md` and `ws/items.py` must agree: fields, kinds, flags, and the rules for times and addresses.
+- The report file and target fields in `references/reports.md` and `references/config.md` must agree with `render.py` (with `ws/report.py` and `ws/targets.py`).
+- Flags and exit codes of every script are documented in `SKILL.md`; keep the two in sync. `assign.py` is the privacy gate: a change to it, or to what `render.py` accepts, needs a test in `test_assign.py` or `test_report.py` that proves no other client's item reaches the output.
+- When a script gains or drops an import, update `requirements.txt`, the Dependencies table in `SKILL.md`, and the README's Requirements section together.
+- Verify with `.claude/skills/verify-work-summary/` after any change under `skills/work-summary/`. Its tests never touch the real keychain or config. Live checks against real accounts are listed in `docs/plans/3. Work Summary-verification.md`.
 
 ## Plans and specs
 

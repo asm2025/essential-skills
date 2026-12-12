@@ -6,6 +6,7 @@ Agent skills. Each folder under `skills/` is self-contained: a `SKILL.md` the ag
 |---|---|
 | [`document-website`](skills/document-website/SKILL.md) | Screenshots a website with the Playwright MCP, annotates the screenshots (arrows, numbered badges, highlight boxes, labels), and builds a step-by-step tutorial as Word, Markdown, or self-contained HTML, and as PDF when you ask for one. A style file styles the markers and the document; see the [style file example](skills/document-website/references/style-file.md). |
 | [`md2clip`](skills/md2clip/SKILL.md) | Converts Markdown (an agent's answer, text you copied, or a file) to styled HTML and copies it to the clipboard, ready to paste as formatted text into Outlook, Word, Teams, or any rich-text app. It can write an HTML file instead. |
+| [`work-summary`](skills/work-summary/SKILL.md) | Summarizes what you worked on for one or more clients, from git, GitHub, Bitbucket, Outlook and Teams, Jira, meeting notetakers, and transcript files. It writes a manager report, a timesheet with confirmed hours, or standup notes, in chat or as a `.md`, `.xlsx`, or `.csv` file. It keeps each client's data apart and writes each manager's report from only that manager's clients. |
 
 ## What `document-website` can do
 
@@ -25,6 +26,23 @@ Agent skills. Each folder under `skills/` is self-contained: a `SKILL.md` the ag
 - **Handle the Markdown agents write.** Tables with alignment, nested lists with 2-space indents, strikethrough, task lists (shown as ☑ and ☐), bare URLs as links, code blocks, and raw HTML.
 - **Bring images along.** Local images become `file:///` links that Outlook and Word embed when you paste, scaled down to 720 pixels wide by default (`--img-width`). With `-o page.html`, they are embedded in the file instead.
 - **Work on Windows, macOS, and Linux.** Windows and macOS need nothing extra; Linux needs `wl-clipboard` (Wayland) or `xclip` (X11).
+
+## What `work-summary` can do
+
+- **Collect from every place the work shows up.** Local git repos, GitHub (through `gh`), Bitbucket, classic Outlook over COM, Microsoft Graph (mail, calendar, Teams chats and transcripts), and folders of exported transcripts, plus Jira, Microsoft 365, and meeting notetakers such as Fathom through the connectors the agent session has. A source that is not set up or not signed in is skipped, and the answer says so.
+- **Keep clients apart.** Each item is assigned to a client by its source, then your rules, then email domains. A report for one manager is built from only that audience's clients, each at its own detail level (`full`, `summary`, or `hours`), and the filter runs in code, not in the prompt.
+- **Three report types.** A weekly or monthly manager report, a timesheet, and standup notes, for any period (`today`, `last week`, `--from` and `--to`).
+- **Timesheets you confirm.** Hours are estimated from meetings, commit sessions, sent emails, and Jira worklogs, counted once where they overlap, rounded, and shown for your corrections. Nothing is final until you confirm, and confirmed hours are reused the next time.
+- **Chat or file.** Chat by default. `.md`, `.xlsx`, and `.csv` on request, with timestamped names, `--append` to add a row to an existing tracker (after a backup), and saved target layouts that fill a spreadsheet's own columns.
+
+```
+/work-summary report last week for flairstech-manager
+/work-summary timesheet last week for vigilix to D:\out\ts.xlsx
+/work-summary standup
+/work-summary configure
+```
+
+Setup is an interview that turns each answer into a `config.py` call. Every config field is in [`references/config.md`](skills/work-summary/references/config.md), and what each source reads is in [`references/sources.md`](skills/work-summary/references/sources.md).
 
 ## Install
 
@@ -63,6 +81,8 @@ Or copy a skill's folder into your agent's skills directory, for example `~/.cla
 `document-website` needs Python 3 with the packages in [`skills/document-website/requirements.txt`](skills/document-website/requirements.txt): `Pillow` and `python-docx`. `python-docx` is needed for Word output, for `.pdf` made by Word or LibreOffice, and for `describe_docx.py`; it is not needed for `.md`, `.html`, or a `.pdf` made by Chrome. `Pillow` is needed by every script, including every `build_docx.py` run (it reads the style file). For `.pdf` output you also need one PDF engine installed: Word (Windows only), LibreOffice, or Chrome/Edge. No Python package is involved, and no PDF is made unless you ask for one. For Arabic, Hebrew, and other right-to-left marker text, also install `arabic-reshaper python-bidi` (not needed when Pillow is built with libraqm).
 
 `md2clip` needs Python 3.10+ with the packages in [`skills/md2clip/requirements.txt`](skills/md2clip/requirements.txt): `markdown-it-py`, `mdit-py-plugins`, and `linkify-it-py`, all pure Python. On Linux it also needs `wl-clipboard` (Wayland) or `xclip` (X11) from your package manager.
+
+`work-summary` needs Python 3.10+ with the packages in [`skills/work-summary/requirements.txt`](skills/work-summary/requirements.txt): `openpyxl`, `msal`, `msal-extensions`, `keyring`, `python-docx`, and `tzlocal`, plus `pywin32` and `tzdata` on Windows only (`pywin32` for classic Outlook over COM). It also needs `git` on the `PATH`, and optionally the GitHub CLI `gh` for pull requests and reviews. Microsoft Graph sign-in opens a browser window, and a client's IT admin may have to approve the app first: the skill includes an email template for that.
 
 You do not have to install them in advance: the skill checks them before it starts and asks before installing anything missing. Packages must go into the Python the agent runs as `python` (Windows) or `python3` (macOS and Linux).
 
