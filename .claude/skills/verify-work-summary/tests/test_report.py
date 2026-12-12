@@ -3,7 +3,9 @@ import copy
 import pytest
 
 from ws.cli import RuntimeFailure
-from ws.report import LEVEL_SECTIONS, SECTIONS, display_name, field_values, load_report, validate_report
+from ws.report import (
+    LEVEL_SECTIONS, SECTIONS, display_name, field_values, load_report, timesheet_rows_for, validate_report,
+)
 
 ALLOWED = {"git:portal:3f2a9c1", "mail:abc", "cal:1"}
 
@@ -139,7 +141,7 @@ def test_every_error_is_listed():
         {"client": "vigilix", "level": "full", "hours_total": 1, "sections": {"bogus": [entry()]}},
     ]
     errors = validate_report(report(clients), selection(), ALLOWED)
-    assert len(errors) >= 3
+    assert len(errors) == 3
 
 
 def test_malformed_shapes_are_errors_not_crashes():
@@ -213,3 +215,108 @@ def test_standup_field_values():
     assert set(values) == {"done", "today", "blockers"}
     assert values["blockers"] == "- No access"
     assert values["today"] == ""
+
+
+OWNERS = {"git:portal:3f2a9c1": "vigilix", "mail:abc": "flairstech", "cal:1": None}
+
+
+def two_client_selection(mode="client"):
+    return selection({"vigilix": "full", "flairstech": "full"}, mode=mode)
+
+
+def test_mapping_accepts_items_of_the_entry_client():
+    clients = [
+        {"client": "vigilix", "level": "full", "hours_total": 1, "sections": {"highlights": [entry()]}},
+        {"client": "flairstech", "level": "full", "hours_total": 1,
+         "sections": {"highlights": [entry("m", ["mail:abc"])]}},
+    ]
+    assert validate_report(report(clients), two_client_selection(), OWNERS) == []
+
+
+def test_item_of_another_client_refused():
+    clients = [{"client": "vigilix", "level": "full", "hours_total": 1,
+                "sections": {"highlights": [entry("leak", ["mail:abc"])]}}]
+    errors = validate_report(report(clients), two_client_selection(), OWNERS)
+    assert len(errors) == 1 and "mail:abc" in errors[0] and "another client" in errors[0]
+
+
+def test_unassigned_entry_may_cite_only_items_with_no_client():
+    combined = two_client_selection(mode="combined")
+    ok = report(unassigned=[{"text": "Orphan", "items": ["cal:1"]}])
+    assert validate_report(ok, combined, OWNERS) == []
+    bad = report(unassigned=[{"text": "Orphan", "items": ["git:portal:3f2a9c1"]}])
+    errors = validate_report(bad, combined, OWNERS)
+    assert len(errors) == 1 and "git:portal:3f2a9c1" in errors[0]
+
+
+def test_client_entry_may_not_cite_an_unassigned_item():
+    clients = [{"client": "vigilix", "level": "full", "hours_total": 1,
+                "sections": {"highlights": [entry("x", ["cal:1"])]}}]
+    assert len(validate_report(report(clients), two_client_selection(), OWNERS)) == 1
+
+
+def test_mapping_still_reports_unknown_ids():
+    clients = [{"client": "vigilix", "level": "full", "hours_total": 1,
+                "sections": {"highlights": [entry("x", ["ghost"])]}}]
+    errors = validate_report(report(clients), two_client_selection(), OWNERS)
+    assert len(errors) == 1 and "ghost" in errors[0] and "report-items.jsonl" in errors[0]
+
+
+@pytest.mark.parametrize("report_type", ["report", "standup"])
+@pytest.mark.parametrize("total", [None, "missing", "8", True])
+def test_hours_client_needs_a_numeric_hours_total(report_type, total):
+    client = {"client": "vigilix", "level": "hours", "sections": {}}
+    if total != "missing":
+        client["hours_total"] = total
+    errors = validate_report(report([client], type=report_type), selection({"vigilix": "hours"}), ALLOWED)
+    assert len(errors) == 1 and "hours_total" in errors[0]
+    client["hours_total"] = 8
+    assert validate_report(report([client], type=report_type), selection({"vigilix": "hours"}), ALLOWED) == []
+
+
+def test_full_client_may_leave_hours_total_empty():
+    client = {"client": "vigilix", "level": "full", "hours_total": None, "sections": {}}
+    assert validate_report(report([client]), selection(), ALLOWED) == []
+
+
+def row(date, client, task, hours, project="Portal", basis="meeting 30m", key=""):
+    return {"date": date, "client": client, "project": project, "task": task, "task_key": key,
+            "proposed_hours": hours, "final_hours": hours, "basis": basis, "items": ["a"], "confirmed_at": "t"}
+
+
+def test_timesheet_rows_full_client_unchanged():
+    rows = [row("2026-12-07", "vigilix", "Login", 2.0), row("2026-12-07", "vigilix", "Email", 0.5)]
+    assert timesheet_rows_for(rows, {"vigilix": "full"}) == rows
+
+
+@pytest.mark.parametrize("level", ["summary", "hours"])
+def test_timesheet_rows_collapse_per_day_below_full(level):
+    rows = [
+        row("2026-12-07", "flairstech", "Call with Sam", 1.0, basis="meeting 1h"),
+        row("2026-12-07", "vigilix", "Login", 2.0),
+        row("2026-12-07", "flairstech", "Email", 0.25, basis="2 emails"),
+        row("2026-12-08", "flairstech", "Call with Sam", 0.5),
+    ]
+    out = timesheet_rows_for(rows, {"flairstech": level, "vigilix": "full"})
+    assert [(r["date"], r["client"], r["task"], r["final_hours"]) for r in out] == [
+        ("2026-12-07", "flairstech", "Total", 1.25),
+        ("2026-12-07", "vigilix", "Login", 2.0),
+        ("2026-12-08", "flairstech", "Total", 0.5),
+    ]
+    total = out[0]
+    assert total["project"] == "" and total["basis"] == "" and total["task_key"] == ""
+    assert total["proposed_hours"] == 1.25 and total["items"] == []
+    assert "Sam" not in str(out[0]) + str(out[2]) and "email" not in str(out[0])
+
+
+def test_timesheet_rows_client_outside_the_report_refused():
+    with pytest.raises(RuntimeFailure, match="other"):
+        timesheet_rows_for([row("2026-12-07", "other", "t", 1)], {"vigilix": "full"})
+
+
+@pytest.mark.parametrize("level", ["full", "hours"])
+def test_timesheet_row_without_final_hours_refused(level):
+    bad = row("2026-12-07", "vigilix", "t", 1)
+    bad["final_hours"] = None
+    with pytest.raises(RuntimeFailure, match="timesheet.py confirm"):
+        timesheet_rows_for([bad], {"vigilix": level})

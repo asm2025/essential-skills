@@ -8,14 +8,15 @@ ITEM = Item(id="git:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+0
             source="git", title="Add login")
 
 
-def make_run(tmp_path, report, mode="client", name="vigilix", levels=None, timesheet=None):
+def make_run(tmp_path, report, mode="client", name="vigilix", levels=None, timesheet=None, items=None, states=None):
     run = tmp_path / "run"
     run.mkdir()
-    write_items(run / "report-items.jsonl", [ITEM])
+    write_items(run / "report-items.jsonl", [ITEM] if items is None else items)
     selection = {"mode": mode, "name": name, "levels": levels or {"vigilix": "full"}, "counts": {},
                  "unassigned": 0, "dropped_other_clients": 0, "duplicate_ids": []}
     (run / "selection.json").write_text(json.dumps(selection), encoding="utf-8")
-    states = [{"source": "git", "client": "vigilix", "target": "", "status": "ok", "count": 1, "reason": None}]
+    if states is None:
+        states = [{"source": "git", "client": "vigilix", "target": "", "status": "ok", "count": 1, "reason": None}]
     (run / "sources.json").write_text(json.dumps(states), encoding="utf-8")
     if timesheet is not None:
         (run / "timesheet.json").write_text(json.dumps(timesheet), encoding="utf-8")
@@ -65,7 +66,7 @@ def test_timesheet_needs_timesheet_json(tmp_path, run_script):
     assert result.returncode == 1 and "timesheet.json" in result.stderr
 
 
-def test_timesheet_rows_outside_selection_refused(tmp_path, run_script):
+def test_timesheet_rows_outside_report_refused(tmp_path, run_script):
     rows = [{"date": "2026-12-07", "client": "other", "project": "", "task": "t", "final_hours": 1, "basis": "b"}]
     run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=rows)
     result = run_script("render.py", "chat", "--run", run, "--report", path)
@@ -88,8 +89,8 @@ def test_file_md_path_gets_timestamp_and_matches_chat(tmp_path, run_script):
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", out)
     assert result.returncode == 0, result.stderr
     match = re.fullmatch(r"OK: wrote (.+)", result.stdout.strip())
-    written = (tmp_path / "out").iterdir()
-    files = list(written)
+    assert match is not None
+    files = list((tmp_path / "out").iterdir())
     assert len(files) == 1 and re.fullmatch(r"\d{14}-weekly\.md", files[0].name)
     assert str(files[0]) == match.group(1)
     chat = run_script("render.py", "chat", "--run", run, "--report", path)
@@ -157,3 +158,111 @@ def test_append_and_overwrite_exclusive(tmp_path, run_script):
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "a.md",
                         "--append", "--overwrite")
     assert result.returncode == 2
+
+
+def state(source, client, status="ok", count=1, reason=None):
+    return {"source": source, "client": client, "target": "", "status": status, "count": count, "reason": reason}
+
+
+def test_sources_line_hides_clients_outside_the_selection(tmp_path, run_script):
+    states = [state("git", "vigilix"), state("git", "secretco", count=99), state("graph", "secretco", "skipped",
+                                                                                   0, "not configured")]
+    run, path = make_run(tmp_path, good_report(), states=states)
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == "Sources: git ok (1)"
+    assert "secretco" not in result.stdout
+
+
+def test_sources_line_keeps_every_state_in_combined_mode(tmp_path, run_script):
+    states = [state("git", "vigilix", count=1), state("git", "flairstech", count=4)]
+    run, path = make_run(tmp_path, good_report(), mode="combined", name=None,
+                         levels={"vigilix": "full", "flairstech": "full"}, states=states)
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[0] == "Sources: git ok (5)"
+
+
+def test_unassigned_section_in_combined_mode(tmp_path, run_script):
+    orphan = Item(id="mail:orphan", kind="email_received", start="2026-12-08T10:00:00+00:00", end=None,
+                  source="outlook-desktop", title="Hello")
+    report = good_report()
+    report["unassigned"] = [{"text": "Unknown sender asked for a quote", "items": ["mail:orphan"]}]
+    run, path = make_run(tmp_path, report, mode="combined", name=None, items=[ITEM, orphan])
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert "## Unassigned" in lines and "- Unknown sender asked for a quote" in lines
+
+
+def test_item_of_another_client_is_refused_by_the_cli(tmp_path, run_script):
+    other = Item(id="git:other:1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="flairstech",
+                 source="git", title="Other")
+    run, path = make_run(tmp_path, good_report(items=("git:other:1",)),
+                         levels={"vigilix": "full", "flairstech": "full"}, items=[ITEM, other])
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and "git:other:1" in result.stderr and "another client" in result.stderr
+
+
+def test_hours_client_without_hours_total_is_refused_by_the_cli(tmp_path, run_script):
+    report = good_report(sections={})
+    report["clients"][0].update(level="hours", hours_total=None)
+    run, path = make_run(tmp_path, report, levels={"vigilix": "hours"})
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and "hours_total" in result.stderr
+
+
+def test_timesheet_levels_in_chat_and_file(tmp_path, run_script):
+    rows = [
+        {"date": "2026-12-07", "client": "flairstech", "project": "Portal", "task": "Call with Sam", "task_key": "",
+         "proposed_hours": 1, "final_hours": 1, "basis": "meeting 1h", "items": [], "confirmed_at": "x"},
+        {"date": "2026-12-07", "client": "vigilix", "project": "Portal", "task": "Login", "task_key": "",
+         "proposed_hours": 2, "final_hours": 2, "basis": "commits", "items": [], "confirmed_at": "x"},
+    ]
+    report = good_report(type="timesheet", sections={})
+    report["clients"].insert(0, {"client": "flairstech", "level": "hours", "hours_total": 1, "sections": {}})
+    run, path = make_run(tmp_path, report, levels={"vigilix": "full", "flairstech": "hours"}, timesheet=rows)
+    chat = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert chat.returncode == 0, chat.stderr
+    assert "| 2026-12-07 | Flairstech |  | Total | 1 |  |" in chat.stdout
+    assert "| 2026-12-07 | Vigilix | Portal | Login | 2 | commits |" in chat.stdout
+    assert "Sam" not in chat.stdout
+    out = tmp_path / "ts.md"
+    assert run_script("render.py", "file", "--run", run, "--report", path, "--out", out).returncode == 0
+    (written,) = list(tmp_path.glob("*-ts.md"))
+    assert "Sam" not in written.read_text(encoding="utf-8")
+
+
+def test_timesheet_row_without_final_hours_is_refused_by_the_cli(tmp_path, run_script):
+    rows = [{"date": "2026-12-07", "client": "vigilix", "project": "", "task": "t", "final_hours": None,
+             "proposed_hours": 1, "basis": "b"}]
+    run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=rows)
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and "timesheet.py confirm" in result.stderr
+
+
+def test_non_object_rows_and_states_name_the_file(tmp_path, run_script):
+    run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=["oops"])
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and "timesheet.json" in result.stderr and "Traceback" not in result.stderr
+    run2 = tmp_path / "second"
+    run2.mkdir()
+    run, path = make_run(run2, good_report(), states=["oops"])
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and "sources.json" in result.stderr and "Traceback" not in result.stderr
+
+
+def test_missing_file_hints_name_the_producer(tmp_path, run_script):
+    expected = {"selection.json": "assign.py", "report-items.jsonl": "assign.py", "sources.json": "collect.py"}
+    for name, hint in expected.items():
+        sub = tmp_path / name.replace(".", "_")
+        sub.mkdir()
+        run, path = make_run(sub, good_report())
+        (run / name).unlink()
+        result = run_script("render.py", "chat", "--run", run, "--report", path)
+        assert result.returncode == 1 and name in result.stderr and hint in result.stderr, (name, result.stderr)
+    sub = tmp_path / "ts"
+    sub.mkdir()
+    run, path = make_run(sub, good_report(type="timesheet", sections={}))
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert "timesheet.py confirm" in result.stderr

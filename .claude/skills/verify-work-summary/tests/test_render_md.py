@@ -125,3 +125,65 @@ def test_arabic_text_passthrough():
     data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {"highlights": [entry(text)]}}])
     data["language"] = "Arabic"
     assert f"- {text}" in report_to_markdown(data, [], None).splitlines()
+
+
+def ts_row(date, client, task, hours, basis="meeting 30m", final="same"):
+    return {"date": date, "client": client, "project": "Portal", "task": task, "task_key": "",
+            "proposed_hours": hours, "final_hours": hours if final == "same" else final, "basis": basis,
+            "items": [], "confirmed_at": "x"}
+
+
+def test_timesheet_table_collapses_rows_below_full():
+    rows = [
+        ts_row("2026-12-07", "flairstech", "Call with Sam", 1.0),
+        ts_row("2026-12-07", "flairstech", "Email", 0.25, basis="2 emails"),
+        ts_row("2026-12-07", "vigilix", "Login", 2.0),
+    ]
+    data = report([
+        {"client": "flairstech", "level": "summary", "hours_total": 1.25, "sections": {}},
+        {"client": "vigilix", "level": "full", "hours_total": 2.0, "sections": {}},
+    ], type="timesheet")
+    text = report_to_markdown(data, [], rows)
+    lines = text.splitlines()
+    assert "| 2026-12-07 | Flairstech |  | Total | 1.25 |  |" in lines
+    assert "| 2026-12-07 | Vigilix | Portal | Login | 2 | meeting 30m |" in lines
+    assert "| **Total** |  |  |  | **3.25** |  |" in lines
+    assert "Sam" not in text and "emails" not in text
+
+
+def test_timesheet_row_outside_the_report_refused():
+    import pytest
+    from ws.cli import RuntimeFailure
+
+    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {}}], type="timesheet")
+    with pytest.raises(RuntimeFailure, match="other"):
+        report_to_markdown(data, [], [ts_row("2026-12-07", "other", "t", 1)])
+
+
+def test_timesheet_row_without_final_hours_refused():
+    import pytest
+    from ws.cli import RuntimeFailure
+
+    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {}}], type="timesheet")
+    with pytest.raises(RuntimeFailure, match="timesheet.py confirm"):
+        report_to_markdown(data, [], [ts_row("2026-12-07", "vigilix", "t", 1, final=None)])
+
+
+def test_entry_text_newlines_collapse():
+    data = report([{"client": "vigilix", "level": "full", "hours_total": 1,
+                    "sections": {"highlights": [entry("Line one\nline two\r\n\r\n  line three")]}}])
+    lines = report_to_markdown(data, [], None).splitlines()
+    assert "- Line one line two line three" in lines
+
+
+def test_link_rendering_is_safe():
+    sections = {"requests": [
+        entry("ok", link="https://x.example/a"),
+        entry("paren", link="https://x.example/a(1)b)c"),
+        entry("space", link="https://x.example/a b"),
+    ]}
+    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+    lines = report_to_markdown(data, [], None).splitlines()
+    assert "- ok ([link](https://x.example/a))" in lines
+    assert "- paren (<https://x.example/a(1)b)c>)" in lines
+    assert "- space (<https://x.example/a b>)" in lines

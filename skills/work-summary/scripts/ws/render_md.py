@@ -1,7 +1,9 @@
 """The chat answer as Markdown. `render.py file` writes the same text for a `.md` file."""
 
+import re
+
 from ws.cli import RuntimeFailure
-from ws.report import SECTIONS, display_name
+from ws.report import SECTIONS, display_name, final_hours, timesheet_rows_for
 
 TITLES = {"report": "Report", "standup": "Standup", "timesheet": "Timesheet"}
 
@@ -70,11 +72,18 @@ def sources_line(states: list) -> str:
 
 
 def _entry_line(entry: dict, section: str) -> str:
-    text = entry["text"]
+    """One bullet. Deliberately unlike `report.field_values`, which has no tag prefix: a target cell
+    keeps `{blockers}` and `{risks}` apart by field, while the chat answer shows the tag inline."""
+    text = re.sub(r"\s*[\r\n]+\s*", " ", entry["text"]).strip()
     if section == "blockers_and_risks" and entry.get("tag"):
         text = f"{entry['tag'].capitalize()}: {text}"
-    if entry.get("link"):
-        text = f"{text} ([link]({entry['link']}))"
+    link = entry.get("link")
+    if link:
+        if re.search(r"[\s)]", link):
+            plain = re.sub(r"[\r\n]+", " ", link)
+            text = f"{text} (<{plain}>)"
+        else:
+            text = f"{text} ([link]({link}))"
     return f"- {text}"
 
 
@@ -86,11 +95,10 @@ def _timesheet_table(rows: list) -> list:
     lines = ["| Date | Client | Project | Task | Hours | Basis |", "| --- | --- | --- | --- | ---: | --- |"]
     total = 0.0
     for row in rows:
-        hours = row.get("final_hours")
-        hours = row.get("proposed_hours") if hours is None else hours
-        total += float(hours or 0)
+        hours = final_hours(row)
+        total += float(hours)
         cells = [row.get("date"), display_name(row.get("client") or ""), row.get("project"), row.get("task"),
-                 fmt_hours(hours or 0), row.get("basis")]
+                 fmt_hours(hours), row.get("basis")]
         lines.append("| " + " | ".join(_cell(c) for c in cells) + " |")
     lines.append(f"| **Total** |  |  |  | **{fmt_hours(total)}** |  |")
     return lines
@@ -102,7 +110,8 @@ def report_to_markdown(report: dict, states: list, timesheet: list | None) -> st
     if report_type == "timesheet":
         if timesheet is None:
             raise RuntimeFailure("a timesheet report needs timesheet.json; run timesheet.py confirm first")
-        out += ["", *_timesheet_table(timesheet)]
+        levels = {c["client"]: c["level"] for c in report.get("clients") or []}
+        out += ["", *_timesheet_table(timesheet_rows_for(timesheet, levels))]
         return "\n".join(out) + "\n"
 
     for client in report.get("clients") or []:

@@ -6,6 +6,7 @@ sections its level allows. Every problem is listed, never just the first.
 """
 
 import json
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
@@ -51,8 +52,13 @@ def _is_text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _check_entry(where: str, entry, allowed_ids: set, errors: list, tag_rule: str) -> None:
-    """`tag_rule`: `required` (blockers_and_risks), or `none` (every other section)."""
+def _check_entry(where: str, entry, allowed_ids, errors: list, tagged: bool, owner: str | None) -> None:
+    """Check one entry. `tagged` is true in blockers_and_risks (a tag is required there, forbidden elsewhere).
+
+    `owner` is the client the entry sits under (None for an unassigned entry). When `allowed_ids`
+    maps item id -> client, an entry may cite only items of its owner; a plain set only checks
+    membership.
+    """
     if not isinstance(entry, dict):
         errors.append(f"{where}: an entry must be an object with text and items")
         return
@@ -65,11 +71,19 @@ def _check_entry(where: str, entry, allowed_ids: set, errors: list, tag_rule: st
         for item_id in items:
             if item_id not in allowed_ids:
                 errors.append(f"{where}: item id {item_id!r} is not in report-items.jsonl")
+            elif isinstance(allowed_ids, Mapping) and (allowed_ids[item_id] or None) != owner:
+                if owner is None:
+                    why = "belongs to a client, but an unassigned entry may cite only items with no client"
+                elif allowed_ids[item_id]:
+                    why = "belongs to another client"
+                else:
+                    why = "has no client, so only an unassigned entry may cite it"
+                errors.append(f"{where}: item id {item_id!r} {why}")
     link = entry.get("link")
     if link is not None and not _is_text(link):
         errors.append(f"{where}: link must be a string or null")
     tag = entry.get("tag")
-    if tag_rule == "required":
+    if tagged:
         if tag not in TAGS:
             errors.append(f"{where}: tag must be 'blocker' or 'risk' in blockers_and_risks, got {tag!r}")
     elif tag is not None:
@@ -90,8 +104,12 @@ def _check_period(period, errors: list) -> None:
         errors.append("period.label must be a non-empty string")
 
 
-def validate_report(report, selection: dict, allowed_ids: set) -> list:
-    """One message per problem; an empty list means the report may be rendered."""
+def validate_report(report, selection: dict, allowed_ids) -> list:
+    """One message per problem; an empty list means the report may be rendered.
+
+    `allowed_ids` is a mapping item id -> client (None for an item with no client), as built from
+    `report-items.jsonl`, or a plain set of ids (membership only).
+    """
     errors: list = []
     if not isinstance(report, dict):
         return ["the report must be a JSON object"]
@@ -135,6 +153,8 @@ def validate_report(report, selection: dict, allowed_ids: set) -> list:
         if not isinstance(sections, dict):
             errors.append(f"{where}: sections must be an object")
             continue
+        if report_type in ("report", "standup") and (selected or level) == "hours" and hours_total is None:
+            errors.append(f"{where}: an hours-level client needs a numeric hours_total")
         # The selection's level limits the sections; a report cannot widen it by claiming another.
         effective = selected if selected in LEVELS else (level if level in LEVELS else None)
         for section, entries in sections.items():
@@ -149,9 +169,9 @@ def validate_report(report, selection: dict, allowed_ids: set) -> list:
             if not isinstance(entries, list):
                 errors.append(f"{where}: section {section!r} must be a list of entries")
                 continue
-            rule = "required" if section == "blockers_and_risks" else "none"
             for number, item in enumerate(entries, 1):
-                _check_entry(f"{where} {section} #{number}", item, allowed_ids, errors, rule)
+                _check_entry(f"{where} {section} #{number}", item, allowed_ids, errors,
+                             section == "blockers_and_risks", name)
 
     unassigned = report.get("unassigned")
     if unassigned:
@@ -161,7 +181,7 @@ def validate_report(report, selection: dict, allowed_ids: set) -> list:
             errors.append("unassigned must be a list of entries")
         else:
             for number, item in enumerate(unassigned, 1):
-                _check_entry(f"unassigned #{number}", item, allowed_ids, errors, "none")
+                _check_entry(f"unassigned #{number}", item, allowed_ids, errors, False, None)
     elif unassigned is not None and not isinstance(unassigned, list):
         errors.append("unassigned must be a list of entries")
     return errors
@@ -200,3 +220,44 @@ def field_values(report: dict, client_entry: dict | None) -> dict:
             lines.extend(_lines(entries, prefix))
         values[name] = "\n".join(lines)
     return values
+
+
+def final_hours(row: dict) -> float:
+    """A timesheet row's confirmed hours; a row not confirmed yet is a RuntimeFailure."""
+    hours = row.get("final_hours")
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)):
+        raise RuntimeFailure("timesheet.json has a row without final_hours; run timesheet.py confirm first")
+    return hours
+
+
+def timesheet_rows_for(rows: list, levels: dict) -> list:
+    """The timesheet rows a report may show, by client level (`levels` maps client -> level).
+
+    A `full` client keeps its rows. A `summary` or `hours` client gets one row per day with the task
+    `Total`, no project, no basis, and the day's summed final hours: meeting titles and email counts
+    are the detail those levels exclude. A row of a client outside `levels` is refused.
+    """
+    outside = sorted({str(r.get("client")) for r in rows if r.get("client") not in levels})
+    if outside:
+        raise RuntimeFailure(
+            f"timesheet.json has rows for clients not in the report: {', '.join(outside)}")
+    out: list = []
+    totals: dict = {}
+    for row in rows:
+        hours = final_hours(row)
+        client = row["client"]
+        if levels[client] == "full":
+            out.append(row)
+            continue
+        key = (client, row.get("date"))
+        if key not in totals:
+            totals[key] = {"date": row.get("date"), "client": client, "project": "", "task": "Total",
+                           "task_key": "", "proposed_hours": 0.0, "final_hours": 0.0, "basis": "",
+                           "items": [], "confirmed_at": None}
+            out.append(totals[key])
+        totals[key]["proposed_hours"] += float(row.get("proposed_hours") or 0)
+        totals[key]["final_hours"] += float(hours)
+    for total in totals.values():
+        total["proposed_hours"] = round(total["proposed_hours"], 4)
+        total["final_hours"] = round(total["final_hours"], 4)
+    return out

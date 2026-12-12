@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from ws.cli import UsageError
-from ws.output import output_format, resolve_output
+from ws.output import is_bare_type, output_format, resolve_output
 
 NOW = datetime(2026, 12, 12, 14, 30, 5)
 
@@ -84,3 +84,8 @@ def test_output_format():
     assert output_format("a.csv") == "csv"
     with pytest.raises(UsageError):
         output_format("a.pdf")
+
+
+def test_is_bare_type():
+    assert is_bare_type("md") and is_bare_type("XLSX") and is_bare_type("csv")
+    assert not is_bare_type("a.md") and not is_bare_type("out/md") and not is_bare_type("pdf")

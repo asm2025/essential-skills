@@ -10,9 +10,14 @@ FORMATS = ("md", "xlsx", "csv")
 TIMESTAMP = "%Y%m%d%H%M%S"
 
 
+def is_bare_type(out: str) -> bool:
+    """True for `md`, `xlsx`, or `csv` given on its own (not a path)."""
+    return out.lower() in FORMATS
+
+
 def output_format(out: str) -> str:
     """`md`, `xlsx`, or `csv`, from a bare type or a path's extension. Anything else is a UsageError."""
-    if out.lower() in FORMATS:
+    if is_bare_type(out):
         return out.lower()
     suffix = Path(out).suffix.lower()
     if suffix.lstrip(".") in FORMATS:
@@ -36,7 +41,7 @@ def resolve_output(out: str, *, output_dir: Path, report_type: str, who: str, no
     extension = output_format(out)
     if append and overwrite:
         raise UsageError("give only one of --append and --overwrite")
-    bare = out.lower() in FORMATS
+    bare = is_bare_type(out)
     stamp = now.strftime(TIMESTAMP)
     if append or overwrite:
         if bare:
