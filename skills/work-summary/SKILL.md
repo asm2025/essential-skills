@@ -1,0 +1,186 @@
+---
+name: work-summary
+description: Summarizes what the owner worked on for one or more clients, from git, GitHub, Bitbucket, Outlook and Teams, Jira, meeting notetakers, and transcript files, as a manager report, a timesheet with confirmed hours, or standup notes, in chat or as a .md, .xlsx, or .csv file. Use for "summarize my work", "what did I do last week", "weekly report for my manager", "status report", "fill my timesheet", "timesheet", "standup notes", and "configure work summary".
+---
+
+# work-summary
+
+The owner works for several clients at once, each with its own mailbox, Jira, repos, and meetings. This skill collects the owner's activity for a period, keeps each client's data apart, and writes a report for the right audience. Python scripts read the local sources and do the filtering, hour arithmetic, and file writing; you read the connectors (Jira, Microsoft 365, notetakers), write the report text, and drive the scripts.
+
+`<skill-dir>` is the folder holding this file. Run the scripts with `python` on Windows and `python3` on macOS and Linux. Every script exits `0` on success, `1` on a runtime error (the message is on stderr as `ERROR: ...`), and `2` on a usage error. Read the message and fix the cause; never retry the same call unchanged.
+
+References, loaded only when a step points at them:
+
+- `references/config.md`: every config entity and field, with `config.py` examples.
+- `references/sources.md`: what each source reads, when it is skipped, the mail rules, and Graph sign-in errors.
+- `references/connectors.md`: how to read each connector and write its items.
+- `references/reports.md`: report sections, detail levels, the timesheet rules, and the report file schema.
+- `references/admin-consent-request.md`: an email template for a client's IT admin.
+
+## Dependencies
+
+Before the first run of a session, check the packages:
+
+```bash
+python -c "import openpyxl, msal, msal_extensions, keyring, docx, tzlocal"
+```
+
+On Windows also run `python -c "import win32com.client, tzdata"`. If an import fails, tell the owner which package is missing and ask before installing it, with the same interpreter that runs the scripts:
+
+```bash
+python -m pip install -r <skill-dir>/requirements.txt
+```
+
+If pip refuses with `externally-managed-environment`, ask whether to install with `--user` or into a virtual environment, and run the scripts with that environment's interpreter.
+
+| Requirement | Purpose |
+|---|---|
+| Python 3.10 or newer | Runs the scripts |
+| `openpyxl` | `.xlsx` output |
+| `msal`, `msal-extensions` | Microsoft Graph sign-in and encrypted token cache (`requests` comes with `msal`) |
+| `keyring` | Bitbucket API tokens in the OS keychain |
+| `python-docx` | `.docx` transcript files |
+| `tzlocal` | The machine's IANA time zone |
+| `tzdata` (Windows) | IANA zone names on Windows |
+| `pywin32` (Windows) | Classic Outlook over COM |
+| `git` | Required: reads commits |
+| `gh` | Optional: GitHub pull requests and reviews |
+
+## Calling the skill
+
+Plain words are read by you; the options exist as flags on the scripts.
+
+```
+/work-summary
+/work-summary report last week for flairstech-manager
+/work-summary timesheet last week for vigilix to D:\out\ts.xlsx
+/work-summary report --from 2026-12-01 --to 2026-12-10 --combined
+/work-summary report last week for vigilix-manager into vigilix-weekly-notes --append D:\out\tracker.xlsx
+/work-summary standup
+/work-summary configure
+/work-summary configure check
+```
+
+- **Report type:** `report` (default), `timesheet`, or `standup`.
+- **Period:** `today`, `yesterday`, `this week`, `last week`, `this month`, `last month`, or `--from YYYY-MM-DD --to YYYY-MM-DD` (inclusive). The default is this week, or the standup period for a standup.
+- **Who it is for:** `for <audience>` (that audience's clients, each at its detail level), `for <client>` or `--client <client>` (that client alone, at full detail), or `--combined` (every client plus Unassigned, for the owner only). With none given: the only client when just one is configured; otherwise ask, listing the audiences (`config.py audience list`), the clients (`config.py client list`), and the combined view.
+- **Output:** chat by default. A file only when the owner names one: a path such as `D:\out\ts.xlsx`, or a bare type (`md`, `xlsx`, `csv`). `into <target>` picks a saved layout (`config.py target list`). `--append` and `--overwrite` take the exact path of an existing file.
+- **Other options:** `--deep` reads full meeting transcripts; `--language <name>` writes the report in that language (default English; names, issue keys, and quotes stay as written).
+
+## Workflow
+
+### 1  Load the config
+
+```bash
+python <skill-dir>/scripts/config.py show
+```
+
+`ERROR: no config at ...; run config.py init` means none exists: offer to configure (the Configure section below). A config with no clients cannot be collected: `config.py client add` first. `config.py show` never prints secrets.
+
+### 2  Work out the request
+
+Decide the report type, the period, who it is for, and the output, as in "Calling the skill". Ask when no client or audience is given and several exist. For an audience, `config.py audience show <name>` lists its clients and their levels. Name the clients the run needs: an audience's clients (an `hours` client too, since its hours come from the same run), one client, or all of them for `--combined`.
+
+### 3  Collect the local sources
+
+```bash
+python <skill-dir>/scripts/collect.py run --period last-week --clients vigilix,flairstech --upcoming-days 5
+```
+
+- `--period` is one of `today`, `yesterday`, `this-week` (default), `last-week`, `this-month`, `last-month`, `standup`; `--from YYYY-MM-DD --to YYYY-MM-DD` replaces it.
+- Use `--period standup --upcoming-days 0` for a standup (since each client's last workday; "Today" sees the calendar to the end of today). Use `--upcoming-days 5` for a report ("Next steps" sees the next five workdays). Calendar events ahead carry the `upcoming` flag and never count hours.
+- `--deep` lets readers do fuller reads (full Teams transcripts, full transcript files). `--sources git,graph` limits the sources. `--run DIR` picks the run folder.
+
+It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git vigilix portal 12 items`, or `skipped graph vigilix vigilix-mail - not signed in; run auth.py login vigilix-mail`. A skipped source is never an error: the run goes on, and the answer names it. A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below.
+
+### 4  Read the connectors
+
+Query the connectors the session has, for the same period, and write their results as items into `<run>/items-connector-<name>.jsonl`. Per connector, `references/connectors.md` gives the tools, the query, the mapping to item fields, and the `collect.py note` call that records the state. Every connector source the session lacks is recorded as skipped:
+
+```bash
+python <skill-dir>/scripts/collect.py note --run <run> --source jira --client vigilix --status skipped --reason "Atlassian connector not in this session"
+```
+
+### 5  Assign clients and filter
+
+```bash
+python <skill-dir>/scripts/assign.py --run <run> --audience flairstech-manager
+```
+
+Use `--client <name>` or `--combined` instead of `--audience`. This is the privacy gate: it assigns each item a client (reader, then `rules`, then domains, then `settings.default_client`, else Unassigned), merges duplicate meetings, and writes `report-items.jsonl`, `hours-items.jsonl`, `unassigned.jsonl`, and `selection.json`. It deletes its previous outputs at the start of each run, so run it again after changing a rule or adding items. It prints the counts, `dropped_other_clients` (items of clients outside the selection), and `duplicate_ids` (repeated ids it dropped).
+
+### 6  For a timesheet: estimate, confirm, finalize
+
+```bash
+python <skill-dir>/scripts/timesheet.py estimate --run <run>
+```
+
+Show the numbered table the script prints (proposed hours, basis, and the `new` and `long day` flags). Take the owner's corrections, applying each with `timesheet.py adjust` (`--day D [--client C] --total H` or `--row N --hours H`); `references/reports.md` lists the phrases. Only when the owner confirms:
+
+```bash
+python <skill-dir>/scripts/timesheet.py confirm --run <run>
+```
+
+This writes the ledger and `timesheet.json`. Nothing is final, and no file is produced, before it.
+
+For an `hours` client in a report or standup, and for a report that compares hours with last week, take the totals from `timesheet.py estimate` (the rows of that client) or `timesheet.py ledger show --client <c> --month YYYY-MM` (confirmed hours), and put the number in the client's `hours_total` in the report file. `timesheet.py ledger list` shows which months hold confirmed hours.
+
+### 7  Write the report, show it, write the file
+
+Write the report file (`<run>/report.json`, the schema is in `references/reports.md`) **only from `<run>/report-items.jsonl`**. Never write from `items-*.jsonl`, `hours-items.jsonl`, or anything the scripts did not filter. An entry under a client cites only that client's item ids; an unassigned entry (combined reports only) cites only items with no client. `render.py` validates the file and refuses it, listing every problem, when an entry cites an id outside `report-items.jsonl`, names a client outside the selection, or goes beyond a client's level. Fix the report file and run it again.
+
+```bash
+python <skill-dir>/scripts/render.py chat --run <run> --report <run>/report.json
+```
+
+Show its output as the answer: the `Sources:` line first (it names every skipped source), then the report. When the owner named a file:
+
+```bash
+python <skill-dir>/scripts/render.py file --run <run> --report <run>/report.json --out D:\out\ts.xlsx
+```
+
+Add `--append` or `--overwrite` (the path is used exactly, no timestamp), and `--target <name>` for a saved layout. Relay the `OK: wrote <path>` line and any `WARNING:` line (an `.xlsx` that holds charts, images, pivot tables, or tables). Without `--append` or `--overwrite`, a path gets a timestamp prefix and an existing file is never touched.
+
+### 8  Unassigned, then clean up
+
+Read `unassigned` in `selection.json`. For a per-client or audience run those items never appear in the report: tell the owner how many were left in Unassigned, and offer a rule that would place them, for example:
+
+```bash
+python <skill-dir>/scripts/config.py rule add heyvigilix-sync --set 'match={"meeting_title":"HeyVigilix sync"}' --set client=vigilix
+```
+
+In a combined run they appear as their own `Unassigned` section. After a new rule, run step 5 again.
+
+Finish by deleting the run folder, which holds email and meeting content:
+
+```bash
+python <skill-dir>/scripts/collect.py cleanup --run <run>
+```
+
+## Signing in
+
+`auth.py login <mailbox>` opens a browser window that the owner must finish. Ask first, and tell the owner to complete the sign-in there before you run it; never run it unattended.
+
+```bash
+python <skill-dir>/scripts/auth.py login vigilix-mail
+python <skill-dir>/scripts/auth.py status
+```
+
+Add `--device-code` when no browser can open. A Bitbucket API token is never an argument: ask the owner to run `auth.py bitbucket set-token <workspace>` in their own terminal (it prompts for the token), so the token never passes through the chat. `auth.py logout <mailbox>` and `auth.py bitbucket remove-token <workspace>` remove them. Consent and sign-in errors are in `references/sources.md`, and the admin email template is `references/admin-consent-request.md`.
+
+## Configure
+
+`/work-summary configure` is an interview. Ask one thing at a time and turn each answer into a `config.py` call (`references/config.md` has the examples): add a client, then its domains, time zone, work week, repos (the root folder of each repo), author emails, mailboxes and their folders (`config.py mailbox folders <name>` lists the folders to choose from), Jira sites, Bitbucket workspaces, and transcript folders; then audiences, targets, and rules. End with:
+
+```bash
+python <skill-dir>/scripts/config.py check
+```
+
+`check` prints one line per source and client in the same format as `collect.py run`, then a count of ready, skipped, and not configured. It reads no data and never signs in, but it may start classic Outlook. Add the connector sources yourself, since only you can see which connectors the session has. For `/work-summary configure check`, run only `check`.
+
+## Rules that matter
+
+- The client filter runs in code. Never put one client's item into another client's section, and never guess a client for an unassigned item.
+- A report states every skipped source: keep the `Sources:` line at the top of the answer.
+- The skill reads sources and never writes to them (no logging time to Jira).
+- Never print or store a token, and never put a secret in the config.

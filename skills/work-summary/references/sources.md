@@ -1,0 +1,112 @@
+# Sources reference
+
+Every source becomes items of one shape (see `connectors.md` for the schema). At run time a source that is not configured, not installed, not signed in, or failing is skipped with a one-line reason, and the run goes on. A source with nothing to read in the period is `ok (0 items)`, never skipped.
+
+## The sources
+
+| Source (`--sources` name) | Backend | Reads | Ready when |
+|---|---|---|---|
+| Git (`git`) | `git log --all` per repo | Commits by the client's `author_emails`, no merge commits, one per hash, with a diffstat, placed by author date | `git` is installed, the client has author emails, and each repo path is a git repo |
+| GitHub (`github`) | `gh`, the active account | Pull requests opened, reviews given, and review comments, in the period | `gh` is installed and signed in, and the repo's `origin` is on github.com |
+| Bitbucket Cloud (`bitbucket`) | REST API with an Atlassian API token from the keychain, one per workspace | Pull requests opened, approved, and commented on | A token is set for the workspace, and the repo's `origin` is on bitbucket.org in a configured workspace |
+| Classic Outlook (`outlook-desktop`) | COM through `pywin32`, Windows only | The mailbox's configured folders and its calendar | Windows, classic Outlook (not the new Outlook), and the account is in the Outlook profile |
+| Microsoft Graph (`graph`) | `msal` sign-in, any OS | The same mail and calendar, plus Teams chats and Teams meeting transcripts, each optional | Signed in with `auth.py login`, with consent granted |
+| Transcript folder (`transcripts`) | Files in a configured folder | One meeting per `.txt`, `.vtt`, `.srt`, `.md`, or `.docx` file, dated from its name, its metadata, or its modified time | The folder exists |
+| Microsoft 365, Jira, notetakers | Connectors, read by the agent | See `connectors.md` | Their tools are in the session |
+
+The local sources run in the order `git`, `github`, `bitbucket`, `outlook-desktop`, `graph`, `transcripts`. A source "is configured" for a client when the client has repos (`git`), a repo whose origin is on github.com (`github`), a `bitbucket` entry (`bitbucket`), a mailbox with that backend (`outlook-desktop`, `graph`), or transcript folders (`transcripts`). Otherwise the state is `skipped <source> <client> - not configured`, and the reader is never called.
+
+## States
+
+`collect.py run`, `config.py check`, and `collect.py note` print one line per source, client, and target:
+
+```
+ok git vigilix portal 12 items
+ok outlook-desktop vigilix vigilix-mail 0 items
+skipped graph flairstech flairstech-mail - not signed in; run auth.py login flairstech-mail
+skipped github vigilix - not configured
+```
+
+The chat answer starts with a `Sources:` line built from the same states, showing only the clients of the report (every client in a combined report), for example `Sources: git ok (12), graph skipped: admin consent required`. `config.py check` prints `ok` for "ready" (nothing is read) and ends with `N ready, M skipped, K not configured`.
+
+Common skip reasons and the fix:
+
+| Reason | Fix |
+|---|---|
+| `git is not installed` | Install git. |
+| `no author emails configured` | `config.py author-email add <email> --client <c>`. |
+| `path not found: <folder>` | Correct the repo `path`. |
+| `not a git repo` | The path must be the repo's root folder. A subfolder of a repo reports this. |
+| `gh not installed`, `gh not signed in` | Install `gh`, then `gh auth login`. |
+| `no Bitbucket token for <workspace>; run auth.py bitbucket set-token <workspace>` | The owner stores the token (see below). |
+| `not Windows`, `pywin32 not installed`, `classic Outlook not available` | `outlook-desktop` needs Windows, `pywin32`, and classic Outlook. Use the `graph` backend or the Microsoft 365 connector. |
+| `account <address> not in Outlook` | Add the account to the Outlook profile. |
+| `folder '<entry>' not found` | A configured `folders` entry does not exist; the whole mailbox target is skipped. Run `config.py mailbox folders <name>` and correct `folders`. |
+| `not signed in; run auth.py login <mailbox>` | Ask the owner, then sign in (below). |
+| `folder not found` (transcripts) | Correct or remove the `transcript-folder`. |
+
+## Git, GitHub, Bitbucket
+
+- Repo paths are repo roots. Git is run with the repo's own folder as the ceiling, so a subfolder never climbs into a parent repo. A repo with no commits is `ok (0 items)`.
+- A client's commits are matched by `author_emails`, case-insensitively and on the bare address.
+- GitHub and Bitbucket read a repo only when its `origin` remote is on that host. A repo on neither is read by git alone.
+- A Bitbucket target is a repo; the token is stored with `auth.py bitbucket set-token <workspace>` (the owner runs it in a terminal and types or pipes the token; it is never an argument). The workspace name is matched to the configured spelling, ignoring case.
+
+## Mail and calendar (`outlook-desktop` and `graph`)
+
+Each mailbox reads its own store, never the profile's default store, so two accounts in one Outlook profile never mix.
+
+- A mailbox's `folders` are read. `Sent Items` and `Inbox` are the store's own folders; other entries are paths from the store root, and `Inbox/*` means every Inbox subfolder. A configured folder that does not exist skips that mailbox target with a reason.
+- Sent items count as work done.
+- Received mail is kept as context when it is in a conversation the owner took part in. "Same conversation" is the conversation id, or the subject with reply and forward prefixes removed, which also catches a forward started as a new thread. The prefixes handled include `RE:`, `FW:`, `AW:`, `WG:`, `SV:`, `TR:`, `RV:`, `RE[2]:`, repeated `RE: RE: Fw:`, and the Arabic and Chinese forms.
+- Received mail marked high importance or flagged is kept even when the owner never replied, with the `important` or `flagged` flag.
+- Received mail counts no hours and never counts as work done. It feeds "Requests and notifications" and "Next steps".
+- Calendar events count as meetings when accepted or organized, busy (not free), timed (not all-day), and not canceled. Events ahead of the period (`--upcoming-days`) carry the `upcoming` flag.
+- Teams: classic Outlook cannot read Teams. An `outlook-desktop` mailbox with `teams: true` is covered by the Microsoft 365 connector when it is signed in to that address (`connectors.md`); otherwise the agent records Teams as skipped for the mailbox.
+- `config.py check` may start classic Outlook (it dispatches COM). It reads no mail and signs in nowhere.
+
+### Graph targets
+
+A `graph` mailbox is read as independent targets, so a missing consent for one data type does not hide the others:
+
+- `<name>`: mail and calendar.
+- `<name> teams`: Teams chats (when `teams` is true).
+- `<name> transcripts`: Teams meeting transcripts (when `transcripts` is true).
+
+A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403 from Graph names the consent that is missing (`Mail.Read and Calendars.Read`, `Chat.Read`, or `OnlineMeetings.Read and OnlineMeetingTranscript.Read.All`) and points here.
+
+### Signing in (`auth.py login <mailbox>`)
+
+- The default app is the public Microsoft Graph Command Line Tools app (`14d82eec-204b-4c2f-b7e8-296a70dab67e`). A mailbox's `client_id` replaces it for a tenant that blocks that app.
+- The sign-in opens a browser window that the owner must finish; the agent asks first and never runs it unattended. `--device-code` is used when asked for, and as the fallback when no browser can open.
+- The authority is the mailbox's own tenant, taken from its address domain (`https://login.microsoftonline.com/<domain>`), never `/common`.
+- Scopes: `Mail.Read` and `Calendars.Read`; `Chat.Read` when `teams` is on; `OnlineMeetings.Read` and `OnlineMeetingTranscript.Read.All` when `transcripts` is on. All are delegated and read-only.
+- Tokens go to an encrypted msal cache, `<home>/tokens/<mailbox>.bin` (DPAPI on Windows, Keychain on macOS, libsecret on Linux), one per mailbox.
+- With no OS-encrypted store and `settings.allow_plaintext_token_cache` false, no cache is kept: a sign-in does not persist past the `auth.py login` command, and the command prints a warning. Fix it by installing a keyring (Credential Manager, Keychain, libsecret) or by setting `allow_plaintext_token_cache` to `true`. The plaintext cache is a plain file: on Windows it relies on the permissions of the user profile; on macOS and Linux it is set owner-only.
+- `auth.py status` shows `token set` or `no token` per Bitbucket workspace and `signed in` or `not signed in` per Graph mailbox. It reads the cache only.
+
+| Error | Meaning | Fix |
+|---|---|---|
+| `admin consent required` (`AADSTS65001`, `AADSTS90094`) | The tenant requires an admin to approve the app's permissions | Send `admin-consent-request.md` to the client's IT admin. The mailbox stays skipped until then. |
+| `this app is blocked for your account in <tenant>; set a client_id` (`AADSTS50105`) | The tenant blocks the default app | Ask the admin for an approved app registration, then `config.py mailbox update <name> --client <c> --set client_id=<id>`. |
+| `device code sign-in blocked; use interactive sign-in` (`AADSTS50199`, `AADSTS530033`) | The tenant forbids the device code flow | Run `auth.py login <name>` without `--device-code`, on a machine with a browser. |
+| `not signed in; run auth.py login <name>` | No cached sign-in, or the cache could not be kept | Sign in; check the cache warning above. |
+| `msal is not installed` | A dependency is missing | `python -m pip install -r <skill-dir>/requirements.txt` (ask the owner first). |
+
+## Transcript folders
+
+Each folder is one target and only its top level is read. `.txt`, `.md`, `.vtt`, `.srt`, and `.docx` files become `transcript` items; other files are ignored. A file's start comes from a date in its name (`2026-12-08 1430 Sprint review.vtt`, in the client's time zone), else the `.docx` created property, else its modified time. A `.vtt` or `.srt` file also gives the speakers and an end (the start plus the last cue's end). A file whose name date is more than a day outside the period is not read. A file that cannot be parsed is skipped with a `WARNING:` on stderr (without `python-docx`, every `.docx`), and the other files still count. Without `--deep`, a transcript's text in `detail` is cut at 2000 characters; with it, the full text is kept. Teams transcripts from Graph follow the same cut.
+
+## Item ids by source
+
+| Source | Id |
+|---|---|
+| Git | `git:<repo>:<first 12 hex of the hash>` |
+| GitHub | `github:<repo>:pr:<number>`, `github:<repo>:review:<id>`, `github:<repo>:review-comment:<id>` |
+| Bitbucket | `bitbucket:<repo>:pr:<number>`, with `:approval` or `:comment:<id>` for reviews |
+| Classic Outlook | `outlook:<mailbox>:<id>` |
+| Graph | `graph:<mailbox>:<id>`, `graph:<mailbox>:chat:<id>`, `graph:<mailbox>:transcript:<id>` |
+| Transcript folder | `transcripts:<client>:<folder hash>:<file name>` |
+| Connectors | `jira:<KEY>`, `jira-worklog:<id>`, and a `<connector>:` prefix for the others (`connectors.md`) |
+
+An id repeated across the run's item files keeps the first; `assign.py` counts the dropped ones as `duplicate_ids`.

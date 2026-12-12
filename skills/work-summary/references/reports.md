@@ -1,0 +1,132 @@
+# Reports reference
+
+Three report types: a manager `report` (default), a `timesheet`, and a `standup`. You write each as a report file, `render.py` validates it and renders the chat answer or a file. Write the text only from `<run>/report-items.jsonl`: it is the filtered list, and it already leaves out the other clients' items and whatever a client's level excludes.
+
+## Detail levels
+
+An audience gives each client a level. The level is enforced in code twice: `assign.py` leaves the excluded items out of `report-items.jsonl`, and `render.py` refuses a report that goes beyond a client's level.
+
+| Level | What the report has | `report-items.jsonl` holds |
+|---|---|---|
+| `full` | Every section | All of the client's items |
+| `summary` | `highlights` and `progress` only (a standup: `done` only), with no email or meeting detail | The client's items without the `email_sent`, `email_received`, `meeting`, `chat`, and `transcript` kinds |
+| `hours` | Timesheet totals only: no sections, but a numeric `hours_total` | No items at all |
+
+`for <client>` and `--combined` use `full`.
+
+## Report sections
+
+Each section is dropped when empty.
+
+| Section | Heading | What goes in it |
+|---|---|---|
+| `highlights` | Highlights | What shipped or was finished. |
+| `progress` | Progress | By project or repo, including the owner's Jira numbers (for example 3 of 5 planned issues done). |
+| `meetings` | Meetings and decisions | Who was there and what was decided. |
+| `blockers_and_risks` | Blockers and risks | From emails and meetings. Every entry has a `tag`: `blocker` or `risk`. |
+| `requests` | Requests and notifications | Important or flagged mail, and requests that need the owner's answer or more information. |
+| `next_steps` | Next steps | Open threads, meeting action items, and the upcoming calendar (items with the `upcoming` flag). |
+
+The tags: `blocker` is something that stops the work now; `risk` is something that may take the work off track. A tag is allowed only in `blockers_and_risks`, and required there. Targets can use the two apart as `{blockers}` and `{risks}`.
+
+Received mail counts no hours and is never work done: it feeds `requests` and `next_steps`.
+
+## Standup
+
+Short lines, usually one client. Collect with `--period standup --upcoming-days 0` so `done` covers the time since the client's last workday and `today` sees the rest of today's calendar.
+
+| Section | Heading | What goes in it |
+|---|---|---|
+| `done` | Done | Since the client's last workday. |
+| `today` | Today | Today's calendar (the `upcoming` meetings) and open action items. |
+| `blockers` | Blockers | From emails and meetings. |
+
+## The report file
+
+JSON, written to `<run>/report.json` (or anywhere; `--report` takes the path):
+
+```json
+{
+  "version": 1,
+  "type": "report",
+  "language": "English",
+  "period": { "start": "2026-12-01", "end": "2026-12-07", "label": "Dec 1 - Dec 7, 2026" },
+  "clients": [
+    {
+      "client": "vigilix",
+      "level": "full",
+      "hours_total": 31.5,
+      "sections": {
+        "highlights": [
+          { "text": "Fixed the agent name in the patch report (PMNV-33).", "items": ["git:portal:3f2a9c1d4e5b", "jira:PMNV-33"], "link": null }
+        ],
+        "blockers_and_risks": [
+          { "text": "Waiting on the staging credentials from IT.", "items": ["outlook:vigilix-mail:AAMk1"], "tag": "blocker" }
+        ]
+      }
+    }
+  ],
+  "unassigned": []
+}
+```
+
+- `version` is `1`. `type` is `report`, `standup`, or `timesheet`. `language` is optional and not empty when present.
+- `period.start` and `period.end` are `YYYY-MM-DD` (the last day, inclusive), `label` is the text of the heading.
+- `clients` lists each client of the selection once. `client` is its key, and `level` must equal the level in `selection.json` (`levels`). `hours_total` is a number or null, and required for an `hours` client in a report or standup. `sections` is an object; for a timesheet it is `{}`. Only the sections of the type, within the level, are allowed.
+- An entry is `{ "text", "items", "link", "tag" }`: `text` is required and not empty (one bullet), `items` is the list of item ids it rests on (it may be empty for a line like an hours comparison), `link` is an optional URL (when null, the first linked item's link is used in files), `tag` is `blocker` or `risk` in `blockers_and_risks` and absent elsewhere.
+- An entry under a client may cite only that client's items. `unassigned` entries (a combined report only) may cite only items that have no client. `render.py` refuses anything else, an id missing from `report-items.jsonl`, a client outside the selection, a level that differs, and a section beyond the level, and lists every problem at once.
+- The chat answer is `Sources:` (every skipped source is named), then a heading with the type and the period label, a `##` heading per client, a `###` heading per section, and one bullet per entry (a blocker or risk starts with its tag, a link follows in parentheses). An `hours` client shows `Hours: <total>`. `Unassigned` comes last in a combined report.
+
+A timesheet report file is `{"version": 1, "type": "timesheet", "period": {...}, "clients": [{"client": "vigilix", "level": "full", "sections": {}}]}`. Its rows are not in the file: `render.py` reads `timesheet.json`.
+
+### Hours in a report
+
+For an `hours` client, put its confirmed or estimated hours in `hours_total`. Take them from `timesheet.py estimate` (sum the client's rows) or `timesheet.py ledger show --client <c> --month YYYY-MM` (confirmed hours). To compare with last week, read last week's confirmed rows with `ledger show`, and write the comparison as one `progress` entry with no items ("31.5h, up from 28h last week"). Say so when the ledger has no confirmed hours for the previous period.
+
+## Timesheet
+
+Rows are per client, per day, per task. A task is a Jira issue when items share an issue key (`refs`), otherwise a repo (commits, pull requests, reviews), otherwise a meeting by its title. Sent emails with no issue key make one `Email` row per client per day. You write each task's description in the report if the owner wants one; the script's `task` text is the default.
+
+Hours come from `timesheet.py estimate`, which reads `<run>/hours-items.jsonl` and `run.json`:
+
+- **Jira worklogs** replace the estimate for their task that day. The basis says "Jira worklog".
+- **Meetings:** the calendar event's start and end (accepted or organized, busy, timed, not canceled). A notetaker or transcript meeting with no calendar event uses the recording's length when it has an `end`.
+- **Commits:** one work session while consecutive commits are less than `session_gap_minutes` apart, plus `session_lead_in_minutes` before the session's first commit.
+- **Sent emails:** `email_minutes` each, absorbed when they fall inside other work.
+- Counted once: where intervals overlap, the minutes go to one task by priority: Jira worklog, then meeting, then commit session, then email. A meeting during a coding session keeps its full length and the session loses those minutes.
+- The day's total is rounded to `round_to_hours`, each row too, and the rounding difference goes to the largest row so the rows add up to the day. Rows that round to 0 are dropped. A day over `long_day_hours` is flagged `long day`.
+- Workdays with no activity get no row: such a day is leave, or work continued from the day before.
+- Never counted: received mail, Teams chats, Jira issues, pull requests, reviews, events ahead of now (`upcoming`), items that start after the run was created, and items with no client.
+- The `basis` says where the number came from: `meeting 45m`, `commits 10:05-12:40, estimated`, `Jira worklog 1h30m`, `emails 3x5m`.
+
+The table has `#`, `date`, `client`, `task`, `proposed`, `final`, `basis`, and `flags`. A row marked `new` has activity that the ledger's confirmed row does not cover yet.
+
+### Corrections
+
+Show the proposal in chat and take corrections until the owner confirms. Map the phrases to calls:
+
+| Owner says | Call |
+|---|---|
+| "Tue: 6h total" | `timesheet.py adjust --run <run> --day <that date> --total 6` (add `--client <c>` when several clients have rows that day). It spreads 6 hours over that day's rows in proportion to their proposed hours, rounded to the step. |
+| "task 3 is 2h" | `timesheet.py adjust --run <run> --row 3 --hours 2` (the row number the table printed). |
+| "drop row 4" | `timesheet.py adjust --run <run> --row 4 --hours 0` |
+| "looks right" | `timesheet.py confirm --run <run>` |
+
+Only `confirm` sets the unset `final_hours` to the proposal, writes the ledger (`<home>/ledger/<client>/<yyyy-mm>.json`, one entry per row with its proposed hours, final hours, basis, item ids, and the confirmation time), and writes `<run>/timesheet.json`. Running the same period again reuses the confirmed rows; rows with new activity are marked `new`. `timesheet.py ledger list [--client C]`, `ledger show --client C --month YYYY-MM`, and `ledger remove --client C (--all | --date D --task KEY --month M)` correct or clear entries; `remove` needs `--all` or at least one of `--date`, `--task`, `--month`.
+
+### A timesheet for an audience
+
+A `full` client's rows are shown as they are. A `summary` or `hours` client gets one row per day with the task `Total` and the day's summed final hours: meeting titles and email counts are the detail those levels exclude. A client outside the report is refused.
+
+## Output
+
+- Default: the answer in chat, with the sources at the top.
+- A file only when the owner names one: `.md`, `.xlsx`, or `.csv`, for any report type.
+- Naming: a path such as `D:\out\ts.xlsx` writes `D:\out\20261212143005-ts.xlsx` (local time, `%Y%m%d%H%M%S`). A bare type (`md`, `xlsx`, `csv`) writes `<output_dir>/<timestamp>-<report>-<audience or client>.<ext>` (`combined` for a combined report), in `settings.output_dir` or the current folder. An existing file is never touched: a clash within the same second is an error.
+- `--append <path>` and `--overwrite <path>` use the path exactly, with no timestamp. `--append` needs the file to exist.
+- `.md`: the same text as the chat answer; `--append` adds a blank line and the text.
+- `.csv`: UTF-8 with a BOM, so Excel reads Arabic and other non-ASCII text (an append never adds a second BOM). No totals row. Bullet lines are written as `• ` (not `- `), and a cell that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'`, so a spreadsheet never runs it as a formula. `--append` needs the header to match the file's first row.
+- `.xlsx`: one sheet per client, a `Summary` sheet first in a combined report, an `Unassigned` sheet when there are unassigned entries, and a totals row on timesheet sheets. `--append` adds rows to the matching sheet (created when missing). Before `--append` or `--overwrite` changes an existing `.xlsx`, `render.py` copies it to `<name>.bak-<timestamp>.xlsx` and prints a `WARNING:` on stderr when it holds charts, images, pivot tables, or tables that `openpyxl` may not keep. The backup and that warning apply to `.xlsx` only. A workbook open in Excel, or read-only, is an error (exit `1`) that leaves the file as it was.
+- Default layouts are flat rows. Reports and standups: `date, client, section, item, source, link` (the date is that of the entry's earliest item in the client's time zone, else the period's start). Timesheets: `date, client, project, task, proposed_hours, basis, final_hours`.
+- `--target <name>` (a saved layout from `config.py target`) gives the target's columns instead, for an `.xlsx` or a `.csv`; `references/config.md` has the template fields. A target needs `.xlsx` or `.csv`, and a `.csv` needs `header_row` 1.
+- `render.py chat` and `render.py file` read `selection.json`, `report-items.jsonl`, and `sources.json` from the run folder (and `timesheet.json` for a timesheet) and print `OK: wrote <path>` on success.

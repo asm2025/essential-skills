@@ -1,0 +1,231 @@
+# Config reference
+
+The config is one JSON file. Its place, first match wins: `$WORK_SUMMARY_CONFIG`, then `$WORK_SUMMARY_HOME/config.json`, then `~/.work-summary/config.json` (`%USERPROFILE%\.work-summary\config.json` on Windows). `WORK_SUMMARY_HOME` also moves the `ledger/` and `tokens/` folders. `config.py path` prints the file in use. No secret is ever stored in it: Bitbucket tokens live in the OS keychain and Graph tokens in an encrypted cache under `tokens/`.
+
+Every write is validated before it is saved: an invalid change exits `1`, lists each problem, and leaves the file as it was. Missing fields are filled with the defaults below when the file is read.
+
+## How `config.py` is called
+
+```
+config.py init | show | path | check
+config.py me set --set name=Ahmed
+config.py settings set --set hours.email_minutes=10 --set default_client=vigilix
+config.py <entity> add KEY [--client C] [--set field=value ...] [--before RULE]
+config.py <entity> list [--client C]
+config.py <entity> show KEY [--client C]
+config.py <entity> update KEY [--client C] --set field=value ...
+config.py <entity> remove KEY [--client C]
+config.py mailbox folders NAME
+```
+
+- `init` creates the file and fails when it exists. `show` prints the whole config. `check` tests every local source (see `sources.md`).
+- `--client C` is required for every action on the entities that belong to a client (`add`, `list`, `show`, `update`, `remove`), and refused for the others.
+- A `--set` value is JSON when it parses (`true`, `10`, `null`, `["a","b"]`, `{"k":"v"}`) and a plain string otherwise. A list field also takes `a,b`. A map field also takes `k=v,k=v`. Quote JSON for the shell: `--set 'match={"meeting_title":"Sync"}'`.
+- `update` replaces the whole value of each field it sets (a list is replaced, not extended). The entities `author-email`, `domain`, and `transcript-folder` are plain values with no fields: use `add` and `remove`.
+- `list` prints the keys, `show` prints the entry as JSON.
+
+## Top level
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `version` | number | `1` | Must be `1`. |
+| `me.name` | string or null | `null` | The owner's name, for `{me.name}` in targets. Set with `me set --set name=...`. |
+| `settings.output_dir` | string or null | `null` | Where a bare output type (`to xlsx`) writes; null is the current folder. |
+| `settings.default_client` | string or null | `null` | Gets items that no reader, rule, or domain placed. Must be a configured client. Null leaves them Unassigned. |
+| `settings.allow_plaintext_token_cache` | bool | `false` | Lets a Graph sign-in be cached in a plain file when no OS-encrypted store exists. See `sources.md`. |
+| `settings.hours.session_gap_minutes` | number | `120` | Commits closer than this are one work session. |
+| `settings.hours.session_lead_in_minutes` | number | `30` | Time counted before a session's first commit. |
+| `settings.hours.email_minutes` | number | `5` | Time counted per sent email. |
+| `settings.hours.round_to_hours` | number | `0.25` | Hours are rounded to this step. |
+| `settings.hours.long_day_hours` | number | `10` | A day over this is flagged. |
+
+Every `settings.hours` value must be a positive number. `settings set --set` needs a path that already exists (`hours.email_minutes`, not `hours.foo`).
+
+## Entities
+
+Eleven entities. Those marked "client" are stored inside a client and need `--client`.
+
+### `client`
+
+A key of `clients`. `config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto`.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `domains` | list of strings | `[]` | The client's email domains, used to place attendees and senders. Also managed one by one with the `domain` entity. |
+| `timezone` | IANA name or null | the machine's zone, stored when the client is added | Day boundaries, timesheet dates, and week labels use it. An unknown name is rejected. Null means the machine's zone at run time. Windows needs `tzdata`. |
+| `work_week` | list of `mon` to `sun` | `mon,tue,wed,thu,fri` | Non-empty, no repeats. The first day listed starts the week for `this-week` and `last-week`; the list also drives the standup's last workday and `--upcoming-days`. |
+
+A client also holds the lists below. They are not set on `client add` but with their entities.
+
+### `repo` (client)
+
+Key `name`, the repo's name in item ids (`git:<name>:...`). Names must be unique within the client.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `path` | string | required | The repo's root folder, not a subfolder (a subfolder reads as "not a git repo"). Spaces are fine. `~` is expanded. |
+
+`config.py repo add portal --client vigilix --set path=D:/Work/Vigilix/portal`. The `origin` remote of the repo decides whether GitHub and Bitbucket read it.
+
+### `author-email` (client)
+
+Key `email`: an address that the client's commits are written under. Plain value, no fields. A client with repos and no author emails is skipped with "no author emails configured". Matching ignores case and display names. `config.py author-email add ahmed.assem@vigilix.com --client vigilix`.
+
+### `domain` (client)
+
+Key `domain`: one entry of the client's `domains`. Plain value. `config.py domain add vigilix.com --client vigilix`.
+
+### `mailbox` (client)
+
+Key `name`, unique across all clients. It appears in item ids and in `auth.py login <name>`.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `address` | string | required | The mailbox's email address. It must contain `@`. Its domain is the tenant for a Graph sign-in. |
+| `backend` | string | required | `outlook-desktop` (classic Outlook over COM, Windows only) or `graph` (Microsoft Graph, any OS). |
+| `folders` | list of strings | `Sent Items`, `Inbox`, `Inbox/*` | The folders to read. `Sent Items` and `Inbox` are the store's own folders in any Outlook language. Any other entry is a path from the store root (`Clients/Vigilix`). A trailing `/*` means every subfolder, recursively, and not the folder itself: `Inbox/*` is every Inbox subfolder. Junk, Deleted Items, Drafts, and Archive are not read unless listed. A folder that does not exist skips that mailbox target with a reason. |
+| `client_id` | string or null | `null` | An Azure app (client) id that replaces the default Microsoft Graph Command Line Tools app, for a tenant that blocks it. |
+| `teams` | bool | `true` | Read Teams chats. Needs the `graph` backend or the Microsoft 365 connector; classic Outlook cannot. On `graph` it adds the `Chat.Read` consent. |
+| `calendar` | bool | `true` | Read the calendar. |
+| `transcripts` | bool | `false` | Read Teams meeting transcripts. Allowed only with the `graph` backend. |
+
+```bash
+python <skill-dir>/scripts/config.py mailbox add vigilix-mail --client vigilix --set address=ahmed.assem@vigilix.com --set backend=outlook-desktop --set 'folders=["Sent Items","Inbox","Inbox/*"]'
+python <skill-dir>/scripts/config.py mailbox folders vigilix-mail
+python <skill-dir>/scripts/config.py mailbox update vigilix-mail --client vigilix --set 'folders=Sent Items,Inbox,Inbox/*,Clients/Vigilix'
+```
+
+`mailbox folders <name>` prints the folder paths of that mailbox, one per line, to pick the `folders` entries from. For `outlook-desktop` it asks the running classic Outlook; for `graph` it uses the cached sign-in. It takes no `--client`.
+
+### `jira` (client)
+
+Key `site`: the Jira site host (`vigilix.atlassian.net`). Jira items take the client whose `jira` entry names the site.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `projects` | list of strings | `[]` | Project keys to read. Empty means every project of the site. |
+
+`config.py jira add vigilix.atlassian.net --client vigilix --set projects=VGX,PMNV`
+
+### `bitbucket` (client)
+
+Key `workspace`: the Bitbucket Cloud workspace.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `email` | string | required | The Atlassian account email that the API token belongs to (basic auth). |
+
+`config.py bitbucket add vigilix --client vigilix --set email=ahmed.assem@vigilix.com`, then the owner stores the token with `auth.py bitbucket set-token vigilix`. Only repos whose `origin` is on bitbucket.org in a configured workspace are read.
+
+### `transcript-folder` (client)
+
+Key `path`: a folder of exported transcripts (`.txt`, `.vtt`, `.srt`, `.md`, `.docx`). Plain value. Only its top level is read. `config.py transcript-folder add D:/Work/Vigilix/transcripts --client vigilix`.
+
+### `audience`
+
+Key `name`: who a report is for.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `clients` | map of client to level | `{}` | Every client must exist. A level is `full` (every section), `summary` (Highlights and Progress only, no email, meeting, chat, or transcript items), or `hours` (timesheet totals only). |
+
+```bash
+python <skill-dir>/scripts/config.py audience add vigilix-manager --set 'clients={"vigilix":"full"}'
+python <skill-dir>/scripts/config.py audience add flairstech-manager --set clients=flairstech=full,vigilix=summary
+```
+
+### `target`
+
+Key `name`: a saved layout for `.xlsx` and `.csv` output (`render.py file --target <name>`).
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `sheet` | string or null | `null` | The sheet to write in an `.xlsx` (created when missing on `--append`). Null uses `Report`, `Standup`, or `Timesheet`. |
+| `header_row` | whole number, 1 or more | `1` | The row that holds the column names; columns are matched by those names. A `.csv` needs `1`. |
+| `row_per` | `report`, `client`, or `item` | `report` | `report`: one row for the period (several clients merge into one row, each line starting `[Client]`). `client`: one row per client. `item`: one row per entry of `section`; for a timesheet, one row per timesheet row. |
+| `section` | string or null | `null` | Required when `row_per` is `item`: the section whose entries become rows. |
+| `columns` | map of column name to template | `{}` | Each value is a template (below). |
+
+```bash
+python <skill-dir>/scripts/config.py target add vigilix-weekly-notes --set 'sheet=Weekly Notes' --set header_row=1 --set row_per=report --set 'columns={"Week Of":"Wk of {week_monday:%b %-d}","Person":"{me.name}","Wins / Highlights":"{highlights}","Why Anything Is Off Track":"{risks}","Blockers / Help Needed":"{blockers}\n{requests}"}'
+```
+
+Templates use `{field}` and `{field:format}`; `{{` and `}}` are literal braces. An unknown field is an error that lists the available ones. A cell that is only a number field (`{hours_total}`) stays a number so a sheet can sum it.
+
+- Every row kind: `me.name`, `client`, `period_start`, `period_end`, `week_monday` (the Monday of the period's first day), `hours_total`.
+- With `row_per` of `report` or `client`: the report's sections, as `- text` lines (`highlights`, `progress`, `meetings`, `blockers_and_risks`, `requests`, `next_steps` for a report; `done`, `today`, `blockers` for a standup), plus `blockers` and `risks` for a report, split from the `blocker` and `risk` tags.
+- With `row_per` of `item`: `text`, `link`, `tag`, `date`, `source`; for a timesheet, `date`, `project`, `task`, `hours`, `basis`.
+- Date fields take `strftime` codes. `%-d` and `%-m` give no leading zero on every OS, and `%b`, `%B`, `%a`, `%A` are English whatever the machine's locale.
+
+### `rule`
+
+Key `name`. Rules place items that no reader gave a client. They are checked in order and the first match wins; rules are checked before domains.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `match` | object | required | Non-empty. Keys, all of which must hold: `meeting_title` (case-insensitive substring of a meeting or transcript title), `email_subject` (substring of an email subject), `attendee` (an address, or `@domain.com` for a whole domain), `repo_path` (a glob such as `D:/Work/Vigilix/*`, matched against the item's repo path with `/` separators, ignoring case). Values are non-empty strings. |
+| `client` | string | required | An existing client. |
+
+```bash
+python <skill-dir>/scripts/config.py rule add heyvigilix-sync --set 'match={"meeting_title":"HeyVigilix sync"}' --set client=vigilix
+python <skill-dir>/scripts/config.py rule add flairstech-leads --set 'match={"attendee":"@flairstech.com"}' --set client=flairstech --before heyvigilix-sync
+```
+
+`--before RULE` (rule `add` only) inserts the new rule ahead of an existing one.
+
+## A whole client, step by step
+
+```bash
+python <skill-dir>/scripts/config.py init
+python <skill-dir>/scripts/config.py me set --set name=Ahmed
+python <skill-dir>/scripts/config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto
+python <skill-dir>/scripts/config.py author-email add ahmed.assem@vigilix.com --client vigilix
+python <skill-dir>/scripts/config.py repo add portal --client vigilix --set path=D:/Work/Vigilix/portal
+python <skill-dir>/scripts/config.py mailbox add vigilix-mail --client vigilix --set address=ahmed.assem@vigilix.com --set backend=outlook-desktop
+python <skill-dir>/scripts/config.py jira add vigilix.atlassian.net --client vigilix --set projects=VGX,PMNV
+python <skill-dir>/scripts/config.py audience add vigilix-manager --set 'clients={"vigilix":"full"}'
+python <skill-dir>/scripts/config.py check
+```
+
+## What the file looks like
+
+```json
+{
+  "version": 1,
+  "me": { "name": "Ahmed" },
+  "settings": {
+    "output_dir": null,
+    "default_client": null,
+    "allow_plaintext_token_cache": false,
+    "hours": {
+      "session_gap_minutes": 120,
+      "session_lead_in_minutes": 30,
+      "email_minutes": 5,
+      "round_to_hours": 0.25,
+      "long_day_hours": 10
+    }
+  },
+  "clients": {
+    "vigilix": {
+      "domains": ["vigilix.com"],
+      "timezone": "America/Toronto",
+      "work_week": ["mon", "tue", "wed", "thu", "fri"],
+      "author_emails": ["ahmed.assem@vigilix.com"],
+      "repos": [{ "name": "portal", "path": "D:/Work/Vigilix/portal" }],
+      "mailboxes": [{
+        "name": "vigilix-mail", "address": "ahmed.assem@vigilix.com", "backend": "outlook-desktop",
+        "folders": ["Sent Items", "Inbox", "Inbox/*"], "client_id": null,
+        "teams": true, "transcripts": false, "calendar": true
+      }],
+      "jira": [{ "site": "vigilix.atlassian.net", "projects": ["VGX", "PMNV"] }],
+      "bitbucket": [{ "workspace": "vigilix", "email": "ahmed.assem@vigilix.com" }],
+      "transcript_folders": []
+    }
+  },
+  "audiences": { "vigilix-manager": { "clients": { "vigilix": "full" } } },
+  "targets": {},
+  "rules": [
+    { "name": "heyvigilix-sync", "match": { "meeting_title": "HeyVigilix sync" }, "client": "vigilix" }
+  ]
+}
+```
