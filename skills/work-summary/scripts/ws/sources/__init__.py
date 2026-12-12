@@ -18,6 +18,8 @@ from ws.sources.graph import collect_graph
 from ws.sources.graph import configured as graph_configured
 from ws.sources.outlook_com import collect_outlook_desktop
 from ws.sources.outlook_com import configured as outlook_desktop_configured
+from ws.sources.transcripts import collect_transcripts
+from ws.sources.transcripts import configured as transcripts_configured
 
 ORDER = ("git", "github", "bitbucket", "outlook-desktop", "graph", "transcripts")
 
@@ -27,6 +29,7 @@ _AVAILABLE: dict[str, tuple[Reader, Callable[[dict], bool]]] = {
     "bitbucket": (collect_bitbucket, bitbucket_configured),
     "outlook-desktop": (collect_outlook_desktop, outlook_desktop_configured),
     "graph": (collect_graph, graph_configured),
+    "transcripts": (collect_transcripts, transcripts_configured),
 }
 
 READERS: dict[str, Reader] = {name: _AVAILABLE[name][0] for name in ORDER if name in _AVAILABLE}
