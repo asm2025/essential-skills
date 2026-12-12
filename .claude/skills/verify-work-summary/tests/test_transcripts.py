@@ -1,3 +1,4 @@
+import hashlib
 import os
 import subprocess
 import sys
@@ -49,6 +50,14 @@ def write(folder, name, text, mtime=None):
     if mtime is not None:
         os.utime(path, (mtime.timestamp(), mtime.timestamp()))
     return path
+
+
+def utc(moment):
+    return moment.astimezone(timezone.utc)
+
+
+def key(folder):
+    return hashlib.sha1(Path(folder).resolve().as_posix().encode("utf-8")).hexdigest()[:8]
 
 
 def collect(folders, period=PERIOD, deep=False, client="vigilix", client_cfg=None):
@@ -110,7 +119,7 @@ def test_vtt_end_and_speakers(tmp_path):
     path = write(tmp_path, "2026-12-08 1430 Sprint review.vtt", VTT)
     record = parse_transcript_file(path, TORONTO)
     assert record.speakers == ["Alice Smith", "Bob Jones"]
-    assert record.end == record.start + timedelta(minutes=25, seconds=10, milliseconds=250)
+    assert utc(record.end) == utc(record.start) + timedelta(minutes=25, seconds=10, milliseconds=250)
     assert record.text.splitlines() == [
         "Alice Smith: Hello team.", "Bob Jones: Let us start.", "Alice Smith: Wrap up.",
     ]
@@ -119,8 +128,18 @@ def test_vtt_end_and_speakers(tmp_path):
 def test_srt_end(tmp_path):
     path = write(tmp_path, "2026-12-08 0900 Call.srt", SRT)
     record = parse_transcript_file(path, TORONTO)
-    assert record.end == record.start + timedelta(hours=1, minutes=2, seconds=3, milliseconds=500)
+    assert utc(record.end) == utc(record.start) + timedelta(hours=1, minutes=2, seconds=3, milliseconds=500)
     assert record.text == "Hello there. Goodbye now."
+
+
+def test_end_across_dst_change(tmp_path):
+    # 01:30 EDT on 2026-11-01 is 05:30Z; the clocks fall back at 02:00 EDT (06:00Z).
+    cue = "WEBVTT\n\n00:00:01.000 --> 01:30:00.000\n<v Alice>Long meeting.</v>\n"
+    record = parse_transcript_file(write(tmp_path, "2026-11-01 0130 Overnight.vtt", cue), TORONTO)
+    assert utc(record.start) == datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc)
+    assert utc(record.end) - utc(record.start) == timedelta(hours=1, minutes=30)
+    assert utc(record.end) == datetime(2026, 11, 1, 7, 0, tzinfo=timezone.utc)
+    assert record.end.utcoffset() == timedelta(hours=-5)
 
 
 def test_outside_period_dropped(tmp_path):
@@ -139,7 +158,7 @@ def test_truncation_and_deep(tmp_path):
     (_, short), = collect([tmp_path])
     assert len(short[0].detail) == 2000 and short[0].detail.endswith("…")
     (_, full), = collect([tmp_path], deep=True)
-    assert full[0].detail == body.strip() or full[0].detail == body
+    assert full[0].detail == body.strip()
 
 
 def test_truncation_covers_speakers_line(tmp_path):
@@ -165,7 +184,7 @@ def test_arabic_filename(tmp_path):
     assert record.title == "مراجعة"
     (_, items), = collect([tmp_path])
     assert items[0].title == "مراجعة" and items[0].detail == "نص الاجتماع"
-    assert items[0].id == "transcripts:vigilix:2026-12-08 مراجعة.txt"
+    assert items[0].id == f"transcripts:vigilix:{key(tmp_path)}:2026-12-08 مراجعة.txt"
 
 
 def test_no_msal_import():
@@ -182,14 +201,16 @@ def test_item_shape(tmp_path):
     path = write(tmp_path, "2026-12-08 1430 PMNV-33 Sprint review.vtt", VTT)
     (_, items), = collect([tmp_path])
     item = items[0]
-    assert item.id == "transcripts:vigilix:2026-12-08 1430 PMNV-33 Sprint review.vtt"
+    assert item.id == f"transcripts:vigilix:{key(tmp_path)}:2026-12-08 1430 PMNV-33 Sprint review.vtt"
     assert (item.source, item.kind, item.client) == ("transcripts", "transcript", "vigilix")
     assert item.title == "PMNV-33 Sprint review"
     assert item.refs == ["PMNV-33"]
     assert item.link == path.resolve().as_uri() and item.link.startswith("file:")
     assert item.people == []
     assert item.start == "2026-12-08T14:30:00-05:00"
-    assert item.end == datetime(2026, 12, 8, 14, 55, 10, 250000, tzinfo=TORONTO).isoformat()
+    assert utc(datetime.fromisoformat(item.end)) == utc(
+        datetime(2026, 12, 8, 14, 55, 10, 250000, tzinfo=TORONTO)
+    )
     assert item.detail.splitlines()[0] == "Speakers: Alice Smith, Bob Jones"
     assert item.detail.splitlines()[1] == "Alice Smith: Hello team."
     item_from_dict(item.__dict__)  # matches the schema
@@ -239,10 +260,82 @@ def test_unparsable_file_skipped_and_counted(tmp_path):
     (tmp_path / "2026-12-08 1100 Broken.docx").write_bytes(b"not a zip")
     with pytest.raises(TranscriptError):
         parse_transcript_file(tmp_path / "2026-12-08 1100 Broken.docx", TORONTO)
-    items, skipped = read_folder("vigilix", str(tmp_path), PERIOD, TORONTO, False)
-    assert [i.title for i in items] == ["Good"] and skipped == 1
+    result = read_folder("vigilix", str(tmp_path), PERIOD, TORONTO, False)
+    assert [i.title for i in result.items] == ["Good"] and result.skipped == 1
+    assert result.docx_missing is False
     (_, via_reader), = collect([tmp_path])
     assert [i.title for i in via_reader] == ["Good"]
+
+
+def test_skipped_files_warn_on_stderr(tmp_path, capsys):
+    write(tmp_path, "2026-12-08 1000 Good.txt", "good")
+    (tmp_path / "2026-12-08 1100 Broken.docx").write_bytes(b"not a zip")
+    (tmp_path / "2026-12-08 1200 Broken too.docx").write_bytes(b"also not a zip")
+    collect([tmp_path])
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == (
+        f"WARNING: skipped 2 unreadable transcript file(s) in {tmp_path}\n"
+    )
+
+
+def test_no_warning_when_nothing_skipped(tmp_path, capsys):
+    write(tmp_path, "2026-12-08 1000 Good.txt", "good")
+    collect([tmp_path])
+    assert capsys.readouterr().err == ""
+
+
+def test_missing_python_docx_skips_only_docx(tmp_path, capsys, monkeypatch):
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("notes")
+    document.save(tmp_path / "2026-12-08 1100 Notes.docx")
+    write(tmp_path, "2026-12-08 1000 Plain.txt", "plain")
+    monkeypatch.setitem(sys.modules, "docx", None)  # `from docx import ...` now raises ImportError
+    (_, items), = collect([tmp_path])
+    assert [i.title for i in items] == ["Plain"]
+    assert capsys.readouterr().err == (
+        f"WARNING: skipped 1 unreadable transcript file(s) in {tmp_path} (python-docx is not installed)\n"
+    )
+
+
+def test_file_far_outside_period_by_name_is_not_parsed(tmp_path):
+    (tmp_path / "2026-06-01 1000 Old.docx").write_bytes(b"not a zip")  # parsing it would count as skipped
+    (tmp_path / "2027-01-20 1000 Later.docx").write_bytes(b"not a zip")
+    result = read_folder("vigilix", str(tmp_path), PERIOD, TORONTO, False)
+    assert result.items == [] and result.skipped == 0
+
+
+def test_file_near_period_edge_by_name_is_still_parsed(tmp_path):
+    (tmp_path / "2026-12-06 2300 Edge.docx").write_bytes(b"not a zip")  # within a day of the start
+    result = read_folder("vigilix", str(tmp_path), PERIOD, TORONTO, False)
+    assert result.skipped == 1
+
+
+def test_same_file_name_in_two_folders_gets_distinct_ids(tmp_path):
+    one, two = tmp_path / "one", tmp_path / "two"
+    write(one, "2026-12-08 1000 Standup.txt", "first")
+    write(two, "2026-12-08 1000 Standup.txt", "second")
+    results = collect([one, two])
+    ids = [item.id for _, items in results for item in items]
+    assert len(ids) == 2 and len(set(ids)) == 2
+    assert ids[0] == f"transcripts:vigilix:{key(one)}:2026-12-08 1000 Standup.txt"
+    assert ids[1] == f"transcripts:vigilix:{key(two)}:2026-12-08 1000 Standup.txt"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be"])
+def test_utf16_bom_is_decoded(tmp_path, encoding):
+    raw = "مراجعة meeting".encode(encoding)
+    if encoding == "utf-16-be":
+        raw = b"\xfe\xff" + raw
+    path = tmp_path / "2026-12-08 1000 Wide.txt"
+    path.write_bytes(raw)
+    assert parse_transcript_file(path, TORONTO).text == "مراجعة meeting"
+    vtt = tmp_path / "2026-12-08 1100 Wide.vtt"
+    vtt.write_bytes("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Ann>Hi</v>\n".encode("utf-16"))
+    record = parse_transcript_file(vtt, TORONTO)
+    assert record.speakers == ["Ann"] and record.text == "Ann: Hi"
 
 
 def test_invalid_utf8_is_replaced(tmp_path):

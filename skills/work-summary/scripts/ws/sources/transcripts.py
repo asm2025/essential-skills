@@ -8,9 +8,12 @@ Importing this module never imports `msal` (the transcript text helpers are stdl
 `python-docx` is imported only when a `.docx` file is read.
 """
 
+import codecs
+import hashlib
 import re
+import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from functools import partial
 from pathlib import Path
 
@@ -73,10 +76,16 @@ def _title(remainder: str, stem: str) -> str:
 
 
 def _read_text(path: Path) -> str:
+    """The file's text: UTF-16 when it starts with a UTF-16 BOM, else UTF-8 (invalid bytes replaced)."""
     try:
-        return path.read_text(encoding="utf-8-sig", errors="replace")
+        data = path.read_bytes()
     except OSError as exc:
         raise TranscriptError(f"cannot read {path.name}: {exc}") from exc
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", errors="replace")
+    else:
+        text = data.decode("utf-8-sig", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _docx(path: Path) -> tuple[str, datetime | None]:
@@ -92,8 +101,6 @@ def _docx(path: Path) -> tuple[str, datetime | None]:
                 if cells:
                     lines.append(" | ".join(cells))
         created = document.core_properties.created
-    except ImportError:
-        raise
     except Exception as exc:  # python-docx raises many types for a file that is not a .docx
         raise TranscriptError(f"cannot parse {path.name}: {exc}") from exc
     return "\n".join(lines), created
@@ -137,7 +144,9 @@ def parse_transcript_file(path: Path, local_tz: tzinfo) -> TranscriptRecord:
             except OSError as exc:
                 raise TranscriptError(f"cannot read {path.name}: {exc}") from exc
             start = datetime.fromtimestamp(modified, tz=timezone.utc).astimezone(local_tz)
-    end = start + end_offset if end_offset is not None else None
+    end = None
+    if end_offset is not None:  # elapsed time, so add in UTC (a wall-clock sum ignores DST)
+        end = (start.astimezone(timezone.utc) + end_offset).astimezone(start.tzinfo)
     return TranscriptRecord(title=title, start=start, end=end, speakers=speakers, text=text)
 
 
@@ -153,10 +162,16 @@ def _detail(record: TranscriptRecord, deep: bool) -> str:
     return detail[: DETAIL_LIMIT - 1].rstrip() + "…"
 
 
-def _item(path: Path, record: TranscriptRecord, client: str, deep: bool) -> Item:
+def _folder_key(folder: str) -> str:
+    """Eight hex characters naming a folder (from its resolved path), to keep item ids apart."""
+    resolved = Path(folder).expanduser().resolve().as_posix()
+    return hashlib.sha1(resolved.encode("utf-8")).hexdigest()[:8]
+
+
+def _item(path: Path, record: TranscriptRecord, client: str, key: str, deep: bool) -> Item:
     people = [a for a in (bare_address(s) for s in record.speakers) if a]
     return Item(
-        id=f"transcripts:{client}:{path.name}",
+        id=f"transcripts:{client}:{key}:{path.name}",
         source="transcripts",
         kind="transcript",
         start=record.start.isoformat(),
@@ -170,11 +185,36 @@ def _item(path: Path, record: TranscriptRecord, client: str, deep: bool) -> Item
     )
 
 
+@dataclass
+class FolderRead:
+    """What reading one folder gave: its items, the files skipped, and whether python-docx is missing."""
+
+    items: list[Item]
+    skipped: int = 0
+    docx_missing: bool = False
+
+
+def _outside_by_name(path: Path, period: Period, local_tz: tzinfo) -> bool:
+    """True when the date in the file name puts it clearly (over a day) outside the period."""
+    dated = _date_from_name(path.stem, local_tz)
+    if dated is None:
+        return False
+    start = dated[0].astimezone(timezone.utc)
+    margin = timedelta(days=1)
+    return start < period.start.astimezone(timezone.utc) - margin or start >= (
+        period.end.astimezone(timezone.utc) + margin
+    )
+
+
 def read_folder(
     client: str, folder: str, period: Period, local_tz: tzinfo, deep: bool
-) -> tuple[list[Item], int]:
-    """The transcript items of one folder's top level that start in the period, and the number of
-    files skipped because they could not be parsed. Raises TargetUnavailable for a missing folder."""
+) -> FolderRead:
+    """The transcript items of one folder's top level that start in the period.
+
+    A file that cannot be parsed is counted in `skipped`; when python-docx is missing every `.docx`
+    is counted that way and `docx_missing` is set. A file whose name date is clearly outside the
+    period is not parsed. Raises TargetUnavailable for a missing folder.
+    """
     root = Path(folder).expanduser()
     if not root.is_dir():
         raise TargetUnavailable(folder, "folder not found")
@@ -185,25 +225,36 @@ def read_folder(
         )
     except OSError as exc:
         raise TargetUnavailable(folder, f"cannot read folder: {exc}") from exc
-    items: list[Item] = []
-    skipped = 0
+    key = _folder_key(folder)
+    result = FolderRead([])
     for path in files:
+        if _outside_by_name(path, period, local_tz):
+            continue
         try:
             record = parse_transcript_file(path, local_tz)
         except TranscriptError:
-            skipped += 1
+            result.skipped += 1
             continue
-        except ImportError as exc:
-            raise TargetUnavailable(folder, f"cannot read .docx files: {exc}") from exc
-        item = _item(path, record, client, deep)
+        except ImportError:
+            result.skipped += 1
+            result.docx_missing = True
+            continue
+        item = _item(path, record, client, key, deep)
         if in_period(item, period):
-            items.append(item)
-    items.sort(key=lambda i: (i.start, i.id))
-    return items, skipped
+            result.items.append(item)
+    result.items.sort(key=lambda i: (i.start, i.id))
+    return result
 
 
 def _job(client: str, folder: str, period: Period, local_tz: tzinfo, deep: bool) -> list[Item]:
-    return read_folder(client, folder, period, local_tz, deep)[0]
+    result = read_folder(client, folder, period, local_tz, deep)
+    if result.skipped:
+        reason = " (python-docx is not installed)" if result.docx_missing else ""
+        print(
+            f"WARNING: skipped {result.skipped} unreadable transcript file(s) in {folder}{reason}",
+            file=sys.stderr,
+        )
+    return result.items
 
 
 def collect_transcripts(
