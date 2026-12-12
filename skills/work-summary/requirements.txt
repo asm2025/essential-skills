@@ -1,0 +1,8 @@
+openpyxl
+msal
+msal-extensions
+keyring
+python-docx
+tzlocal
+tzdata; sys_platform == "win32"
+pywin32; sys_platform == "win32"
