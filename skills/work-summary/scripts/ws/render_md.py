@@ -1,0 +1,120 @@
+"""The chat answer as Markdown. `render.py file` writes the same text for a `.md` file."""
+
+from ws.cli import RuntimeFailure
+from ws.report import SECTIONS, display_name
+
+TITLES = {"report": "Report", "standup": "Standup", "timesheet": "Timesheet"}
+
+HEADINGS = {
+    "highlights": "Highlights",
+    "progress": "Progress",
+    "meetings": "Meetings and decisions",
+    "blockers_and_risks": "Blockers and risks",
+    "requests": "Requests and notifications",
+    "next_steps": "Next steps",
+    "done": "Done",
+    "today": "Today",
+    "blockers": "Blockers",
+}
+
+
+def fmt_hours(value) -> str:
+    """12.0 -> `12`, 2.5 -> `2.5`, 0.1 + 0.2 -> `0.3`."""
+    return f"{round(float(value), 2):g}"
+
+
+def _group_label(parts: list) -> str:
+    return " ".join(p for p in parts if p)
+
+
+def _describe(states: list) -> str:
+    if states[0]["status"] == "ok":
+        return f"ok ({sum(int(s.get('count') or 0) for s in states)})"
+    return f"skipped: {states[0].get('reason') or 'no reason given'}"
+
+
+def _same_status(states: list) -> bool:
+    first = states[0]
+    if any(s["status"] != first["status"] for s in states):
+        return False
+    return first["status"] == "ok" or len({s.get("reason") for s in states}) == 1
+
+
+def _group(states: list, key: str) -> dict:
+    groups: dict = {}
+    for state in states:
+        groups.setdefault(state.get(key) or "", []).append(state)
+    return groups
+
+
+def sources_line(states: list) -> str:
+    """`Sources: git ok (12), graph skipped: admin consent required`.
+
+    One entry per source when all its states share a status; otherwise one per client, and one per
+    target when a client's own targets differ.
+    """
+    if not states:
+        return "Sources: none"
+    entries = []
+    for source, source_states in _group(states, "source").items():
+        if _same_status(source_states):
+            entries.append(f"{source} {_describe(source_states)}")
+            continue
+        for client, client_states in _group(source_states, "client").items():
+            if _same_status(client_states):
+                entries.append(_group_label([source, client, _describe(client_states)]))
+                continue
+            for target, target_states in _group(client_states, "target").items():
+                entries.append(_group_label([source, client, target, _describe(target_states)]))
+    return "Sources: " + ", ".join(entries)
+
+
+def _entry_line(entry: dict, section: str) -> str:
+    text = entry["text"]
+    if section == "blockers_and_risks" and entry.get("tag"):
+        text = f"{entry['tag'].capitalize()}: {text}"
+    if entry.get("link"):
+        text = f"{text} ([link]({entry['link']}))"
+    return f"- {text}"
+
+
+def _cell(value) -> str:
+    return str(value if value is not None else "").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _timesheet_table(rows: list) -> list:
+    lines = ["| Date | Client | Project | Task | Hours | Basis |", "| --- | --- | --- | --- | ---: | --- |"]
+    total = 0.0
+    for row in rows:
+        hours = row.get("final_hours")
+        hours = row.get("proposed_hours") if hours is None else hours
+        total += float(hours or 0)
+        cells = [row.get("date"), display_name(row.get("client") or ""), row.get("project"), row.get("task"),
+                 fmt_hours(hours or 0), row.get("basis")]
+        lines.append("| " + " | ".join(_cell(c) for c in cells) + " |")
+    lines.append(f"| **Total** |  |  |  | **{fmt_hours(total)}** |  |")
+    return lines
+
+
+def report_to_markdown(report: dict, states: list, timesheet: list | None) -> str:
+    report_type = report.get("type", "report")
+    out = [sources_line(states), "", f"# {TITLES.get(report_type, 'Report')} — {report['period']['label']}"]
+    if report_type == "timesheet":
+        if timesheet is None:
+            raise RuntimeFailure("a timesheet report needs timesheet.json; run timesheet.py confirm first")
+        out += ["", *_timesheet_table(timesheet)]
+        return "\n".join(out) + "\n"
+
+    for client in report.get("clients") or []:
+        out += ["", f"## {display_name(client['client'])}"]
+        if client.get("level") == "hours":
+            out += ["", f"Hours: {fmt_hours(client.get('hours_total') or 0)}"]
+        sections = client.get("sections") or {}
+        for section in SECTIONS.get(report_type, ()):
+            entries = sections.get(section) or []
+            if entries:
+                out += ["", f"### {HEADINGS[section]}", *(_entry_line(e, section) for e in entries)]
+    unassigned = report.get("unassigned") or []
+    if unassigned:
+        out += ["", "## Unassigned", *(_entry_line(e, "") for e in unassigned)]
+    return "\n".join(out) + "\n"
