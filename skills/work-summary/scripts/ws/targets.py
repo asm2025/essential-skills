@@ -157,9 +157,10 @@ def _section_entries(report_type: str, client: dict, section: str) -> list:
 
 
 def target_rows(target: dict, report: dict, cfg: dict, items_by_id: dict,
-                timesheet_rows: list | None = None) -> tuple:
+                timesheet_rows: list | None = None, zones: dict | None = None) -> tuple:
     """`(headers, rows)` for one target. `timesheet_rows` (filtered by `timesheet_rows_for`) is
-    required for a timesheet report. A number-only template gives a number cell; the rest are text.
+    required for a timesheet report. `zones` maps client -> ZoneInfo for entry dates. A number-only
+    template gives a number cell; the rest are text.
 
     `row_per`: `report` is one row, merged for several clients; `client` is one row per client;
     `item` is one row per entry of the target's `section` (per timesheet row for a timesheet).
@@ -206,7 +207,8 @@ def target_rows(target: dict, report: dict, cfg: dict, items_by_id: dict,
                 rows.append(make({**base, "client": display_name(client["client"]),
                                   "hours_total": client.get("hours_total") or 0, "text": entry["text"],
                                   "link": entry_link(entry, items_by_id), "tag": entry.get("tag") or "",
-                                  "date": _iso(entry_date(entry, items_by_id, start)),
+                                  "date": _iso(entry_date(entry, items_by_id, start,
+                                                          (zones or {}).get(client["client"]))),
                                   "source": ", ".join(entry_sources(entry, items_by_id))}))
         return headers, rows
 

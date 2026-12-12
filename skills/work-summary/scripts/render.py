@@ -19,15 +19,17 @@ path exactly. For a `.md`, the file holds the same text as chat, and --append ad
 the text.
 
 A `.xlsx` has one sheet per client (plus `Summary` in a combined report, `Unassigned` when present) and,
-for a timesheet, a totals row on each sheet. A `.csv` is one flat file (UTF-8 with a BOM, no totals row).
+for a timesheet, a totals row on each sheet. A `.csv` is one flat file (UTF-8 with a BOM, no totals row);
+text that could start a spreadsheet formula is neutralized (`- ` bullets become `\u2022 `, other `=+-@` starts get a
+leading `'`). Entry dates are those of the earliest item in the client's time zone (from run.json).
 Reports and standups use `date, client, section, item, source, link`; a timesheet uses `date, client,
 project, task, proposed_hours, basis, final_hours`. --append adds rows to the `.csv` (its header must
 match) or to the matching sheet of the `.xlsx` (created when missing); --overwrite replaces the file.
 Before --append or --overwrite changes an `.xlsx`, it is copied to `<name>.bak-<timestamp>.xlsx`, and a
-WARNING goes to stderr when it holds charts, images, or pivot tables that may not survive the write. A
+WARNING goes to stderr when it holds charts, images, pivot tables, or tables that may not survive the write. A
 file open in Excel or read-only is an error (exit 1) that leaves it untouched. --target NAME gives the
 saved layout from the config (`config.py target ...`) instead of the flat rows; for an `.xlsx` it uses the
-target's `sheet` and `header_row`.
+target's `sheet` and `header_row` (a `.csv` target needs header_row 1).
 Exit: 0 success, 1 runtime error (including an invalid report), 2 usage error.
 """
 
@@ -36,6 +38,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -46,8 +49,8 @@ from ws.items import read_items  # noqa: E402
 from ws.output import is_bare_type, output_format, resolve_output  # noqa: E402
 from ws.render_md import report_to_markdown  # noqa: E402
 from ws.render_table import (  # noqa: E402
-    FLAT_HEADERS, TIMESHEET_HEADERS, backup, flat_rows, report_rows, risky_features, timesheet_rows, write_csv,
-    write_xlsx)
+    FLAT_HEADERS, TIMESHEET_HEADERS, backup, check_append, flat_rows, report_rows, risky_features, timesheet_rows,
+    write_csv, write_xlsx)
 from ws.report import load_report, timesheet_rows_for, validate_report  # noqa: E402
 from ws.targets import target_rows  # noqa: E402
 
@@ -55,6 +58,7 @@ SELECTION_FILE = "selection.json"
 ITEMS_FILE = "report-items.jsonl"
 SOURCES_FILE = "sources.json"
 TIMESHEET_FILE = "timesheet.json"
+RUN_FILE = "run.json"
 
 
 def build_parser() -> ArgParser:
@@ -105,11 +109,6 @@ def read_run_items(path: Path) -> dict:
     if not path.is_file():
         raise RuntimeFailure(f"cannot read {path}: no such file; {producer_hint(path)}")
     return {item.id: item for item in read_items(path)}
-
-
-def read_owners(path: Path) -> dict:
-    """item id -> client (None when the item has no client), from report-items.jsonl."""
-    return {item_id: item.client for item_id, item in read_run_items(path).items()}
 
 
 class Loaded(NamedTuple):
@@ -176,7 +175,25 @@ def named_target(name: str, cfg: dict) -> dict:
 DEFAULT_SHEETS = {"report": "Report", "standup": "Standup", "timesheet": "Timesheet"}
 
 
-def build_tables(loaded: Loaded, extension: str, target: dict | None, cfg: dict) -> tuple:
+def read_zones(run: Path) -> dict:
+    """client -> ZoneInfo, from run.json (the client's time zone at collection). No run.json: no zones,
+    and entry dates then keep the offset the item was stored with."""
+    if not (run / RUN_FILE).is_file():
+        return {}
+    meta = read_json(run / RUN_FILE)
+    clients = meta.get("clients") if isinstance(meta, dict) else None
+    zones = {}
+    for name, entry in (clients or {}).items():
+        tz_name = entry.get("tz") if isinstance(entry, dict) else None
+        if tz_name:
+            try:
+                zones[name] = ZoneInfo(tz_name)
+            except (ZoneInfoNotFoundError, ValueError, OSError):
+                raise RuntimeFailure(f"{run / RUN_FILE} has an unknown time zone {tz_name!r} for client {name!r}") from None
+    return zones
+
+
+def build_tables(loaded: Loaded, target: dict | None, cfg: dict, zones: dict) -> tuple:
     """(sheets, headers, rows): `sheets` (name -> (headers, rows)) for an `.xlsx`, `headers` and `rows`
     for a `.csv`. Timesheet rows pass through `timesheet_rows_for` first, so a summary or hours client
     gets only its `Total` rows."""
@@ -188,7 +205,7 @@ def build_tables(loaded: Loaded, extension: str, target: dict | None, cfg: dict)
         levels = {c["client"]: c["level"] for c in report.get("clients") or []}
         filtered = timesheet_rows_for(loaded.timesheet or [], levels)
     if target is not None:
-        headers, rows = target_rows(target, report, cfg, loaded.items, timesheet_rows=filtered)
+        headers, rows = target_rows(target, report, cfg, loaded.items, timesheet_rows=filtered, zones=zones)
         sheet = target.get("sheet") or DEFAULT_SHEETS.get(report_type, "Report")
         return {sheet: (headers, rows)}, headers, rows
     if filtered is not None:
@@ -197,7 +214,7 @@ def build_tables(loaded: Loaded, extension: str, target: dict | None, cfg: dict)
         rows = flat_rows(timesheet_rows(filtered, totals=False, combined=combined))
     else:
         headers = FLAT_HEADERS
-        sheets = report_rows(report, loaded.items, combined=combined)
+        sheets = report_rows(report, loaded.items, combined=combined, zones=zones)
         rows = flat_rows(sheets)
     named = {name: (headers, sheet_rows) for name, sheet_rows in sheets.items()}
     return named or {DEFAULT_SHEETS.get(report_type, "Report"): (headers, [])}, headers, rows
@@ -212,7 +229,10 @@ def cmd_file(a) -> int:
     tables = target = None
     if extension != "md":
         target = named_target(a.target, cfg) if a.target else None
-        tables = build_tables(loaded, extension, target, cfg)
+        if extension == "csv" and target is not None and target.get("header_row", 1) != 1:
+            raise UsageError(f"target {a.target!r} has header_row {target['header_row']}, which a .csv cannot use; "
+                             f"use an .xlsx or a target with header_row 1")
+        tables = build_tables(loaded, target, cfg, read_zones(Path(a.run)))
     output_dir = Path.cwd()
     if is_bare_type(a.out):
         configured = cfg.get("settings", {}).get("output_dir")
@@ -235,13 +255,16 @@ def cmd_file(a) -> int:
         if extension == "csv":
             write_csv(path, headers, rows, append=a.append)
         else:
+            header_row = target.get("header_row", 1) if target is not None else 1
             if (a.append or a.overwrite) and path.exists():
+                if a.append:
+                    check_append(path, sheets, header_row)  # fail before taking a backup
                 saved = backup(path, now)
                 risky = risky_features(path)
                 if risky:
-                    print(f"WARNING: {path} has {', '.join(risky)}; they may not survive this write. "
+                    note = " Appended rows may fall outside its tables." if "tables" in risky and a.append else ""
+                    print(f"WARNING: {path} has {', '.join(risky)}; they may not survive this write.{note} "
                           f"Backup: {saved}", file=sys.stderr)
-            header_row = target["header_row"] if a.target else 1
             write_xlsx(path, sheets, append=a.append, header_row=header_row)
     print(f"OK: wrote {path}")
     return 0

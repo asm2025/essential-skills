@@ -258,6 +258,76 @@ def test_new_workbook_with_a_header_row_leaves_rows_above_empty(tmp_path):
     assert [c.value for c in ws[3]] == ["a", "b"] and ws["A4"].value == "1" and ws["A1"].value is None
 
 
+# ------------------------------------------------------------------------------------------ csv formulas
+
+def read_csv(path):
+    return list(csv.reader(io.StringIO(Path(path).read_bytes().decode("utf-8-sig"), newline="")))
+
+
+def test_csv_formula_cells_are_neutralized(tmp_path):
+    path = tmp_path / "f.csv"
+    cells = ["=cmd|' /C calc'!A0", "+1", "@x", "-1+2", "\tsneaky", "\rcr", "plain", "a=b"]
+    rt.write_csv(path, ["h"] * len(cells), [cells], append=False)
+    assert read_csv(path)[1] == ["'=cmd|' /C calc'!A0", "'+1", "'@x", "'-1+2", "'\tsneaky", "'\rcr", "plain", "a=b"]
+
+
+def test_csv_bullet_lines_become_bullets_and_a_negative_number_stays_numeric(tmp_path):
+    path = tmp_path / "f.csv"
+    rt.write_csv(path, ["h1", "h2", "h3"], [["- a\n- b", -1.5, -2], ["intro\n- c", "- one", "x - y"]], append=False)
+    rows = read_csv(path)
+    assert rows[1] == ["\u2022 a\n\u2022 b", "-1.5", "-2"]
+    assert rows[2] == ["intro\n\u2022 c", "\u2022 one", "x - y"]
+
+
+def test_csv_headers_are_neutralized_and_append_matches_them(tmp_path):
+    path = tmp_path / "f.csv"
+    rt.write_csv(path, ["=bad", "ok"], [["1", "2"]], append=False)
+    assert read_csv(path)[0] == ["'=bad", "ok"]
+    rt.write_csv(path, ["=bad", "ok"], [["=evil", "-1+1"]], append=True)
+    assert read_csv(path)[2] == ["'=evil", "'-1+1"]
+    with pytest.raises(RuntimeFailure, match="header differs"):
+        rt.write_csv(path, ["other", "ok"], [["1", "2"]], append=True)
+
+
+# ------------------------------------------------------------------------------------------ dates, sheets
+
+def test_entry_date_uses_the_client_zone_and_compares_real_instants():
+    from zoneinfo import ZoneInfo
+    items = {i.id: i for i in [
+        item("late", "2026-12-08T23:30:00+00:00"),
+        item("offset", "2026-12-09T00:30:00+02:00"),   # 22:30 UTC on the 8th, earlier than "late"
+    ]}
+    rep = report([client("vigilix", {"highlights": [entry("E", ["late", "offset"])]})])
+    plain = rt.report_rows(rep, items)["vigilix"][0][0]
+    assert plain == "2026-12-09"   # the earliest instant, as written in its own offset
+    cairo = rt.report_rows(rep, items, zones={"vigilix": ZoneInfo("Africa/Cairo")})["vigilix"][0][0]
+    assert cairo == "2026-12-09"
+    toronto = rt.report_rows(rep, items, zones={"vigilix": ZoneInfo("America/Toronto")})["vigilix"][0][0]
+    assert toronto == "2026-12-08"
+    only_late = report([client("vigilix", {"highlights": [entry("E", ["late"])]})])
+    assert rt.report_rows(only_late, items, zones={"vigilix": ZoneInfo("Africa/Cairo")})["vigilix"][0][0] == "2026-12-09"
+    assert rt.report_rows(only_late, items)["vigilix"][0][0] == "2026-12-08"
+
+
+def test_append_finds_a_sanitized_sheet_again(tmp_path):
+    path = tmp_path / "s.xlsx"
+    rt.write_xlsx(path, {"a/b": (["h"], [["1"]])}, append=False)
+    assert openpyxl.load_workbook(path).sheetnames == ["a_b"]
+    rt.write_xlsx(path, {"a/b": (["h"], [["2"]])}, append=True)
+    wb = openpyxl.load_workbook(path)
+    assert wb.sheetnames == ["a_b"] and [c.value for c in wb["a_b"]["A"]] == ["h", "1", "2"]
+
+
+def test_check_append_reports_a_missing_column_without_writing(tmp_path):
+    path = tmp_path / "recap.xlsx"
+    build_recap(path)
+    before = path.read_bytes()
+    with pytest.raises(RuntimeFailure, match="Missing"):
+        rt.check_append(path, {"Weekly Recap": (["Missing"], [])}, header_row=4)
+    rt.check_append(path, {"Weekly Recap": (["Notes"], []), "new sheet": (["anything"], [])}, header_row=4)
+    assert path.read_bytes() == before
+
+
 # ------------------------------------------------------------------------------------------ backup, risk
 
 def test_backup_made(tmp_path):
@@ -289,12 +359,41 @@ def test_risky_features_detected(tmp_path):
     assert rt.risky_features(plain) == []
 
 
+def test_risky_features_reports_tables(tmp_path):
+    from openpyxl.worksheet.table import Table
+    path = tmp_path / "tbl.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["a", "b"])
+    ws.append([1, 2])
+    ws.add_table(Table(displayName="T1", ref="A1:B2"))
+    wb.save(path)
+    assert rt.risky_features(path) == ["tables"]
+
+
+def test_backup_permission_error_uses_the_locked_wording(tmp_path, monkeypatch):
+    path = tmp_path / "recap.xlsx"
+    build_recap(path)
+
+    def denied(src, dst):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(rt.shutil, "copyfile", denied)
+    with pytest.raises(RuntimeFailure, match="is open in another program or read-only"):
+        rt.backup(path, datetime(2026, 12, 12, 14, 30, 5))
+
+
 # ------------------------------------------------------------------------------------------ locked files
 
 def leftovers(folder, keep):
     return sorted(p.name for p in folder.iterdir() if p.name != keep and ".bak-" not in p.name)
 
 
+needs_non_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                                    reason="root can write to a read-only file")
+
+
+@needs_non_root
 def test_locked_file(tmp_path):
     path = tmp_path / "recap.xlsx"
     build_recap(path)
@@ -462,6 +561,7 @@ def test_cli_overwrite_xlsx_replaces_after_backup(tmp_path, run_script):
     assert "WARNING" not in result.stderr
 
 
+@needs_non_root
 def test_cli_locked_xlsx_exit_1_backup_kept_original_unchanged(tmp_path, run_script):
     target = tmp_path / "book.xlsx"
     build_recap(target)
@@ -543,3 +643,63 @@ def test_cli_target_unknown_field_exit_2_and_writes_nothing(tmp_path, run_script
                         "--target", "bad")
     assert result.returncode == 2 and "bogus" in result.stderr
     assert not list(tmp_path.glob("*-t.csv"))
+
+
+def test_cli_missing_column_on_append_leaves_no_backup(tmp_path, run_script):
+    save_target("bad", {"sheet": "Weekly Recap", "header_row": 4, "row_per": "report", "section": None,
+                        "columns": {"Nope": "{highlights}"}})
+    book = tmp_path / "recap.xlsx"
+    build_recap(book)
+    before = book.read_bytes()
+    run, path = make_run(tmp_path, good_report())
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", book, "--append",
+                        "--target", "bad")
+    assert result.returncode == 1 and "Nope" in result.stderr
+    assert book.read_bytes() == before and not list(tmp_path.glob("recap.bak-*"))
+
+
+def test_cli_warning_mentions_tables(tmp_path, run_script):
+    from openpyxl.worksheet.table import Table
+    book = tmp_path / "tbl.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "vigilix"
+    ws.append(rt.FLAT_HEADERS)
+    ws.append(["d", "vigilix", "s", "old", "git", ""])
+    ws.add_table(Table(displayName="T1", ref="A1:F2"))
+    wb.save(book)
+    run, path = make_run(tmp_path, good_report())
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", book, "--append")
+    assert result.returncode == 0, result.stderr
+    assert re.search(r"WARNING: .*tbl\.xlsx has tables;.*outside.*Backup: ", result.stderr)
+
+
+def test_cli_csv_target_with_a_header_row_other_than_1_is_a_usage_error(tmp_path, run_script):
+    save_target("recap", {"sheet": "Weekly Recap", "header_row": 4, "row_per": "report", "section": None,
+                          "columns": {"Notes": "{highlights}"}})
+    run, path = make_run(tmp_path, good_report())
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "t.csv",
+                        "--target", "recap")
+    assert result.returncode == 2 and "header_row" in result.stderr and ".csv" in result.stderr
+    assert not list(tmp_path.glob("*-t.csv"))
+
+
+def test_cli_csv_neutralizes_report_text(tmp_path, run_script):
+    rep = good_report(sections={"highlights": [entry("=HYPERLINK(\"http://evil\")", [ITEM.id])]})
+    run, path = make_run(tmp_path, rep)
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "t.csv")
+    assert result.returncode == 0, result.stderr
+    (written,) = tmp_path.glob("*-t.csv")
+    assert read_csv(written)[1][3] == "'=HYPERLINK(\"http://evil\")"
+
+
+def test_cli_report_dates_follow_the_run_json_zone(tmp_path, run_script):
+    late = Item(id="git:late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="vigilix",
+                source="git", title="t")
+    rep = good_report(sections={"highlights": [entry("Late", ["git:late"])]})
+    run, path = make_run(tmp_path, rep, items=[late])
+    (run / "run.json").write_text(json.dumps({"clients": {"vigilix": {"tz": "Africa/Cairo"}}}), encoding="utf-8")
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "t.csv")
+    assert result.returncode == 0, result.stderr
+    (written,) = tmp_path.glob("*-t.csv")
+    assert read_csv(written)[1][0] == "2026-12-09"

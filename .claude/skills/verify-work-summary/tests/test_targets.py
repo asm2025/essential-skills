@@ -197,3 +197,14 @@ def test_timesheet_target_needs_rows():
     target = {"row_per": "report", "columns": {"Hours": "{hours_total}"}}
     with pytest.raises(RuntimeFailure, match="timesheet"):
         targets.target_rows(target, ts_report(), CFG, ITEMS)
+
+
+def test_row_per_item_date_follows_the_client_zone():
+    from zoneinfo import ZoneInfo
+    late = {"late": Item(id="late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="vigilix",
+                         source="git", title="t")}
+    rep = report([client("vigilix", {"next_steps": [entry("Ship it", ["late"])]})])
+    target = {"row_per": "item", "section": "next_steps", "columns": {"D": "{date}"}}
+    assert targets.target_rows(target, rep, CFG, late)[1] == [["2026-12-08"]]
+    zones = {"vigilix": ZoneInfo("Africa/Cairo")}
+    assert targets.target_rows(target, rep, CFG, late, zones=zones)[1] == [["2026-12-09"]]

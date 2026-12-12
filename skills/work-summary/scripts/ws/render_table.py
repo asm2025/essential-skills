@@ -22,6 +22,7 @@ from ws.cli import RuntimeFailure
 from ws.fsutil import replace_via_temp
 from ws.output import TIMESTAMP
 from ws.report import SECTIONS
+from ws.times import parse_source_time
 
 FLAT_HEADERS = ["date", "client", "section", "item", "source", "link"]
 TIMESHEET_HEADERS = ["date", "client", "project", "task", "proposed_hours", "basis", "final_hours"]
@@ -38,6 +39,7 @@ _RISKY = (
     ("xl/drawings/", "drawings"),
     ("xl/media/", "images"),
     ("xl/pivotTables/", "pivot tables"),
+    ("xl/tables/", "tables"),
 )
 
 
@@ -63,10 +65,22 @@ def _unique(name: str, used: set) -> str:
 
 # ------------------------------------------------------------------------------------------ report rows
 
-def entry_date(entry: dict, items_by_id: dict, fallback: str) -> str:
-    """The earliest date among the entry's items (`YYYY-MM-DD` as stored), else `fallback`."""
-    dates = [items_by_id[i].start[:10] for i in entry.get("items") or [] if i in items_by_id]
-    return min(dates) if dates else fallback
+def entry_date(entry: dict, items_by_id: dict, fallback: str, zone=None) -> str:
+    """The date of the earliest item of the entry (`YYYY-MM-DD`), else `fallback`.
+
+    Item starts are compared as instants. With a `zone` (the client's time zone from run.json) the
+    date is that of the instant in the zone; without one, the date as written in the item's own offset.
+    """
+    moments = []
+    for item_id in entry.get("items") or []:
+        item = items_by_id.get(item_id)
+        moment = parse_source_time(item.start) if item is not None else None
+        if moment is not None:
+            moments.append(moment)
+    if not moments:
+        return fallback
+    earliest = min(moments)
+    return (earliest.astimezone(zone) if zone is not None else earliest).date().isoformat()
 
 
 def entry_sources(entry: dict, items_by_id: dict) -> list:
@@ -95,17 +109,18 @@ def _fmt_number(value) -> str:
     return f"{round(float(value), 2):g}"
 
 
-def report_rows(report: dict, items_by_id: dict, combined: bool = False) -> dict:
+def report_rows(report: dict, items_by_id: dict, combined: bool = False, zones: dict | None = None) -> dict:
     """Flat rows per sheet: a sheet per client, `Summary` first in a combined report, `Unassigned` last.
 
     Each row is `[date, client, section, item, source, link]`. `date` is the earliest item date of
     the entry, else the period start. An hours-level client has no sections, so its sheet holds one
     `hours` row carrying its hours total. `combined` (the selection's mode) adds the
-    `Summary` sheet.
+    `Summary` sheet. `zones` maps client -> ZoneInfo for the entry dates.
     """
     start = report["period"]["start"]
     clients = report.get("clients") or []
     unassigned = report.get("unassigned") or []
+    zones = zones or {}
     used = {SUMMARY.lower()}
     sheets: dict = {}
     summary: list = []
@@ -115,7 +130,7 @@ def report_rows(report: dict, items_by_id: dict, combined: bool = False) -> dict
         sections = client.get("sections") or {}
         for section in SECTIONS.get(report.get("type", "report"), ()):
             for entry in sections.get(section) or []:
-                rows.append([entry_date(entry, items_by_id, start), name, section, entry["text"],
+                rows.append([entry_date(entry, items_by_id, start, zones.get(name)), name, section, entry["text"],
                              ", ".join(entry_sources(entry, items_by_id)), entry_link(entry, items_by_id)])
         if client.get("level") == "hours" and client.get("hours_total") is not None:
             rows.append([start, name, "hours", _fmt_number(client["hours_total"]), "", ""])
@@ -166,12 +181,23 @@ def flat_rows(sheets: dict) -> list:
 
 # ------------------------------------------------------------------------------------------ csv
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
 def _csv_cell(value) -> str:
+    """A cell as `.csv` text. Third-party text must never start a formula in Excel or LibreOffice:
+    a line starting with `- ` (the bullet form) becomes `\u2022 `, and any text that still starts with
+    `=`, `+`, `-`, `@`, TAB, or CR gets a leading `'`. Numbers are written as numbers."""
     if value is None:
         return ""
+    if isinstance(value, bool):
+        return str(value)
     if isinstance(value, float):
         return f"{round(value, 4):.4f}".rstrip("0").rstrip(".")
-    return str(value)
+    if isinstance(value, int):
+        return str(value)
+    text = re.sub(r"(?m)^- ", "\u2022 ", str(value))
+    return "'" + text if text.startswith(_FORMULA_START) else text
 
 
 def _locked(path: Path, exc: Exception) -> RuntimeFailure:
@@ -202,10 +228,10 @@ def write_csv(path, headers: list, rows: list, append: bool) -> None:
             first = next(csv.reader(io.StringIO(existing.decode("utf-8-sig"), newline="")), [])
         except UnicodeDecodeError as exc:
             raise RuntimeFailure(f"cannot append to {path}: it is not UTF-8 text") from exc
-        if [c.strip() for c in first] != list(headers):
+        if [c.strip() for c in first] != [_csv_cell(h) for h in headers]:
             raise RuntimeFailure(f"header differs: {path} starts with {first}, not {list(headers)}")
     else:
-        writer.writerow(headers)
+        writer.writerow([_csv_cell(h) for h in headers])
     for row in rows:
         writer.writerow([_csv_cell(c) for c in row])
     body = buffer.getvalue().encode("utf-8")
@@ -261,20 +287,47 @@ def _last_row(ws, header_row: int) -> int:
     return header_row
 
 
+def _missing(headers: list, columns: dict) -> list:
+    return [h for h in headers if str(h).strip().casefold() not in columns]
+
+
+def _no_column(name: str, missing: list, header_row: int) -> RuntimeFailure:
+    return RuntimeFailure(f"sheet {name!r} has no column {', '.join(repr(m) for m in missing)} in row {header_row}")
+
+
 def _append_to(ws, name: str, headers: list, rows: list, header_row: int) -> None:
     columns = _header_map(ws, header_row)
     if not columns:
         _write_headers(ws, header_row, headers)
         columns = _header_map(ws, header_row)
-    missing = [h for h in headers if str(h).strip().casefold() not in columns]
+    missing = _missing(headers, columns)
     if missing:
-        raise RuntimeFailure(
-            f"sheet {name!r} has no column {', '.join(repr(m) for m in missing)} in row {header_row}")
+        raise _no_column(name, missing, header_row)
     number = _last_row(ws, header_row)
     for row in rows:
         number += 1
         for header, value in zip(headers, row):
             _put(ws, number, columns[str(header).strip().casefold()], value)
+
+
+def _existing_sheet(by_name: dict, name: str):
+    """The workbook's sheet for a configured name: found by the name itself or by its sanitized form."""
+    return by_name.get(name.casefold()) or by_name.get(sheet_name(name).casefold())
+
+
+def check_append(path, sheets: dict, header_row: int = 1) -> None:
+    """Raise the RuntimeFailure `write_xlsx(append=True)` would raise for a missing column, writing nothing
+    (so the caller can fail before it takes a backup)."""
+    wb = _open_existing(Path(path))
+    by_name = {n.casefold(): n for n in wb.sheetnames}
+    for name, (headers, _rows) in sheets.items():
+        existing = _existing_sheet(by_name, name)
+        if existing is None:
+            continue
+        columns = _header_map(wb[existing], header_row)
+        missing = _missing(headers, columns) if columns else []
+        if missing:
+            raise _no_column(existing, missing, header_row)
 
 
 def _open_existing(path: Path):
@@ -307,7 +360,7 @@ def write_xlsx(path, sheets: dict, append: bool, header_row: int = 1) -> None:
             wb.remove(wb.active)
             by_name = {}
         for name, (headers, rows) in sheets.items():
-            existing = by_name.get(name.casefold())
+            existing = _existing_sheet(by_name, name)
             if existing is not None:
                 _append_to(wb[existing], existing, headers, rows, header_row)
                 continue
@@ -335,6 +388,8 @@ def backup(path, now: datetime) -> Path:
         target = path.with_name(f"{path.stem}.bak-{stamp}-{number}{path.suffix}")
     try:
         shutil.copyfile(path, target)
+    except PermissionError as exc:
+        raise RuntimeFailure(f"{path} is open in another program or read-only") from exc
     except OSError as exc:
         raise RuntimeFailure(f"cannot back up {path} before changing it: {exc}") from exc
     return target
