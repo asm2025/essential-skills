@@ -144,7 +144,7 @@ def cmd_run(a) -> int:
     now = datetime.now(timezone.utc)
 
     # Resolve every period before creating anything, so a usage error leaves no folder behind.
-    periods, clients_meta = {}, {}
+    periods, clients_meta, upcoming_ends = {}, {}, {}
     for name in clients:
         client_cfg = cfg["clients"][name]
         tz = client_tz(client_cfg)
@@ -153,7 +153,8 @@ def cmd_run(a) -> int:
         periods[name] = period
         upcoming_end = None
         if a.upcoming_days is not None:
-            upcoming_end = upcoming_window(now, tz, work_week, a.upcoming_days)[1].isoformat()
+            upcoming_ends[name] = upcoming_window(now, tz, work_week, a.upcoming_days)[1]
+            upcoming_end = upcoming_ends[name].isoformat()
         clients_meta[name] = {
             "start": period.start.isoformat(),
             "end": period.end.isoformat(),
@@ -180,7 +181,9 @@ def cmd_run(a) -> int:
     write_json(run_dir / RUN_FILE, run_meta)
     print(f"RUN={run_dir}")
 
-    ctx = RunContext(run_dir=run_dir, deep=a.deep, now=now)
+    ctx = RunContext(
+        run_dir=run_dir, deep=a.deep, now=now, upcoming_end=upcoming_ends if a.upcoming_days is not None else None
+    )
     states: list[SourceState] = []
     for source in sources:
         source_items = []

@@ -14,6 +14,8 @@ from ws.sources.git import collect_git
 from ws.sources.git import configured as git_configured
 from ws.sources.github import collect_github
 from ws.sources.github import configured as github_configured
+from ws.sources.outlook_com import collect_outlook_desktop
+from ws.sources.outlook_com import configured as outlook_desktop_configured
 
 ORDER = ("git", "github", "bitbucket", "outlook-desktop", "graph", "transcripts")
 
@@ -21,6 +23,7 @@ _AVAILABLE: dict[str, tuple[Reader, Callable[[dict], bool]]] = {
     "git": (collect_git, git_configured),
     "github": (collect_github, github_configured),
     "bitbucket": (collect_bitbucket, bitbucket_configured),
+    "outlook-desktop": (collect_outlook_desktop, outlook_desktop_configured),
 }
 
 READERS: dict[str, Reader] = {name: _AVAILABLE[name][0] for name in ORDER if name in _AVAILABLE}

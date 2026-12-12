@@ -193,3 +193,32 @@ def test_cleanup_refuses_other_folders(run_script, tmp_path):
     assert r.stderr.startswith("ERROR:")
     assert (other / "keep.txt").exists()
     assert run_script("collect.py", "cleanup", "--run", tmp_path / "missing").returncode == 1
+
+
+def test_upcoming_end_reaches_the_readers_as_datetimes(monkeypatch, tmp_path):
+    import collect as collect_module
+    from datetime import datetime
+
+    seen = []
+
+    def fake_reader(cfg, name, client_cfg, period, ctx):
+        seen.append(ctx)
+        return []
+
+    write_config({"vigilix": client(timezone="America/Toronto"), "flairstech": client(timezone="Africa/Cairo")})
+    monkeypatch.setitem(collect_module.READERS, "git", fake_reader)
+    monkeypatch.setitem(collect_module.CONFIGURED, "git", lambda client_cfg: True)
+    argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git"]
+
+    assert collect_module.main(argv + ["--run", str(tmp_path / "with"), "--upcoming-days", "2"]) == 0
+    ends = seen[0].upcoming_end
+    assert set(ends) == {"vigilix", "flairstech"}
+    assert all(isinstance(v, datetime) and v.tzinfo is not None and v > seen[0].now for v in ends.values())
+    meta = json.loads((tmp_path / "with" / "run.json").read_text(encoding="utf-8"))
+    for name, moment in ends.items():  # the context and run.json agree
+        assert meta["clients"][name]["upcoming_end"] == moment.isoformat()
+    assert ends["vigilix"].tzinfo.key == "America/Toronto" and ends["flairstech"].tzinfo.key == "Africa/Cairo"
+
+    seen.clear()
+    assert collect_module.main(argv + ["--run", str(tmp_path / "without")]) == 0
+    assert seen[0].upcoming_end is None

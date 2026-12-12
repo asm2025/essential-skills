@@ -49,9 +49,16 @@ class SourceState:
 
 @dataclass
 class RunContext:
+    """What every reader of a run shares.
+
+    `upcoming_end` maps a client name to the end of its `upcoming_window` (set when `collect.py run`
+    gets `--upcoming-days`); the calendar readers also read events from `now` to there.
+    """
+
     run_dir: Path
     deep: bool
     now: datetime
+    upcoming_end: dict[str, datetime] | None = None
 
 
 Reader = Callable[[dict, str, dict, Period, RunContext], Iterable[tuple[str, list[Item]]]]
