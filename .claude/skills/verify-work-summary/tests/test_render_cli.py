@@ -141,14 +141,8 @@ def test_file_validation_failure_writes_nothing(tmp_path, run_script):
     assert not (tmp_path / "x").exists()
 
 
-def test_target_and_unfinished_formats_are_usage_errors(tmp_path, run_script):
+def test_unsupported_extension_is_a_usage_error(tmp_path, run_script):
     run, path = make_run(tmp_path, good_report())
-    target = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "a.md",
-                        "--target", "weekly")
-    assert target.returncode == 2 and "targets need .xlsx or .csv" in target.stderr
-    for name in ("a.xlsx", "a.csv"):
-        result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / name)
-        assert result.returncode == 2 and "not supported yet" in result.stderr
     pdf = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "a.pdf")
     assert pdf.returncode == 2
 

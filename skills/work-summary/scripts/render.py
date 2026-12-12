@@ -16,7 +16,18 @@ chat prints the Markdown, headed by the source states. file writes it to OUT and
 (`D:\\out\\ts.md` -> `D:\\out\\20261212143005-ts.md`); a bare type writes
 `<output_dir>/<timestamp>-<report>-<audience or client>.<ext>`. --append and --overwrite use the
 path exactly. For a `.md`, the file holds the same text as chat, and --append adds a blank line and
-the text. `.xlsx`, `.csv`, and --target come with a later release.
+the text.
+
+A `.xlsx` has one sheet per client (plus `Summary` in a combined report, `Unassigned` when present) and,
+for a timesheet, a totals row on each sheet. A `.csv` is one flat file (UTF-8 with a BOM, no totals row).
+Reports and standups use `date, client, section, item, source, link`; a timesheet uses `date, client,
+project, task, proposed_hours, basis, final_hours`. --append adds rows to the `.csv` (its header must
+match) or to the matching sheet of the `.xlsx` (created when missing); --overwrite replaces the file.
+Before --append or --overwrite changes an `.xlsx`, it is copied to `<name>.bak-<timestamp>.xlsx`, and a
+WARNING goes to stderr when it holds charts, images, or pivot tables that may not survive the write. A
+file open in Excel or read-only is an error (exit 1) that leaves it untouched. --target NAME gives the
+saved layout from the config (`config.py target ...`) instead of the flat rows; for an `.xlsx` it uses the
+target's `sheet` and `header_row`.
 Exit: 0 success, 1 runtime error (including an invalid report), 2 usage error.
 """
 
@@ -24,6 +35,7 @@ import json
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -33,7 +45,11 @@ from ws.fsutil import write_text_atomic  # noqa: E402
 from ws.items import read_items  # noqa: E402
 from ws.output import is_bare_type, output_format, resolve_output  # noqa: E402
 from ws.render_md import report_to_markdown  # noqa: E402
-from ws.report import load_report, validate_report  # noqa: E402
+from ws.render_table import (  # noqa: E402
+    FLAT_HEADERS, TIMESHEET_HEADERS, backup, flat_rows, report_rows, risky_features, timesheet_rows, write_csv,
+    write_xlsx)
+from ws.report import load_report, timesheet_rows_for, validate_report  # noqa: E402
+from ws.targets import target_rows  # noqa: E402
 
 SELECTION_FILE = "selection.json"
 ITEMS_FILE = "report-items.jsonl"
@@ -84,22 +100,35 @@ def read_list_of_objects(path: Path) -> list:
     return data
 
 
-def read_owners(path: Path) -> dict:
-    """item id -> client (None when the item has no client), from report-items.jsonl."""
+def read_run_items(path: Path) -> dict:
+    """item id -> Item, from report-items.jsonl."""
     if not path.is_file():
         raise RuntimeFailure(f"cannot read {path}: no such file; {producer_hint(path)}")
-    return {item.id: item.client for item in read_items(path)}
+    return {item.id: item for item in read_items(path)}
+
+
+def read_owners(path: Path) -> dict:
+    """item id -> client (None when the item has no client), from report-items.jsonl."""
+    return {item_id: item.client for item_id, item in read_run_items(path).items()}
+
+
+class Loaded(NamedTuple):
+    report: dict
+    selection: dict
+    text: str
+    timesheet: list | None   # timesheet.json rows, for a timesheet report
+    items: dict              # item id -> Item, from report-items.jsonl
 
 
 def load_run(run: Path, report: dict) -> tuple:
-    """(selection, states, timesheet rows or None, item owners)."""
+    """(selection, states, timesheet rows or None, items by id)."""
     selection = read_json(run / SELECTION_FILE)
     if not isinstance(selection, dict):
         raise RuntimeFailure(f"{run / SELECTION_FILE} must be a JSON object")
     states = read_list_of_objects(run / SOURCES_FILE)
-    owners = read_owners(run / ITEMS_FILE)
+    items = read_run_items(run / ITEMS_FILE)
     rows = read_list_of_objects(run / TIMESHEET_FILE) if report.get("type") == "timesheet" else None
-    return selection, states, rows, owners
+    return selection, states, rows, items
 
 
 def visible_states(states: list, selection: dict) -> list:
@@ -110,23 +139,23 @@ def visible_states(states: list, selection: dict) -> list:
     return [s for s in states if s.get("client") in levels]
 
 
-def load_and_validate(a) -> tuple:
-    """(report, selection, markdown text)."""
+def load_and_validate(a) -> Loaded:
     run = Path(a.run)
     if not run.is_dir():
         raise RuntimeFailure(f"{run} is not a folder")
     report = load_report(a.report)
-    selection, states, rows, owners = load_run(run, report)
+    selection, states, rows, items = load_run(run, report)
+    owners = {item_id: item.client for item_id, item in items.items()}
     errors = validate_report(report, selection, owners)
     if errors:
         listed = "\n".join(f"  - {e}" for e in errors)
         raise RuntimeFailure(f"the report is invalid ({len(errors)} problem{'s' if len(errors) != 1 else ''}):\n{listed}")
-    return report, selection, report_to_markdown(report, visible_states(states, selection), rows)
+    text = report_to_markdown(report, visible_states(states, selection), rows)
+    return Loaded(report, selection, text, rows, items)
 
 
 def cmd_chat(a) -> int:
-    _, _, text = load_and_validate(a)
-    sys.stdout.write(text)
+    sys.stdout.write(load_and_validate(a).text)
     return 0
 
 
@@ -136,27 +165,84 @@ def who_for(selection: dict) -> str:
     return selection.get("name") or "combined"
 
 
+def named_target(name: str, cfg: dict) -> dict:
+    targets = cfg.get("targets") or {}
+    if name not in targets:
+        known = ", ".join(sorted(targets)) or "none"
+        raise UsageError(f"no target named {name!r} in the config (known: {known}); see config.py target list")
+    return targets[name]
+
+
+DEFAULT_SHEETS = {"report": "Report", "standup": "Standup", "timesheet": "Timesheet"}
+
+
+def build_tables(loaded: Loaded, extension: str, target: dict | None, cfg: dict) -> tuple:
+    """(sheets, headers, rows): `sheets` (name -> (headers, rows)) for an `.xlsx`, `headers` and `rows`
+    for a `.csv`. Timesheet rows pass through `timesheet_rows_for` first, so a summary or hours client
+    gets only its `Total` rows."""
+    report, selection = loaded.report, loaded.selection
+    report_type = report.get("type", "report")
+    combined = selection.get("mode") == "combined"
+    filtered = None
+    if report_type == "timesheet":
+        levels = {c["client"]: c["level"] for c in report.get("clients") or []}
+        filtered = timesheet_rows_for(loaded.timesheet or [], levels)
+    if target is not None:
+        headers, rows = target_rows(target, report, cfg, loaded.items, timesheet_rows=filtered)
+        sheet = target.get("sheet") or DEFAULT_SHEETS.get(report_type, "Report")
+        return {sheet: (headers, rows)}, headers, rows
+    if filtered is not None:
+        headers = TIMESHEET_HEADERS
+        sheets = timesheet_rows(filtered, totals=True, combined=combined)
+        rows = flat_rows(timesheet_rows(filtered, totals=False, combined=combined))
+    else:
+        headers = FLAT_HEADERS
+        sheets = report_rows(report, loaded.items, combined=combined)
+        rows = flat_rows(sheets)
+    named = {name: (headers, sheet_rows) for name, sheet_rows in sheets.items()}
+    return named or {DEFAULT_SHEETS.get(report_type, "Report"): (headers, [])}, headers, rows
+
+
 def cmd_file(a) -> int:
-    if a.target:
-        raise UsageError("targets need .xlsx or .csv")
     extension = output_format(a.out)
+    if a.target and extension == "md":
+        raise UsageError("targets need .xlsx or .csv")
+    loaded = load_and_validate(a)
+    cfg = wsconfig.load_config() if (a.target or is_bare_type(a.out)) else {}
+    tables = target = None
     if extension != "md":
-        raise UsageError(f".{extension} output is not supported yet")
-    report, selection, text = load_and_validate(a)
+        target = named_target(a.target, cfg) if a.target else None
+        tables = build_tables(loaded, extension, target, cfg)
     output_dir = Path.cwd()
     if is_bare_type(a.out):
-        configured = wsconfig.load_config().get("settings", {}).get("output_dir")
+        configured = cfg.get("settings", {}).get("output_dir")
         output_dir = Path(configured) if configured else output_dir
-    path = resolve_output(a.out, output_dir=output_dir, report_type=report["type"], who=who_for(selection),
-                          now=datetime.now(), append=a.append, overwrite=a.overwrite)
-    if a.append:
-        try:
-            existing = path.read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
-        if existing:
-            text = existing.rstrip("\r\n") + "\n\n" + text
-    write_text_atomic(path, text, what=str(path))
+    now = datetime.now()
+    path = resolve_output(a.out, output_dir=output_dir, report_type=loaded.report["type"],
+                          who=who_for(loaded.selection), now=now, append=a.append, overwrite=a.overwrite)
+    if extension == "md":
+        text = loaded.text
+        if a.append:
+            try:
+                existing = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
+            if existing:
+                text = existing.rstrip("\r\n") + "\n\n" + text
+        write_text_atomic(path, text, what=str(path))
+    else:
+        sheets, headers, rows = tables
+        if extension == "csv":
+            write_csv(path, headers, rows, append=a.append)
+        else:
+            if (a.append or a.overwrite) and path.exists():
+                saved = backup(path, now)
+                risky = risky_features(path)
+                if risky:
+                    print(f"WARNING: {path} has {', '.join(risky)}; they may not survive this write. "
+                          f"Backup: {saved}", file=sys.stderr)
+            header_row = target["header_row"] if a.target else 1
+            write_xlsx(path, sheets, append=a.append, header_row=header_row)
     print(f"OK: wrote {path}")
     return 0
 
