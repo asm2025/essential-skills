@@ -1,0 +1,195 @@
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from test_git import ME, commit, init
+
+
+def write_config(clients):
+    home = Path(__import__("os").environ["WORK_SUMMARY_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        "version": 1, "me": {"name": "Ahmed"}, "settings": {}, "audiences": {}, "targets": {},
+        "rules": [], "clients": clients,
+    }
+    (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def client(repos=(), timezone="America/Toronto"):
+    return {
+        "domains": ["vigilix.com"], "timezone": timezone,
+        "work_week": ["mon", "tue", "wed", "thu", "fri"],
+        "author_emails": [ME], "repos": [{"name": n, "path": str(p)} for n, p in repos],
+    }
+
+
+@pytest.fixture
+def portal(tmp_path):
+    repo = init(tmp_path / "portal")
+    commit(repo, "first PMNV-1", when="2026-12-08T10:00:00+00:00")
+    commit(repo, "second", when="2026-12-09T10:00:00+00:00")
+    commit(repo, "outside the period", when="2026-12-20T10:00:00+00:00")
+    return repo
+
+
+def run_dir_of(stdout):
+    first = stdout.splitlines()[0]
+    assert first.startswith("RUN=")
+    return Path(first[4:])
+
+
+def collect(run_script, *args):
+    return run_script("collect.py", "run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git", *args)
+
+
+def test_run_collects_git(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)]), "flairstech": client()})
+    run = tmp_path / "run"
+    r = collect(run_script, "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert run_dir_of(r.stdout) == run.resolve()
+    lines = r.stdout.splitlines()
+    assert "ok git vigilix portal 2 items" in lines
+    assert "skipped git flairstech - not configured" in lines
+    states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
+    assert {"source": "git", "client": "vigilix", "target": "portal", "status": "ok", "count": 2, "reason": None} in states
+    assert {"source": "git", "client": "flairstech", "target": "", "status": "skipped", "count": 0, "reason": "not configured"} in states
+    items = [json.loads(x) for x in (run / "items-git.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert sorted(i["title"] for i in items) == ["first PMNV-1", "second"]
+    assert all(i["client"] == "vigilix" and i["project"] == "portal" for i in items)
+
+
+def test_run_json(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run, "--upcoming-days", "5").returncode == 0
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    assert set(meta) == {"created", "args", "clients"}
+    c = meta["clients"]["vigilix"]
+    assert c["start"] == "2026-12-07T00:00:00-05:00"
+    assert c["end"] == "2026-12-12T00:00:00-05:00"
+    assert c["tz"] == "America/Toronto"
+    assert c["workdays"] == ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]
+    assert c["upcoming_end"] is not None
+    assert meta["args"]["upcoming_days"] == 5
+
+
+def test_upcoming_end_is_null_without_the_flag(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    assert meta["clients"]["vigilix"]["upcoming_end"] is None
+
+
+def test_default_run_folder_and_clients(run_script, portal):
+    write_config({"vigilix": client([("portal", portal)])})
+    r = collect(run_script)
+    assert r.returncode == 0, r.stderr
+    run = run_dir_of(r.stdout)
+    try:
+        assert (run / "run.json").exists()
+        assert run.name.startswith("work-summary-")
+    finally:
+        shutil.rmtree(run, ignore_errors=True)
+
+
+def test_clients_filter(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)]), "flairstech": client()})
+    r = collect(run_script, "--run", tmp_path / "run", "--clients", "vigilix")
+    assert r.returncode == 0, r.stderr
+    assert "flairstech" not in r.stdout
+
+
+def test_period_word(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    r = run_script("collect.py", "run", "--period", "last-week", "--sources", "git", "--run", tmp_path / "run")
+    assert r.returncode == 0, r.stderr
+    assert "ok git vigilix portal" in r.stdout
+
+
+def test_missing_repo_path_is_skipped(run_script, tmp_path):
+    write_config({"vigilix": client([("gone", tmp_path / "gone")])})
+    r = collect(run_script, "--run", tmp_path / "run")
+    assert r.returncode == 0, r.stderr
+    assert "skipped git vigilix gone - path not found" in r.stdout
+    assert "Traceback" not in r.stderr
+
+
+def test_odd_repos_never_traceback(run_script, tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    empty = init(tmp_path / "empty")
+    spaced = init(tmp_path / "my repo")
+    commit(spaced, "spaced", when="2026-12-08T10:00:00+00:00")
+    write_config({"vigilix": client([("plain", plain), ("empty", empty), ("spaced", spaced)])})
+    r = collect(run_script, "--run", tmp_path / "run")
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    assert "skipped git vigilix plain - not a git repo" in lines
+    assert "ok git vigilix empty 0 items" in lines
+    assert "ok git vigilix spaced 1 items" in lines
+    assert "Traceback" not in r.stderr
+
+
+def test_usage_errors(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    assert run_script("collect.py", "run", "--from", "2026-12-07", "--run", tmp_path / "a").returncode == 2
+    assert run_script("collect.py", "run", "--period", "today", "--from", "2026-12-07", "--to", "2026-12-08").returncode == 2
+    assert run_script("collect.py", "run", "--period", "someday").returncode == 2
+    assert run_script("collect.py", "run", "--sources", "nope").returncode == 2
+    assert run_script("collect.py", "run", "--clients", "nope").returncode == 2
+    assert run_script("collect.py", "run", "--from", "12/07/2026", "--to", "2026-12-08").returncode == 2
+    assert run_script("collect.py", "run", "--upcoming-days", "-1").returncode == 2
+    assert not (tmp_path / "a").exists()
+
+
+def test_no_config_is_a_runtime_error(run_script):
+    r = collect(run_script)
+    assert r.returncode == 1
+    assert r.stderr.startswith("ERROR:")
+
+
+def test_note_adds_a_state(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    r = run_script("collect.py", "note", "--run", run, "--source", "teams", "--client", "vigilix",
+                   "--status", "ok", "--count", "4")
+    assert r.returncode == 0, r.stderr
+    r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix",
+                   "--status", "skipped", "--reason", "not connected")
+    assert r.returncode == 0, r.stderr
+    states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
+    assert {"source": "teams", "client": "vigilix", "target": "", "status": "ok", "count": 4, "reason": None} in states
+    assert {"source": "jira", "client": "vigilix", "target": "", "status": "skipped", "count": 0, "reason": "not connected"} in states
+    assert len(states) == 3
+
+
+def test_note_requires_a_run_folder(run_script, tmp_path):
+    r = run_script("collect.py", "note", "--run", tmp_path, "--source", "jira", "--client", "c", "--status", "ok")
+    assert r.returncode == 1
+    assert r.stderr.startswith("ERROR:")
+    assert run_script("collect.py", "note", "--run", tmp_path, "--source", "jira", "--client", "c", "--status", "bad").returncode == 2
+
+
+def test_cleanup_deletes_a_run_folder(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    r = run_script("collect.py", "cleanup", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert not run.exists()
+
+
+def test_cleanup_refuses_other_folders(run_script, tmp_path):
+    other = tmp_path / "precious"
+    other.mkdir()
+    (other / "keep.txt").write_text("keep", encoding="utf-8")
+    r = run_script("collect.py", "cleanup", "--run", other)
+    assert r.returncode == 1
+    assert r.stderr.startswith("ERROR:")
+    assert (other / "keep.txt").exists()
+    assert run_script("collect.py", "cleanup", "--run", tmp_path / "missing").returncode == 1

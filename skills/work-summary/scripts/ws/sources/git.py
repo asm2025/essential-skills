@@ -1,0 +1,144 @@
+"""The git reader: commits you authored, from the local repos of a client."""
+
+import os
+import re
+import shutil
+import subprocess
+from datetime import datetime, timedelta
+from functools import partial
+from pathlib import Path
+
+from ws.items import Item, bare_address, extract_refs, in_period
+from ws.period import Period
+from ws.sources.base import (
+    RunContext,
+    SourceUnavailable,
+    TargetIterator,
+    TargetUnavailable,
+)
+
+GIT_TIMEOUT_SECONDS = 300
+_FORMAT = "%x1e%H%x1f%aI%x1f%ae%x1f%s%x1f%S"
+_FILES_RE = re.compile(r"(\d+) files? changed")
+_INSERTIONS_RE = re.compile(r"(\d+) insertions?\(\+\)")
+_DELETIONS_RE = re.compile(r"(\d+) deletions?\(-\)")
+
+
+def configured(client_cfg: dict) -> bool:
+    return bool(client_cfg.get("repos"))
+
+
+def _author_set(client_cfg: dict) -> set[str]:
+    return {
+        bare_address(e) or e.strip().lower()
+        for e in client_cfg.get("author_emails") or []
+        if isinstance(e, str) and e.strip()
+    }
+
+
+def parse_git_log(
+    text: str, repo_name: str, client: str, authors: set[str], period: Period
+) -> list[Item]:
+    """Items for the commits in `git log` output that `authors` wrote inside the period.
+
+    The period is applied to the author date, which `--since` (a commit-date filter) does not do.
+    Authors are matched case-insensitively; a hash appears once.
+    """
+    wanted = {a.lower() for a in authors}
+    seen: set[str] = set()
+    items: list[Item] = []
+    for record in text.split("\x1e"):
+        if not record.strip():
+            continue
+        head, _, stat = record.partition("\n")
+        fields = [f.strip() for f in head.split("\x1f")]
+        if len(fields) != 5:
+            continue
+        commit, author_date, email, subject, ref = fields
+        if not commit or commit in seen or email.lower() not in wanted:
+            continue
+        try:
+            when = datetime.fromisoformat(author_date)
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            continue
+        seen.add(commit)
+        files = _FILES_RE.search(stat)
+        added = _INSERTIONS_RE.search(stat)
+        removed = _DELETIONS_RE.search(stat)
+        address = bare_address(email)
+        item = Item(
+            id=f"git:{repo_name}:{commit[:12]}",
+            source="git",
+            kind="commit",
+            start=when.astimezone(period.tz).isoformat(),
+            end=None,
+            title=subject,
+            detail=(
+                f"{files.group(1) if files else 0} files, "
+                f"+{added.group(1) if added else 0} -{removed.group(1) if removed else 0}"
+            ),
+            client=client,
+            project=repo_name,
+            people=[address] if address else [],
+            refs=extract_refs(subject, ref),
+        )
+        if in_period(item, period):
+            items.append(item)
+    items.sort(key=lambda i: i.start)
+    return items
+
+
+def _git_error(stderr: str) -> str:
+    lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    text = lines[0] if lines else "git failed"
+    return text[len("fatal: "):] if text.startswith("fatal: ") else text
+
+
+def read_repo(
+    repo_name: str, path: str, client: str, authors: set[str], period: Period
+) -> list[Item]:
+    """The client's commits in one repo. Raises TargetUnavailable when the repo cannot be read."""
+    folder = Path(path).expanduser()
+    if not folder.is_dir():
+        raise TargetUnavailable(repo_name, f"path not found: {folder}")
+    since = (period.start - timedelta(days=1)).isoformat()
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    # The repo must be the folder itself: do not let git climb into a parent repo.
+    env["GIT_CEILING_DIRECTORIES"] = str(folder.resolve().parent)
+    command = [
+        "git", "-C", str(folder), "log", "--all", "--source", "--no-merges",
+        f"--pretty=format:{_FORMAT}", "--shortstat", f"--since={since}",
+    ]
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, env=env, timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise TargetUnavailable(repo_name, f"git log timed out after {GIT_TIMEOUT_SECONDS}s") from None
+    except OSError as exc:
+        raise TargetUnavailable(repo_name, f"cannot run git: {exc}") from exc
+    if result.returncode != 0:
+        stderr = result.stderr
+        if "does not have any commits" in stderr or "bad default revision" in stderr:
+            return []
+        if "not a git repository" in stderr:
+            raise TargetUnavailable(repo_name, "not a git repo")
+        raise TargetUnavailable(repo_name, _git_error(stderr))
+    return parse_git_log(result.stdout, repo_name, client, authors, period)
+
+
+def collect_git(
+    cfg: dict, client: str, client_cfg: dict, period: Period, ctx: RunContext
+) -> TargetIterator:
+    if shutil.which("git") is None:
+        raise SourceUnavailable("git is not installed")
+    authors = _author_set(client_cfg)
+    if not authors:
+        raise SourceUnavailable("no author emails configured")
+    return TargetIterator(
+        (repo["name"], partial(read_repo, repo["name"], repo["path"], client, authors, period))
+        for repo in client_cfg.get("repos") or []
+    )

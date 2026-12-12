@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""
+collect.py - read the local sources (git, ...) for a period into a run folder.
+
+    collect.py run [--period W | --from D --to D] [--clients a,b] [--sources s,t]
+                   [--run DIR] [--deep] [--upcoming-days N]
+    collect.py note --run DIR --source S --client C --status ok|skipped [--count N] [--reason R]
+    collect.py cleanup --run DIR
+
+run resolves the period for each client (its time zone and work week), calls each source's reader,
+and writes DIR (default: a new temp folder): run.json (the periods), items-<source>.jsonl, and
+sources.json (one state per source, client, and target). It prints RUN=<dir> and one line per
+state: `<status> <source> <client> [<target>] <count> items | - <reason>`. A source with nothing
+configured for a client, or a target that cannot be read, is `skipped`; the exit is still 0.
+
+--period is one of today, yesterday, this-week (default), last-week, this-month, last-month,
+standup. --from and --to (YYYY-MM-DD, inclusive) replace it. --upcoming-days N also records
+the end of the next N workdays per client (0: the end of today) for the calendar readers.
+
+note adds a state for a source read outside this script (a connector). cleanup deletes a run
+folder, and only a folder that holds run.json.
+Exit: 0 success, 1 runtime error, 2 usage error.
+"""
+
+import argparse
+import json
+import shutil
+import sys
+import tempfile
+from dataclasses import asdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ws import config as wsconfig  # noqa: E402
+from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
+from ws.items import write_items  # noqa: E402
+from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
+from ws.sources import CONFIGURED, READERS  # noqa: E402
+from ws.sources.base import (  # noqa: E402
+    RunContext,
+    SourceState,
+    SourceUnavailable,
+    TargetUnavailable,
+)
+
+RUN_FILE = "run.json"
+SOURCES_FILE = "sources.json"
+
+
+def parse_date(text: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date (use YYYY-MM-DD)") from None
+
+
+def non_negative(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return value
+
+
+def build_parser() -> ArgParser:
+    ap = ArgParser(prog="collect.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True, metavar="<command>")
+    run = sub.add_parser("run", help="collect the sources into a run folder")
+    run.add_argument("--period", metavar="WORD", help=", ".join(PERIOD_WORDS))
+    run.add_argument("--from", dest="start", type=parse_date, metavar="YYYY-MM-DD")
+    run.add_argument("--to", dest="end", type=parse_date, metavar="YYYY-MM-DD")
+    run.add_argument("--clients", metavar="a,b", help="default: every configured client")
+    run.add_argument("--sources", metavar="s,t", help=f"default: all of {', '.join(READERS)}")
+    run.add_argument("--run", metavar="DIR", help="the run folder (default: a new temp folder)")
+    run.add_argument("--deep", action="store_true", help="readers may do slower, fuller reads")
+    run.add_argument("--upcoming-days", type=non_negative, metavar="N")
+    note = sub.add_parser("note", help="add a state for a source read outside this script")
+    note.add_argument("--run", required=True, metavar="DIR")
+    note.add_argument("--source", required=True)
+    note.add_argument("--client", required=True)
+    note.add_argument("--status", required=True, choices=["ok", "skipped"])
+    note.add_argument("--count", type=non_negative, default=0)
+    note.add_argument("--reason")
+    cleanup = sub.add_parser("cleanup", help="delete a run folder")
+    cleanup.add_argument("--run", required=True, metavar="DIR")
+    return ap
+
+
+def split_names(text: str | None, known, what: str) -> list[str]:
+    if text is None:
+        return list(known)
+    names = [n.strip() for n in text.split(",") if n.strip()]
+    if not names:
+        raise UsageError(f"--{what}: give at least one name")
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise UsageError(f"unknown {what[:-1]} {', '.join(map(repr, unknown))} (one of {', '.join(known)})")
+    return list(dict.fromkeys(names))
+
+
+def state_line(state: SourceState) -> str:
+    parts = [state.status, state.source, state.client]
+    if state.target:
+        parts.append(state.target)
+    if state.status == "ok":
+        parts.append(f"{state.count} items")
+    else:
+        parts.append(f"- {state.reason}")
+    return " ".join(parts)
+
+
+def run_reader(reader, source: str, cfg: dict, client: str, client_cfg: dict, period, ctx: RunContext):
+    """Drive one reader: the states it produced and the items it read."""
+    states: list[SourceState] = []
+    items = []
+    try:
+        iterator = iter(reader(cfg, client, client_cfg, period, ctx))
+        while True:
+            try:
+                target, found = next(iterator)
+            except StopIteration:
+                break
+            except TargetUnavailable as exc:
+                states.append(SourceState(source, client, exc.target, "skipped", 0, exc.reason))
+                continue
+            items.extend(found)
+            states.append(SourceState(source, client, target, "ok", len(found)))
+    except SourceUnavailable as exc:
+        states.append(SourceState(source, client, "", "skipped", 0, exc.reason))
+    return states, items
+
+
+def cmd_run(a) -> int:
+    cfg = wsconfig.load_config()
+    known_clients = list(cfg["clients"])
+    if not known_clients:
+        raise RuntimeFailure("no clients configured; run config.py client add")
+    clients = split_names(a.clients, known_clients, "clients")
+    sources = split_names(a.sources, READERS, "sources")
+    now = datetime.now(timezone.utc)
+
+    # Resolve every period before creating anything, so a usage error leaves no folder behind.
+    periods, clients_meta = {}, {}
+    for name in clients:
+        client_cfg = cfg["clients"][name]
+        tz = client_tz(client_cfg)
+        work_week = client_cfg["work_week"]
+        period = resolve_period(a.period, start=a.start, end=a.end, tz=tz, work_week=work_week, now=now)
+        periods[name] = period
+        upcoming_end = None
+        if a.upcoming_days is not None:
+            upcoming_end = upcoming_window(now, tz, work_week, a.upcoming_days)[1].isoformat()
+        clients_meta[name] = {
+            "start": period.start.isoformat(),
+            "end": period.end.isoformat(),
+            "tz": tz.key,
+            "workdays": [d.isoformat() for d in period.workdays],
+            "upcoming_end": upcoming_end,
+        }
+
+    run_dir = Path(a.run).resolve() if a.run else Path(tempfile.mkdtemp(prefix="work-summary-"))
+    run_dir.mkdir(parents=True, exist_ok=True)
+    run_meta = {
+        "created": now.isoformat(),
+        "args": {
+            "period": a.period,
+            "from": a.start.isoformat() if a.start else None,
+            "to": a.end.isoformat() if a.end else None,
+            "clients": clients,
+            "sources": sources,
+            "deep": a.deep,
+            "upcoming_days": a.upcoming_days,
+        },
+        "clients": clients_meta,
+    }
+    write_json(run_dir / RUN_FILE, run_meta)
+    print(f"RUN={run_dir}")
+
+    ctx = RunContext(run_dir=run_dir, deep=a.deep, now=now)
+    states: list[SourceState] = []
+    for source in sources:
+        source_items = []
+        for name in clients:
+            client_cfg = cfg["clients"][name]
+            if not CONFIGURED[source](client_cfg):
+                new = [SourceState(source, name, "", "skipped", 0, "not configured")]
+            else:
+                new, found = run_reader(READERS[source], source, cfg, name, client_cfg, periods[name], ctx)
+                source_items.extend(found)
+            states.extend(new)
+            for state in new:
+                print(state_line(state))
+        write_items(run_dir / f"items-{source}.jsonl", source_items)
+    write_json(run_dir / SOURCES_FILE, [asdict(s) for s in states])
+    return 0
+
+
+def write_json(path: Path, data) -> None:
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def require_run_folder(text: str) -> Path:
+    run_dir = Path(text)
+    if not (run_dir / RUN_FILE).is_file():
+        raise RuntimeFailure(f"{run_dir} is not a work-summary run folder (no {RUN_FILE})")
+    return run_dir
+
+
+def cmd_note(a) -> int:
+    run_dir = require_run_folder(a.run)
+    path = run_dir / SOURCES_FILE
+    states = []
+    if path.exists():
+        try:
+            states = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
+    state = SourceState(a.source, a.client, "", a.status, a.count if a.status == "ok" else 0, a.reason)
+    states.append(asdict(state))
+    write_json(path, states)
+    print(state_line(state))
+    return 0
+
+
+def cmd_cleanup(a) -> int:
+    run_dir = require_run_folder(a.run)
+    shutil.rmtree(run_dir)
+    print(f"deleted {run_dir}")
+    return 0
+
+
+def main(argv) -> int:
+    a = build_parser().parse_args(argv)
+    if a.command == "run":
+        return cmd_run(a)
+    if a.command == "note":
+        return cmd_note(a)
+    return cmd_cleanup(a)
+
+
+if __name__ == "__main__":
+    sys.exit(run_main(main, sys.argv[1:]))
