@@ -17,8 +17,11 @@ TRIGGERS = [
     "summarize my work", "what did I do last week", "weekly report for my manager", "status report",
     "fill my timesheet", "timesheet", "standup notes", "configure work summary",
 ]
-_COMMAND = re.compile(r"<skill-dir>/scripts/([A-Za-z0-9_]+)\.py(?:[ \t]+([^\s]+))?")
+_COMMAND = re.compile(
+    r"<skill-dir>/scripts/([A-Za-z0-9_]+)\.py(?:[ \t]+([^\s]+)(?:[ \t]+([^\s]+))?)?"
+)
 _WORD = re.compile(r"[a-z][a-z-]*")
+_TRIM = "`.,;:()\"'"
 
 
 def text_of(path: Path) -> str:
@@ -54,45 +57,96 @@ def test_no_repo_root_paths():
 _HELP: dict = {}
 
 
-def help_of(script: str) -> str:
-    if script not in _HELP:
+def help_of(script: str, *words: str) -> str:
+    """The `--help` text of a script, or of one of its subcommands (`words`)."""
+    key = (script, *words)
+    if key not in _HELP:
         path = SCRIPTS / f"{script}.py"
         assert path.is_file(), f"{script}.py is not a script of the skill"
         result = subprocess.run(
-            [sys.executable, str(path), "--help"], capture_output=True, text=True, encoding="utf-8",
+            [sys.executable, str(path), *words, "--help"], capture_output=True, text=True, encoding="utf-8",
             env=os.environ.copy(), cwd=REPO,
         )
-        assert result.returncode == 0, result.stderr
-        _HELP[script] = result.stdout
-    return _HELP[script]
+        assert result.returncode == 0, f"{script}.py {' '.join(words)} --help: {result.stderr}"
+        _HELP[key] = result.stdout
+    return _HELP[key]
+
+
+def choices_of(help_text: str) -> set:
+    """The subcommands an argparse help lists: `{a,b,c}` groups and the indented command list under
+    `positional arguments:`. Text elsewhere in the help (the description) is not searched."""
+    found: set = set()
+    section = False
+    for line in help_text.splitlines():
+        if re.match(r"^[a-z][a-z ]*:\s*$", line):
+            section = line.strip() == "positional arguments:"
+            continue
+        if not section:
+            continue
+        group = re.match(r"^\s+\{([^}]*)\}", line)
+        if group:
+            found.update(part.strip() for part in group.group(1).split(","))
+            continue
+        entry = re.match(r"^ {4}([a-z][a-z-]*)(?:\s|$)", line)
+        if entry:
+            found.add(entry.group(1))
+    return found
+
+
+def clean(token):
+    """A command word from a doc token (`show`, `add.`), or None for an option or a placeholder."""
+    if token is None or token.startswith("-"):
+        return None
+    word = token.strip(_TRIM)
+    return word if _WORD.fullmatch(word) else None
 
 
 def commands_in_docs() -> list:
     found = []
     for path in DOCS:
         for match in _COMMAND.finditer(text_of(path)):
-            script, token = match.group(1), match.group(2)
+            script, first, second = match.groups()
+            command = clean(first)
             # A token that starts with `-` is an option, not a subcommand (`assign.py --run DIR`).
-            command = token if token and _WORD.fullmatch(token) else None
-            found.append((path.name, script, command))
+            nested = clean(second) if command else None
+            found.append((path.name, script, command, nested))
     return found
+
+
+def check_command(script: str, command, nested) -> str | None:
+    """None when the command exists, else why not."""
+    if command is None:
+        return None if help_of(script) else "no help"
+    if command not in choices_of(help_of(script)):
+        return f"{script}.py has no subcommand {command!r}"
+    inner = choices_of(help_of(script, command))
+    if nested is not None and inner and nested not in inner:
+        return f"{script}.py {command} has no subcommand {nested!r}"
+    return None
 
 
 def test_commands_found():
     assert len(commands_in_docs()) >= 20
 
 
-@pytest.mark.parametrize("doc, script, command", sorted(set(commands_in_docs()), key=str))
-def test_commands_exist(doc, script, command):
-    listing = help_of(script)
-    if command is not None:
-        assert re.search(rf"(?<![\w-]){re.escape(command)}(?![\w-])", listing), (
-            f"{doc}: {script}.py has no subcommand {command!r}"
-        )
+@pytest.mark.parametrize("doc, script, command, nested", sorted(set(commands_in_docs()), key=str))
+def test_commands_exist(doc, script, command, nested):
+    problem = check_command(script, command, nested)
+    assert problem is None, f"{doc}: {problem}"
+
+
+def test_command_check_catches_mistakes():
+    assert check_command("config", "client", "add") is None
+    assert check_command("timesheet", "ledger", "show") is None
+    assert check_command("auth", "bitbucket", "set-token") is None
+    assert check_command("config", "clinet", None) is not None
+    assert check_command("config", "client", "ad") is not None
+    assert check_command("timesheet", "ledger", "shw") is not None
+    assert clean("add.") == "add" and clean("`show`") == "show" and clean("--run") is None and clean("DIR") is None
 
 
 def test_every_script_is_documented():
-    documented = {script for _, script, _ in commands_in_docs()}
+    documented = {script for _, script, _, _ in commands_in_docs()}
     scripts = {p.stem for p in SCRIPTS.glob("*.py")}
     assert scripts <= documented, f"undocumented scripts: {sorted(scripts - documented)}"
 

@@ -73,7 +73,7 @@ A `graph` mailbox is read as independent targets, so a missing consent for one d
 - `<name> teams`: Teams chats (when `teams` is true).
 - `<name> transcripts`: Teams meeting transcripts (when `transcripts` is true).
 
-A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403 from Graph names the consent that is missing (`Mail.Read and Calendars.Read`, `Chat.Read`, or `OnlineMeetings.Read and OnlineMeetingTranscript.Read.All`) and points here.
+A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403 from Graph names the consent that is missing (`Mail.Read and Calendars.Read`, `Chat.Read`, or `OnlineMeetings.Read and OnlineMeetingTranscript.Read.All`) and points to `references/admin-consent-request.md`.
 
 ### Signing in (`auth.py login <mailbox>`)
 

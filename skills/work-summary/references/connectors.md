@@ -49,7 +49,7 @@ python <skill-dir>/scripts/collect.py note --run <run> --source jira --client vi
 python <skill-dir>/scripts/collect.py note --run <run> --source jira --client flairstech --status skipped --reason "Atlassian connector not in this session"
 ```
 
-`--status` is `ok` or `skipped`; `--count` is the number of items written (`ok` only); `--reason` says why for `skipped`. For a source whose items have no client (the notetakers), record it for each client of the run, with the full count on the first and `--count 0` on the others, so the `Sources:` line adds up to the real total.
+`--status` is `ok` or `skipped`; `--count` is the number of items written (`ok` only); `--reason` says why for `skipped`. For a source whose items have no client (the notetakers), record it for each client of the run, with the full count on the first and `--count 0` on the others, so the `Sources:` line adds up to the real total. The same rule applies to Microsoft 365 items whose `client` is null.
 
 ## Microsoft 365 connector
 
@@ -101,7 +101,7 @@ python <skill-dir>/scripts/collect.py note --run <run> --source teams --client <
 
 **Teams chat.** `chat_message_search` with `query` `*`, `sender` set to the account's address, and the same dates. Only the owner's own messages are work. Page with `offset`. Each message becomes `kind` `chat`, `id` `m365-connector:chat:<message id>`, `title` `Teams <chat topic or "chat with ...">`, `detail` the message text on one line (never long), `people` the chat's members as bare addresses, `refs` the issue keys in the text, `thread` the chat id. Record its state with `--source teams`.
 
-Record the mail and calendar state with `--source m365-connector`, under the mailbox's client (or under each client of the run when `client` is null).
+Record the mail and calendar state with `--source m365-connector`, under the mailbox's client. When `client` is null, record it under each client of the run with the full count on the first client and `--count 0` on the others, as for the notetakers.
 
 ## Atlassian Jira
 
@@ -145,7 +145,7 @@ Call `list_meetings` with `include_summary` and `include_action_items` true, `cr
 
 Use the meeting's summary and action items as `detail`. Call `get_meeting_transcript` (with the meeting's `url`, three at most per query) only with `--deep`, or when a meeting has no summary.
 
-Mapping, shared by all notetakers: `id` `fathom:<recording_id>`, `source` `fathom`, `kind` `meeting`, `start` the meeting's start, `end` its start plus its length when the length is given (a notetaker meeting with no calendar event then counts its recording's length as hours; without a length, leave `end` null), `title` the meeting title, `detail` the summary then `Action items:` and one line each, `flags` `action_item` when action items for the owner exist, `link` the recording's URL, `people` the invitees' bare addresses, `refs` issue keys in the title. `client` is `null`: `assign.py` merges the recording into the matching calendar meeting and takes its client, or places it by domains and rules.
+Mapping, shared by all notetakers: `id` `fathom:<recording_id>`, `source` `fathom`, `kind` `meeting`, `start` the meeting's start, `end` its start plus its length when the length is given (a notetaker meeting with no calendar event then counts its recording's length as hours; without a length, leave `end` null), `title` the meeting title, `detail` the summary then `Action items:` and one line each, `flags` `action_item` when action items for the owner exist, `link` the recording's URL, `people` the invitees' bare addresses, `refs` issue keys in the title. `client` is `null`. Set `end` whenever you can: from the recording's length, or from the matching calendar event's end when the meeting has one. `assign.py` merges a recording into a matching calendar meeting and takes its client only when both items have a `start` and an `end`; an item with no `end` is never merged and keeps its own client, placed by rules and domains, else left in Unassigned.
 
 ## Fireflies, Otter, Granola, tl;dv, Read.ai, Zoom
 
@@ -153,4 +153,4 @@ Use whichever of these the session has. The tool names differ: look for the vend
 
 ## Merged duplicates
 
-One meeting can arrive as a calendar event, a notetaker recording, a Teams transcript, and a transcript file. `assign.py` merges `meeting` and `transcript` items whose times overlap by at least half of the shorter one and that share a title (ignoring case and punctuation) or an attendee. The calendar's times and client win, and the merged item lists its sources in `sources`. You do not merge them yourself.
+One meeting can arrive as a calendar event, a notetaker recording, a Teams transcript, and a transcript file. `assign.py` merges `meeting` and `transcript` items whose times overlap by at least half of the shorter one and that share a title (ignoring case and punctuation) or an attendee. Merging needs both a `start` and an `end` on each item: an item with no `end` is never merged, and keeps its own client (placed by rules and domains, else Unassigned). The calendar's times and client win, and the merged item lists its sources in `sources`. You do not merge items yourself; give each one an `end` when you can.

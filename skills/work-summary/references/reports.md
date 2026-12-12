@@ -97,7 +97,7 @@ Hours come from `timesheet.py estimate`, which reads `<run>/hours-items.jsonl` a
 - The day's total is rounded to `round_to_hours`, each row too, and the rounding difference goes to the largest row so the rows add up to the day. Rows that round to 0 are dropped. A day over `long_day_hours` is flagged `long day`.
 - Workdays with no activity get no row: such a day is leave, or work continued from the day before.
 - Never counted: received mail, Teams chats, Jira issues, pull requests, reviews, events ahead of now (`upcoming`), items that start after the run was created, and items with no client.
-- The `basis` says where the number came from: `meeting 45m`, `commits 10:05-12:40, estimated`, `Jira worklog 1h30m`, `emails 3x5m`.
+- The `basis` says where the number came from: `meeting 45m`, `commits 10:05–12:40, estimated`, `Jira worklog 1h30m`, `emails 3×5m`.
 
 The table has `#`, `date`, `client`, `task`, `proposed`, `final`, `basis`, and `flags`. A row marked `new` has activity that the ledger's confirmed row does not cover yet.
 

@@ -64,7 +64,7 @@ Plain words are read by you; the options exist as flags on the scripts.
 - **Report type:** `report` (default), `timesheet`, or `standup`.
 - **Period:** `today`, `yesterday`, `this week`, `last week`, `this month`, `last month`, or `--from YYYY-MM-DD --to YYYY-MM-DD` (inclusive). The default is this week, or the standup period for a standup.
 - **Who it is for:** `for <audience>` (that audience's clients, each at its detail level), `for <client>` or `--client <client>` (that client alone, at full detail), or `--combined` (every client plus Unassigned, for the owner only). With none given: the only client when just one is configured; otherwise ask, listing the audiences (`config.py audience list`), the clients (`config.py client list`), and the combined view.
-- **Output:** chat by default. A file only when the owner names one: a path such as `D:\out\ts.xlsx`, or a bare type (`md`, `xlsx`, `csv`). `into <target>` picks a saved layout (`config.py target list`). `--append` and `--overwrite` take the exact path of an existing file.
+- **Output:** chat by default. A file only when the owner names one: a path such as `D:\out\ts.xlsx`, or a bare type (`md`, `xlsx`, `csv`). `into <target>` picks a saved layout (`config.py target list`). `--append` takes the exact path of an existing file; `--overwrite` takes the exact path of a file to replace (it also creates one that is missing).
 - **Other options:** `--deep` reads full meeting transcripts; `--language <name>` writes the report in that language (default English; names, issue keys, and quotes stay as written).
 
 ## Workflow
@@ -91,7 +91,7 @@ python <skill-dir>/scripts/collect.py run --period last-week --clients vigilix,f
 - Use `--period standup --upcoming-days 0` for a standup (since each client's last workday; "Today" sees the calendar to the end of today). Use `--upcoming-days 5` for a report ("Next steps" sees the next five workdays). Calendar events ahead carry the `upcoming` flag and never count hours.
 - `--deep` lets readers do fuller reads (full Teams transcripts, full transcript files). `--sources git,graph` limits the sources. `--run DIR` picks the run folder.
 
-It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git vigilix portal 12 items`, or `skipped graph vigilix vigilix-mail - not signed in; run auth.py login vigilix-mail`. A skipped source is never an error: the run goes on, and the answer names it. A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below.
+It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git vigilix portal 12 items`, or `skipped graph vigilix vigilix-graph - not signed in; run auth.py login vigilix-graph`. A skipped source is never an error: the run goes on, and the answer names it. A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below.
 
 ### 4  Read the connectors
 
@@ -136,10 +136,10 @@ python <skill-dir>/scripts/render.py chat --run <run> --report <run>/report.json
 Show its output as the answer: the `Sources:` line first (it names every skipped source), then the report. When the owner named a file:
 
 ```bash
-python <skill-dir>/scripts/render.py file --run <run> --report <run>/report.json --out D:\out\ts.xlsx
+python <skill-dir>/scripts/render.py file --run <run> --report <run>/report.json --out "D:\out\ts.xlsx"
 ```
 
-Add `--append` or `--overwrite` (the path is used exactly, no timestamp), and `--target <name>` for a saved layout. Relay the `OK: wrote <path>` line and any `WARNING:` line (an `.xlsx` that holds charts, images, pivot tables, or tables). Without `--append` or `--overwrite`, a path gets a timestamp prefix and an existing file is never touched.
+Add `--append` (the file must exist) or `--overwrite` (the file is replaced, or created when missing); the path is used exactly, with no timestamp. Add `--target <name>` for a saved layout. Quote Windows paths in shell commands (`"D:\out\ts.xlsx"`): an unquoted backslash is dropped by bash. Relay the `OK: wrote <path>` line and any `WARNING:` line (an `.xlsx` that holds charts, images, pivot tables, or tables). Without `--append` or `--overwrite`, a path gets a timestamp prefix and an existing file is never touched.
 
 ### 8  Unassigned, then clean up
 
@@ -162,7 +162,7 @@ python <skill-dir>/scripts/collect.py cleanup --run <run>
 `auth.py login <mailbox>` opens a browser window that the owner must finish. Ask first, and tell the owner to complete the sign-in there before you run it; never run it unattended.
 
 ```bash
-python <skill-dir>/scripts/auth.py login vigilix-mail
+python <skill-dir>/scripts/auth.py login vigilix-graph
 python <skill-dir>/scripts/auth.py status
 ```
 

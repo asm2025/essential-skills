@@ -2,7 +2,7 @@
 
 The config is one JSON file. Its place, first match wins: `$WORK_SUMMARY_CONFIG`, then `$WORK_SUMMARY_HOME/config.json`, then `~/.work-summary/config.json` (`%USERPROFILE%\.work-summary\config.json` on Windows). `WORK_SUMMARY_HOME` also moves the `ledger/` and `tokens/` folders. `config.py path` prints the file in use. No secret is ever stored in it: Bitbucket tokens live in the OS keychain and Graph tokens in an encrypted cache under `tokens/`.
 
-Every write is validated before it is saved: an invalid change exits `1`, lists each problem, and leaves the file as it was. Missing fields are filled with the defaults below when the file is read.
+Every write is validated before it is saved: a change that fails validation exits `1`, lists each problem, and leaves the file as it was. A `--set` value of the wrong type for its field (`--set teams=1`, where a bool is needed) is a usage error and exits `2`. Missing fields are filled with the defaults below when the file is read.
 
 ## How `config.py` is called
 
@@ -92,6 +92,7 @@ Key `name`, unique across all clients. It appears in item ids and in `auth.py lo
 ```bash
 python <skill-dir>/scripts/config.py mailbox add vigilix-mail --client vigilix --set address=ahmed.assem@vigilix.com --set backend=outlook-desktop --set 'folders=["Sent Items","Inbox","Inbox/*"]'
 python <skill-dir>/scripts/config.py mailbox folders vigilix-mail
+python <skill-dir>/scripts/config.py mailbox add vigilix-graph --client vigilix --set address=ahmed.assem@vigilix.com --set backend=graph --set transcripts=true
 python <skill-dir>/scripts/config.py mailbox update vigilix-mail --client vigilix --set 'folders=Sent Items,Inbox,Inbox/*,Clients/Vigilix'
 ```
 
