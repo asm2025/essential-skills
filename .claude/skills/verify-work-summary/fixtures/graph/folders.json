@@ -1,0 +1,35 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('me')/mailFolders",
+  "value": [
+    {
+      "id": "inbox-id",
+      "displayName": "Inbox",
+      "parentFolderId": "root-id",
+      "childFolderCount": 1,
+      "childFolders": [
+        {
+          "id": "clients-id",
+          "displayName": "Clients",
+          "parentFolderId": "inbox-id",
+          "childFolderCount": 1,
+          "childFolders": [
+            {
+              "id": "vigilix-id",
+              "displayName": "Vigilix",
+              "parentFolderId": "clients-id",
+              "childFolderCount": 0,
+              "childFolders": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sent-id",
+      "displayName": "Sent Items",
+      "parentFolderId": "root-id",
+      "childFolderCount": 0,
+      "childFolders": []
+    }
+  ]
+}

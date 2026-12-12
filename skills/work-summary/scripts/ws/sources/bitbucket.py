@@ -12,7 +12,7 @@ from ws.items import Item, extract_refs, in_period
 from ws.keychain import KeychainUnavailable, get_secret, secret_name
 from ws.period import Period
 from ws.remotes import origin_url, parse_remote
-from ws.sources.base import RunContext, TargetIterator, TargetUnavailable
+from ws.sources.base import RunContext, SourceState, TargetIterator, TargetUnavailable
 from ws.sources.text import comment_detail
 from ws.times import iso, to_utc_z
 
@@ -21,6 +21,7 @@ API = "https://api.bitbucket.org/2.0/"
 TIMEOUT_SECONDS = 30
 PAGE_LENGTH = 50
 STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]
+_NO_TOKEN = "no Bitbucket token for {workspace}; run auth.py bitbucket set-token {workspace}"
 
 
 def configured(client_cfg: dict) -> bool:
@@ -190,13 +191,30 @@ def _job(repo, workspace, slug, client, email, period, state: dict) -> list[Item
         except KeychainUnavailable as exc:
             raise TargetUnavailable(repo, str(exc)) from exc
         if not token:
-            raise TargetUnavailable(
-                repo, f"no Bitbucket token for {workspace}; run auth.py bitbucket set-token {workspace}"
-            )
+            raise TargetUnavailable(repo, _NO_TOKEN.format(workspace=workspace))
         session = make_session(email, token)
         state[workspace] = (session, _account_id(session, workspace, repo))
     session, me = state[workspace]
     return read_repo(repo, workspace, slug, client, session, me, period)
+
+
+def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
+    """Ready for each configured workspace that has a token in the keychain. Nothing is sent."""
+    states = []
+    for entry in client_cfg.get("bitbucket") or []:
+        workspace = entry["workspace"]
+        try:
+            token = get_secret(secret_name("bitbucket", workspace))
+        except KeychainUnavailable as exc:
+            states.append(SourceState("bitbucket", client, workspace, "skipped", 0, str(exc)))
+            continue
+        if token:
+            states.append(SourceState("bitbucket", client, workspace, "ok"))
+        else:
+            states.append(SourceState(
+                "bitbucket", client, workspace, "skipped", 0, _NO_TOKEN.format(workspace=workspace)
+            ))
+    return states
 
 
 def collect_bitbucket(

@@ -12,6 +12,7 @@ from ws.items import Item, bare_address, extract_refs, in_period
 from ws.period import Period
 from ws.sources.base import (
     RunContext,
+    SourceState,
     SourceUnavailable,
     TargetIterator,
     TargetUnavailable,
@@ -94,6 +95,46 @@ def _git_error(stderr: str) -> str:
     lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
     text = lines[0] if lines else "git failed"
     return text[len("fatal: "):] if text.startswith("fatal: ") else text
+
+
+def _repo_problem(path: str) -> str | None:
+    """Why the folder is not a usable repo (the reasons `read_repo` gives), or None when it is one."""
+    folder = Path(path).expanduser()
+    if not folder.is_dir():
+        return f"path not found: {folder}"
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(folder.resolve().parent))
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(folder), "rev-parse", "--git-dir"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, env=env, timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return f"git timed out after {GIT_TIMEOUT_SECONDS}s"
+    except OSError as exc:
+        return f"cannot run git: {exc}"
+    if result.returncode == 0:
+        return None
+    if "not a git repository" in result.stderr:
+        return "not a git repo"
+    return _git_error(result.stderr)
+
+
+def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
+    """Ready when git is installed, author emails are set, and each repo path is a repo."""
+    def skipped(target: str, reason: str) -> SourceState:
+        return SourceState("git", client, target, "skipped", 0, reason)
+
+    if shutil.which("git") is None:
+        return [skipped("", "git is not installed")]
+    if not _author_set(client_cfg):
+        return [skipped("", "no author emails configured")]
+    states = []
+    for repo in client_cfg.get("repos") or []:
+        problem = _repo_problem(repo["path"])
+        states.append(
+            SourceState("git", client, repo["name"], "ok") if problem is None else skipped(repo["name"], problem)
+        )
+    return states
 
 
 def read_repo(

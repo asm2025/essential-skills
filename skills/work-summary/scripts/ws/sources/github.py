@@ -16,6 +16,7 @@ from ws.period import Period
 from ws.remotes import origin_url, parse_remote
 from ws.sources.base import (
     RunContext,
+    SourceState,
     SourceUnavailable,
     TargetIterator,
     TargetUnavailable,
@@ -232,6 +233,20 @@ def read_repo(repo: str, slug: str, client: str, login: str, period: Period, gh=
     except GhError as exc:
         raise TargetUnavailable(repo, str(exc)) from exc
     return sorted(items.values(), key=lambda i: (i.start, i.id))
+
+
+def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
+    """Ready when the client has a GitHub origin, `gh` is installed, and `gh auth status` passes."""
+    repos = github_repos(client_cfg)
+    if not repos:
+        return [SourceState("github", client, "", "skipped", 0, "no GitHub origin")]
+    if shutil.which("gh") is None:
+        return [SourceState("github", client, "", "skipped", 0, "gh not installed")]
+    try:
+        run_gh(["auth", "status"])
+    except GhError:
+        return [SourceState("github", client, "", "skipped", 0, "gh not signed in")]
+    return [SourceState("github", client, repo, "ok") for repo, _ in repos]
 
 
 def collect_github(

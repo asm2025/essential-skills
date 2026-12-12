@@ -43,6 +43,7 @@ from ws.sources.base import (  # noqa: E402
     SourceState,
     SourceUnavailable,
     TargetUnavailable,
+    state_line,
 )
 
 RUN_FILE = "run.json"
@@ -100,17 +101,6 @@ def split_names(text: str | None, known, what: str) -> list[str]:
     if unknown:
         raise UsageError(f"unknown {what[:-1]} {', '.join(map(repr, unknown))} (one of {', '.join(known)})")
     return list(dict.fromkeys(names))
-
-
-def state_line(state: SourceState) -> str:
-    parts = [state.status, state.source, state.client]
-    if state.target:
-        parts.append(state.target)
-    if state.status == "ok":
-        parts.append(f"{state.count} items")
-    else:
-        parts.append(f"- {state.reason}")
-    return " ".join(parts)
 
 
 def run_reader(reader, source: str, cfg: dict, client: str, client_cfg: dict, period, ctx: RunContext):

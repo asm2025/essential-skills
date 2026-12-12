@@ -25,6 +25,7 @@ from ws.mail import (
 from ws.period import Period, client_tz
 from ws.sources.base import (
     RunContext,
+    SourceState,
     SourceUnavailable,
     TargetIterator,
     TargetUnavailable,
@@ -452,6 +453,43 @@ def _local_zone() -> tzinfo:
         return client_tz({})
     except Exception as exc:  # noqa: BLE001
         raise SourceUnavailable(f"cannot determine the machine time zone: {exc}") from exc
+
+
+def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
+    """Ready for each mailbox whose account is in the running (or started) classic Outlook profile.
+
+    Checks the platform, `pywin32`, and the Outlook dispatch, then the account; reads no mail.
+    """
+    try:
+        namespace = _open_namespace()
+    except SourceUnavailable as exc:
+        return [SourceState(BACKEND, client, "", "skipped", 0, exc.reason)]
+    states = []
+    for mailbox in _mailboxes(client_cfg):
+        try:
+            account = _find_account(namespace, mailbox["address"])
+        except _com_errors() as exc:
+            states.append(SourceState(BACKEND, client, mailbox["name"], "skipped", 0, f"Outlook error: {exc}"))
+            continue
+        if account is None:
+            states.append(SourceState(
+                BACKEND, client, mailbox["name"], "skipped", 0, f"account {mailbox['address']} not in Outlook"
+            ))
+        else:
+            states.append(SourceState(BACKEND, client, mailbox["name"], "ok"))
+    return states
+
+
+def mailbox_folder_paths(address: str) -> list[str]:
+    """The folder paths of the account in the running Outlook, for `config.py mailbox folders`.
+
+    Raises SourceUnavailable (no Outlook) or TargetUnavailable (no such account, or an Outlook error).
+    """
+    namespace = _open_namespace()
+    try:
+        return folder_paths(namespace, address)
+    except _com_errors() as exc:
+        raise TargetUnavailable(address, f"Outlook error: {exc}") from exc
 
 
 def collect_outlook_desktop(

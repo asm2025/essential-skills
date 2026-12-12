@@ -30,7 +30,7 @@ from ws.mail import (
     select_mail,
 )
 from ws.period import Period
-from ws.sources.base import RunContext, TargetIterator, TargetUnavailable
+from ws.sources.base import RunContext, SourceState, TargetIterator, TargetUnavailable
 from ws.sources.text import one_line
 from ws.times import parse_source_time, to_utc_z
 from ws.transcript_text import last_cue_end, vtt_to_text
@@ -585,6 +585,24 @@ class _Mailbox:
             )
         except GraphError as exc:
             raise _fail(label, exc, "OnlineMeetings.Read and OnlineMeetingTranscript.Read.All") from exc
+
+
+def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
+    """Ready for each mailbox with a cached sign-in. The cache is read; no token is requested."""
+    allow_plaintext = graph_auth.plaintext_allowed(cfg)
+    states = []
+    for mailbox in graph_auth.client_graph_mailboxes(client_cfg):
+        name = mailbox["name"]
+        try:
+            signed_in = graph_auth.is_signed_in(mailbox, allow_plaintext)
+        except (RuntimeFailure, OSError, ValueError) as exc:
+            states.append(SourceState(BACKEND, client, name, "skipped", 0, f"sign-in check failed: {exc}"))
+            continue
+        if signed_in:
+            states.append(SourceState(BACKEND, client, name, "ok"))
+        else:
+            states.append(SourceState(BACKEND, client, name, "skipped", 0, f"not signed in; run auth.py login {name}"))
+    return states
 
 
 def collect_graph(

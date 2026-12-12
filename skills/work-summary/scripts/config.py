@@ -2,7 +2,7 @@
 """
 config.py - manage the work-summary config (clients, repos, mailboxes, audiences, targets, rules).
 
-    config.py init | show | path
+    config.py init | show | path | check
     config.py me set --set name=Ahmed
     config.py settings set --set hours.email_minutes=10 [--set default_client=vigilix]
     config.py <entity> add KEY [--client C] [--set field=value ...] [--before RULE]
@@ -10,12 +10,20 @@ config.py - manage the work-summary config (clients, repos, mailboxes, audiences
     config.py <entity> show KEY [--client C]
     config.py <entity> update KEY [--client C] --set field=value ...
     config.py <entity> remove KEY [--client C]
+    config.py mailbox folders NAME
 
 Entities: client, repo, author-email, domain, mailbox, jira, bitbucket, transcript-folder
 (all but client are scoped: give --client), audience, target, rule.
 
 A --set value is JSON when it parses (true, 10, null, [..], {..}), otherwise a string; a list
 field also accepts a,b. Every write is validated first; an invalid config is not saved.
+check tests every local source for every client without reading data or signing in, and prints
+one line per target in collect.py's format (`ok` means ready), then
+`N ready, M skipped, K not configured`. A source with nothing configured for a client is one
+`skipped <source> <client> - not configured` line, counted in K, and is not probed.
+
+mailbox folders NAME lists a mailbox's folder paths, one per line (outlook-desktop: the running
+Outlook; graph: the cached sign-in), to choose the `folders` entries from.
 Exit: 0 success, 1 runtime error (missing config, invalid change), 2 usage error.
 """
 
@@ -27,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
-from ws.cli import ArgParser, UsageError, run_main  # noqa: E402
+from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.config import ConfigError  # noqa: E402
 from ws.paths import config_path  # noqa: E402
 
@@ -40,13 +48,14 @@ def build_parser() -> ArgParser:
     sub.add_parser("init", help="create the config file")
     sub.add_parser("show", help="print the whole config")
     sub.add_parser("path", help="print the config file path")
+    sub.add_parser("check", help="test every local source for every client")
     for name, help_text in (("me", "the owner's details"), ("settings", "global settings")):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("action", choices=["set"])
         p.add_argument("--set", dest="sets", action="append", default=[], metavar="field=value")
     for entity in wsconfig.ENTITIES:
         p = sub.add_parser(entity, help=f"manage {entity} entries")
-        p.add_argument("action", choices=ACTIONS)
+        p.add_argument("action", choices=ACTIONS + (["folders"] if entity == "mailbox" else []))
         p.add_argument("key", nargs="?", metavar="KEY")
         p.add_argument("--client", help="the client this entry belongs to (scoped entities)")
         p.add_argument("--set", dest="sets", action="append", default=[], metavar="field=value")
@@ -88,7 +97,71 @@ def cmd_me_settings(a) -> int:
     return 0
 
 
+def cmd_check() -> int:
+    from ws.sources import CONFIGURED, ORDER, PROBES
+    from ws.sources.base import SourceState, state_line
+
+    cfg = wsconfig.load_config()
+    ready = skipped = not_configured = 0
+    for source in ORDER:
+        for name, client_cfg in cfg["clients"].items():
+            if not CONFIGURED[source](client_cfg):
+                states = [SourceState(source, name, "", "skipped", 0, "not configured")]
+                not_configured += 1
+            else:
+                states = PROBES[source](cfg, name, client_cfg)
+                ready += sum(1 for s in states if s.status == "ok")
+                skipped += sum(1 for s in states if s.status != "ok")
+            for state in states:
+                print(state_line(state))
+    print(f"{ready} ready, {skipped} skipped, {not_configured} not configured")
+    return 0
+
+
+def cmd_mailbox_folders(a) -> int:
+    from ws import graph_auth
+    from ws.graph_client import GraphError
+    from ws.sources import graph as graph_source
+    from ws.sources import outlook_com
+    from ws.sources.base import SourceUnavailable, TargetUnavailable
+
+    if a.client:
+        raise UsageError("mailbox folders: mailbox names are unique; drop --client")
+    if a.sets or a.before:
+        raise UsageError("mailbox folders takes only NAME")
+    if not a.key:
+        raise UsageError("mailbox folders: NAME is required")
+    cfg = wsconfig.load_config()
+    mailboxes = [mb for entry in cfg["clients"].values() for mb in entry.get("mailboxes") or []]
+    mailbox = next((mb for mb in mailboxes if mb.get("name") == a.key), None)
+    if mailbox is None:
+        names = ", ".join(mb["name"] for mb in mailboxes) or "none configured"
+        raise UsageError(f"no mailbox named {a.key!r} (mailboxes: {names})")
+    backend = mailbox.get("backend")
+    try:
+        if backend == "outlook-desktop":
+            paths = outlook_com.mailbox_folder_paths(mailbox["address"])
+        elif backend == "graph":
+            client = graph_source.signed_in_client(mailbox, graph_auth.plaintext_allowed(cfg))
+            paths = graph_source.folder_paths(client)
+        elif backend == "m365-connector":
+            raise RuntimeFailure("list folders through the connector")
+        else:
+            raise RuntimeFailure(f"cannot list the folders of a {backend!r} mailbox")
+    except SourceUnavailable as exc:
+        raise RuntimeFailure(exc.reason) from exc
+    except TargetUnavailable as exc:
+        raise RuntimeFailure(exc.reason) from exc
+    except GraphError as exc:
+        raise RuntimeFailure(str(exc)) from exc
+    for path in paths:
+        print(path)
+    return 0
+
+
 def cmd_entity(a) -> int:
+    if a.action == "folders":
+        return cmd_mailbox_folders(a)
     spec = wsconfig.ENTITIES[a.group]
     if spec.scope == "top" and a.client:
         raise UsageError(f"{spec.name} is not scoped to a client; drop --client")
@@ -139,6 +212,8 @@ def main(argv) -> int:
     if a.group == "show":
         dump(wsconfig.load_config())
         return 0
+    if a.group == "check":
+        return cmd_check()
     if a.group in ("me", "settings"):
         return cmd_me_settings(a)
     return cmd_entity(a)

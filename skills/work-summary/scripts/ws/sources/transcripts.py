@@ -19,7 +19,7 @@ from pathlib import Path
 
 from ws.items import Item, bare_address, extract_refs, in_period
 from ws.period import Period, client_tz
-from ws.sources.base import RunContext, TargetIterator, TargetUnavailable
+from ws.sources.base import RunContext, SourceState, TargetIterator, TargetUnavailable
 from ws.transcript_text import last_cue_end, srt_to_text, vtt_to_text
 
 SUPPORTED = (".txt", ".md", ".vtt", ".srt", ".docx")
@@ -255,6 +255,17 @@ def _job(client: str, folder: str, period: Period, local_tz: tzinfo, deep: bool)
             file=sys.stderr,
         )
     return result.items
+
+
+def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
+    """Ready for each configured folder that exists. No file is read."""
+    return [
+        SourceState("transcripts", client, folder, "ok")
+        if Path(folder).expanduser().is_dir()
+        else SourceState("transcripts", client, folder, "skipped", 0, "folder not found")
+        for folder in client_cfg.get("transcript_folders") or []
+        if isinstance(folder, str) and folder.strip()
+    ]
 
 
 def collect_transcripts(

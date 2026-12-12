@@ -63,6 +63,22 @@ class RunContext:
 
 Reader = Callable[[dict, str, dict, Period, RunContext], Iterable[tuple[str, list[Item]]]]
 
+# `probe(cfg, client, client_cfg)`: what `config.py check` runs for a configured source. One state per
+# target (count 0), reading no data and signing in nowhere; `ok` means ready.
+Probe = Callable[[dict, str, dict], list[SourceState]]
+
+
+def state_line(state: SourceState) -> str:
+    """`<status> <source> <client> [<target>] <count> items | - <reason>`, as collect and check print it."""
+    parts = [state.status, state.source, state.client]
+    if state.target:
+        parts.append(state.target)
+    if state.status == "ok":
+        parts.append(f"{state.count} items")
+    else:
+        parts.append(f"- {state.reason}")
+    return " ".join(parts)
+
 
 class TargetIterator:
     """Runs one job per target. A job that raises TargetUnavailable does not end the iteration."""
