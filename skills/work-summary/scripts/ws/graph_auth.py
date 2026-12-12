@@ -13,6 +13,7 @@ secret, or refresh token is ever printed or written anywhere but the msal cache.
 import os
 import re
 import sys
+import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
@@ -20,12 +21,28 @@ from ws.cli import RuntimeFailure
 from ws.paths import tokens_dir
 
 DEFAULT_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
+BACKEND = "graph"
 CONSENT_HELP = "see references/admin-consent-request.md"
 _ACCOUNT = "Account"  # msal's TokenCache.CredentialType.ACCOUNT
 
 
 class GraphAuthError(RuntimeFailure):
     """Sign-in or the token cache failed."""
+
+
+def plaintext_allowed(cfg: dict) -> bool:
+    """The `allow_plaintext_token_cache` setting of a config."""
+    return bool((cfg.get("settings") or {}).get("allow_plaintext_token_cache"))
+
+
+def client_graph_mailboxes(client_cfg: dict) -> list[dict]:
+    """The client's mailboxes read through Graph."""
+    return [mb for mb in client_cfg.get("mailboxes") or [] if mb.get("backend") == BACKEND]
+
+
+def graph_mailboxes(cfg: dict) -> list[dict]:
+    """Every Graph mailbox of a config, across its clients."""
+    return [mb for client in (cfg.get("clients") or {}).values() for mb in client_graph_mailboxes(client)]
 
 
 def scopes_for(mailbox: dict) -> list[str]:
@@ -162,6 +179,18 @@ def classify_auth_error(result: dict, tenant: str | None = None) -> str:
     return first or str(result.get("error") or "sign-in failed")
 
 
+def _no_browser_errors() -> tuple[type[BaseException], ...]:
+    """The errors that mean no browser can be used: it cannot be started, or the owner never came."""
+    errors: list[type[BaseException]] = [ImportError, webbrowser.Error, OSError]
+    try:
+        from msal.oauth2cli.oauth2 import BrowserInteractionTimeoutError
+
+        errors.append(BrowserInteractionTimeoutError)
+    except ImportError:
+        pass
+    return tuple(errors)
+
+
 def _tenant(mailbox: dict) -> str:
     return mailbox["address"].rpartition("@")[2].strip().lower()
 
@@ -192,14 +221,20 @@ def login(
     """
     app, kind = build_app(mailbox, allow_plaintext)
     scopes = scopes_for(mailbox)
+    if kind == "none":
+        announce(
+            "Warning: no token cache is available, so this sign-in will not persist past this command. "
+            "Set settings.allow_plaintext_token_cache to true, or install an OS keyring "
+            "(Credential Manager, Keychain, libsecret)."
+        )
     if device_code:
         result = _device_flow(app, mailbox, announce)
     else:
         announce(f"Finish the sign-in for {mailbox['address']} in the browser window that opens.")
         try:
             result = app.acquire_token_interactive(scopes, login_hint=mailbox["address"])
-        except Exception:  # noqa: BLE001 - no browser available (a server, a container, ssh)
-            announce("No browser could be opened; falling back to the device code flow.")
+        except _no_browser_errors() as exc:  # a server, a container, ssh: no browser to open
+            announce(f"No browser could be used ({type(exc).__name__}); falling back to the device code flow.")
             result = _device_flow(app, mailbox, announce)
     if not isinstance(result, dict) or "access_token" not in result:
         raise GraphAuthError(classify_auth_error(result or {}, _tenant(mailbox)))

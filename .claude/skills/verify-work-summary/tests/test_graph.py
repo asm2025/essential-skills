@@ -9,14 +9,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from ws import graph_auth
+from ws import graph_auth, graph_client
 from ws.items import item_from_dict
 from ws.period import resolve_period
 from ws.sources import CONFIGURED, READERS, graph
 from ws.sources.base import RunContext, TargetUnavailable
+from ws.graph_client import GraphClient, GraphError
 from ws.sources.graph import (
-    GraphClient,
-    GraphError,
     graph_chat_message_to_item,
     graph_event_to_record,
     graph_message_to_record,
@@ -200,7 +199,7 @@ def test_last_cue_end():
 def test_pure_modules_do_not_import_msal():
     code = (
         f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); "
-        "import ws.transcript_text, ws.sources.graph, ws.sources; "
+        "import ws.transcript_text, ws.graph_client, ws.graph_auth, ws.sources.graph, ws.sources; "
         "bad = [m for m in ('msal', 'msal_extensions', 'requests') if m in sys.modules]; "
         "sys.exit(1 if bad else 0)"
     )
@@ -235,17 +234,17 @@ class FakeSession:
 
 def test_paging():
     session = FakeSession(
-        Response({"value": [{"id": 1}, {"id": 2}], "@odata.nextLink": f"{graph.BASE}/me/messages?$skiptoken=abc"}),
+        Response({"value": [{"id": 1}, {"id": 2}], "@odata.nextLink": f"{graph_client.BASE}/me/messages?$skiptoken=abc"}),
         Response({"value": [{"id": 3}]}),
     )
     client = GraphClient("tok", session)
     assert [e["id"] for e in client.pages("/me/messages", {"$top": 2})] == [1, 2, 3]
-    assert [c["url"] for c in session.calls] == [f"{graph.BASE}/me/messages", f"{graph.BASE}/me/messages?$skiptoken=abc"]
+    assert [c["url"] for c in session.calls] == [f"{graph_client.BASE}/me/messages", f"{graph_client.BASE}/me/messages?$skiptoken=abc"]
     assert session.calls[0]["params"] == {"$top": 2} and session.calls[1]["params"] is None  # the link carries its query
     for call in session.calls:
-        assert call["headers"]["Prefer"] == 'outlook.timezone="UTC"'
+        assert call["headers"]["Prefer"] == 'outlook.timezone="UTC", IdType="ImmutableId"'  # ids survive folder moves
         assert call["headers"]["Authorization"] == "Bearer tok"
-        assert call["timeout"] == graph.TIMEOUT_SECONDS
+        assert call["timeout"] == graph_client.TIMEOUT_SECONDS
 
 
 def test_paging_never_follows_a_link_off_graph():
@@ -275,11 +274,11 @@ def test_http_errors(status, fragment):
 
 def test_throttling_is_retried(monkeypatch):
     waits = []
-    monkeypatch.setattr(graph.time, "sleep", waits.append)
+    monkeypatch.setattr(graph_client.time, "sleep", waits.append)
     session = FakeSession(Response(None, 429, headers={"Retry-After": "3"}), Response(None, 503), Response({"value": [{"id": 1}]}))
     assert list(GraphClient("tok", session).pages("/me/chats")) == [{"id": 1}]
     assert waits == [3.0, 4.0]
-    exhausted = FakeSession(*[Response(None, 429) for _ in range(graph.MAX_ATTEMPTS)])
+    exhausted = FakeSession(*[Response(None, 429) for _ in range(graph_client.MAX_ATTEMPTS)])
     with pytest.raises(GraphError) as info:
         GraphClient("tok", exhausted).get("/me")
     assert info.value.status == 429
@@ -297,6 +296,12 @@ def test_network_failure_hides_the_cause(monkeypatch):
 
 # --- a fake Graph for the reader --------------------------------------------------------------
 
+# The series' transcripts: two inside the period, one from an earlier occurrence.
+TRANSCRIPTS = [
+    {"id": "TR-1", "createdDateTime": "2026-12-08T14:02:11.1234567Z"},
+    {"id": "TR-2", "createdDateTime": "2026-12-09T14:01:00Z"},
+    {"id": "TR-old", "createdDateTime": "2026-11-24T14:00:00Z"},
+]
 TREE = {  # folder id -> (display name, parent id)
     "inbox-id": ("Inbox", None), "sent-id": ("Sent Items", None), "archive-id": ("Archive", None),
     "clients-id": ("Clients", "inbox-id"), "vigilix-id": ("Vigilix", "clients-id"),
@@ -360,7 +365,7 @@ class FakeGraph:
             if params["$filter"] == f"JoinWebUrl eq '{JOIN}'":
                 yield {"id": "MEETING-1"}
         elif url == "/me/onlineMeetings/MEETING-1/transcripts":
-            yield {"id": "TR-1"}
+            yield from TRANSCRIPTS
         else:
             raise AssertionError(f"unexpected pages {url}")
 
@@ -442,7 +447,7 @@ def test_reads_mail_and_calendar(fake_graph):
         "graph:ahmed:AAMk-in-1",  # received, in a conversation I wrote in
         "graph:ahmed:AAMk-in-2",  # received, high importance and flagged
         "graph:ahmed:AAMk-vig-1",  # from Inbox/Clients/Vigilix, high importance
-        "graph:ahmed:EV-standup", "graph:ahmed:EV-mine",  # meetings that count
+        "graph:ahmed:EV-standup", "graph:ahmed:EV-standup-2", "graph:ahmed:EV-mine",  # meetings that count
         "graph:ahmed:EV-next",  # upcoming
     }
     assert all(i.source == "graph" and i.client == "vigilix" for i in items)
@@ -566,36 +571,71 @@ def test_teams_finds_me_from_the_members_when_me_is_denied(fake_graph, monkeypat
 
 def test_transcripts_target(fake_graph):
     items = dict(read(client_cfg(transcripts=True)))["ahmed transcripts"]
-    assert len(items) == 1
-    item = items[0]
-    assert item.id == "graph:ahmed:transcript:TR-1"
-    assert (item.kind, item.source, item.title) == ("transcript", "graph", "Daily standup")
-    assert item.start == "2026-12-08T14:00:00+00:00" and item.end == "2026-12-08T14:30:00+00:00"  # the event's times
-    assert item.detail.startswith("Sara Lee: Welcome everyone")
-    assert item.people == ["sara@vigilix.com", "ahmed.assem@vigilix.com"]
-    item_from_dict(asdict(item))
-    fetched = [(u, p) for u, p in fake_graph.instances[0].calls if u.endswith("/content")]
-    assert fetched == [("/me/onlineMeetings/MEETING-1/transcripts/TR-1/content", {"$format": "text/vtt"})]
+    assert [i.id for i in items] == ["graph:ahmed:transcript:TR-1", "graph:ahmed:transcript:TR-2"]  # TR-old is outside the period
+    first, second = items
+    assert (first.kind, first.source, first.title) == ("transcript", "graph", "Daily standup")
+    assert first.start == "2026-12-08T14:02:11.123456+00:00"  # dated from the transcript, not the first occurrence
+    assert first.end == "2026-12-08T14:30:00+00:00"  # the matching occurrence's end
+    assert second.start == "2026-12-09T14:01:00+00:00" and second.end == "2026-12-09T14:30:00+00:00"
+    assert first.detail.startswith("Sara Lee: Welcome everyone")
+    assert first.people == ["sara@vigilix.com", "ahmed.assem@vigilix.com"]
+    for item in items:
+        item_from_dict(asdict(item))
+    calls = fake_graph.instances[0].calls
+    assert len([1 for u, _ in calls if u == "/me/onlineMeetings"]) == 1  # two occurrences, one lookup
+    assert len([1 for u, _ in calls if u == "/me/onlineMeetings/MEETING-1/transcripts"]) == 1
+    fetched = [(u, p) for u, p in calls if u.endswith("/content")]
+    assert fetched == [
+        ("/me/onlineMeetings/MEETING-1/transcripts/TR-1/content", {"$format": "text/vtt"}),
+        ("/me/onlineMeetings/MEETING-1/transcripts/TR-2/content", {"$format": "text/vtt"}),
+    ]
 
 
 def test_transcript_lookup_uses_join_url(fake_graph):
     client = FakeGraph("t")
     events = [graph_event_to_record(e) for e in EVENTS]
-    items = graph._transcript_items(client, events, "vigilix", "ahmed", False)
+    items = graph._transcript_items(client, events, "vigilix", "ahmed", False, PERIOD)
     lookups = [p["$filter"] for u, p in client.calls if u == "/me/onlineMeetings"]
-    assert lookups == [f"JoinWebUrl eq '{JOIN}'"]  # only the event with a join URL is looked up
-    assert [i.id for i in items] == ["graph:ahmed:transcript:TR-1"]
+    assert lookups == [f"JoinWebUrl eq '{JOIN}'"]  # only events with a join URL, once per URL
+    assert [i.id for i in items] == ["graph:ahmed:transcript:TR-1", "graph:ahmed:transcript:TR-2"]
     no_url = [graph_event_to_record(by_id(EVENTS, "EV-mine"))]
     client = FakeGraph("t")
-    assert graph._transcript_items(client, no_url, "vigilix", "ahmed", False) == []
+    assert graph._transcript_items(client, no_url, "vigilix", "ahmed", False, PERIOD) == []
     assert client.calls == []
+
+
+def test_a_series_with_the_same_transcript_twice_gives_one_item(fake_graph, monkeypatch):
+    monkeypatch.setattr(FakeGraph, "pages", _with_transcripts(FakeGraph.pages, TRANSCRIPTS[:2] + TRANSCRIPTS[:1]))
+    events = [graph_event_to_record(e) for e in EVENTS]
+    items = graph._transcript_items(FakeGraph("t"), events, "vigilix", "ahmed", False, PERIOD)
+    assert [i.id for i in items] == ["graph:ahmed:transcript:TR-1", "graph:ahmed:transcript:TR-2"]
+
+
+def _with_transcripts(original, transcripts):
+    def pages(self, url, params=None):
+        if url == "/me/onlineMeetings/MEETING-1/transcripts":
+            self.calls.append((url, params))
+            return iter(transcripts)
+        return original(self, url, params)
+
+    return pages
+
+
+def test_transcript_with_no_matching_event_ends_at_its_last_cue(fake_graph, monkeypatch):
+    stray = {"id": "TR-3", "createdDateTime": "2026-12-10T09:00:00Z"}  # no occurrence near it
+    monkeypatch.setattr(FakeGraph, "pages", _with_transcripts(FakeGraph.pages, [stray]))
+    events = [graph_event_to_record(e) for e in EVENTS]
+    (item,) = graph._transcript_items(FakeGraph("t"), events, "vigilix", "ahmed", False, PERIOD)
+    assert item.start == "2026-12-10T09:00:00+00:00"
+    assert item.end == "2026-12-10T09:01:05.125000+00:00"  # the last cue of the transcript
+    assert item.title == "Daily standup"  # the series' subject
 
 
 def test_transcript_join_url_quotes_are_escaped(fake_graph):
     event = graph_event_to_record(by_id(EVENTS, "EV-standup"))
     event.join_url = "https://teams/join/o'brien"
     client = FakeGraph("t")
-    graph._transcript_items(client, [event], "vigilix", "ahmed", False)
+    graph._transcript_items(client, [event], "vigilix", "ahmed", False, PERIOD)
     assert client.calls[0][1]["$filter"] == "JoinWebUrl eq 'https://teams/join/o''brien'"
 
 
@@ -609,12 +649,42 @@ def test_transcript_is_cut_unless_deep(monkeypatch, fake_graph):
     assert len(full.detail) > 2000 and full.detail.endswith("word")
 
 
-def test_transcript_errors(fake_graph, monkeypatch):
+def test_a_meeting_without_a_transcript_is_not_an_error(fake_graph, monkeypatch):
     def missing(self, url, params=None):
         raise GraphError("not found on Graph (HTTP 404)", 404)
 
     monkeypatch.setattr(FakeGraph, "text", missing)
-    assert dict(read(client_cfg(transcripts=True)))["ahmed transcripts"] == []  # one meeting without a transcript
+    assert dict(read(client_cfg(transcripts=True)))["ahmed transcripts"] == []
+
+
+@pytest.mark.parametrize("where, error, fragment", [
+    ("text", GraphError("Graph answered HTTP 500", 500), "HTTP 500"),
+    ("text", GraphError("cannot reach Microsoft Graph (ConnectionError)", None), "cannot reach Microsoft Graph"),
+    ("text", GraphError("Graph answered HTTP 429", 429), "HTTP 429"),
+    ("text", GraphError("Graph answered HTTP 400", 400), "HTTP 400"),
+    ("pages", GraphError("Graph answered HTTP 500", 500), "HTTP 500"),
+])
+def test_transcript_failures_skip_the_target_with_a_reason(fake_graph, monkeypatch, where, error, fragment):
+    if where == "text":
+        def failing(self, url, params=None):
+            raise error
+    else:
+        original = FakeGraph.pages
+
+        def failing(self, url, params=None):
+            if url == "/me/onlineMeetings":
+                raise error
+            return original(self, url, params)
+
+    monkeypatch.setattr(FakeGraph, where, failing)
+    iterator = graph.collect_graph({"settings": {}}, "vigilix", client_cfg(transcripts=True), PERIOD, ctx())
+    next(iterator)  # the mail target still reads
+    with pytest.raises(TargetUnavailable) as info:
+        next(iterator)
+    assert info.value.target == "ahmed transcripts" and fragment in info.value.reason
+
+
+def test_transcript_consent_missing(fake_graph):
     fake_graph.forbidden = {"/me/onlineMeetings": 403}
     iterator = graph.collect_graph({"settings": {}}, "vigilix", client_cfg(transcripts=True), PERIOD, ctx())
     next(iterator)

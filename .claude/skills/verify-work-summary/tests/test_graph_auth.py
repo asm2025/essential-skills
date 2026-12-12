@@ -1,5 +1,6 @@
 import json
 import os
+import webbrowser
 from pathlib import Path
 
 import msal
@@ -184,13 +185,56 @@ def test_login_interactive(fake_app):
     assert SECRET not in "".join(announced)
 
 
-def test_login_falls_back_to_device_code_without_a_browser(fake_app):
-    fake_app.interactive_error = RuntimeError("no browser")
+@pytest.mark.parametrize("error", [webbrowser.Error("could not locate runnable browser"), OSError("no display")])
+def test_login_falls_back_to_device_code_without_a_browser(fake_app, error):
+    fake_app.interactive_error = error
     announced = []
     assert graph_auth.login(MAILBOX, False, False, announce=announced.append) == "encrypted"
     steps = [call[0] for call in fake_app.instances[-1].calls]
     assert steps == ["interactive", "initiate", "device"]
     assert any("ABCD1234" in line for line in announced)
+    assert any(type(error).__name__ in line and "device code" in line for line in announced)  # says why
+
+
+def test_login_does_not_hide_other_errors_as_a_missing_browser(fake_app):
+    fake_app.interactive_error = ValueError("bad scope")
+    with pytest.raises(ValueError, match="bad scope"):
+        graph_auth.login(MAILBOX, False, False, announce=lambda line: None)
+    assert [call[0] for call in fake_app.instances[-1].calls] == ["interactive"]  # no device flow
+
+
+def test_login_warns_before_the_browser_when_the_sign_in_will_not_persist(monkeypatch, fake_app):
+    def broken(location):
+        raise RuntimeError("no store")
+
+    monkeypatch.setattr(msal_extensions, "build_encrypted_persistence", broken)
+    seen = []
+
+    def announce(line):
+        seen.append((line, list(fake_app.instances[-1].calls)))
+
+    assert graph_auth.login(MAILBOX, False, False, announce=announce) == "none"
+    warning, calls_then = seen[0]
+    assert calls_then == []  # before the browser opens
+    assert "will not persist" in warning and "allow_plaintext_token_cache" in warning and "keyring" in warning
+
+
+def test_login_does_not_warn_when_the_cache_persists(fake_app):
+    announced = []
+    graph_auth.login(MAILBOX, False, False, announce=announced.append)
+    assert not any("persist" in line for line in announced)
+
+
+def test_settings_and_mailbox_helpers():
+    assert graph_auth.plaintext_allowed({"settings": {"allow_plaintext_token_cache": True}}) is True
+    assert graph_auth.plaintext_allowed({"settings": {"allow_plaintext_token_cache": False}}) is False
+    assert graph_auth.plaintext_allowed({"settings": {}}) is False and graph_auth.plaintext_allowed({}) is False
+    desk = {**MAILBOX, "name": "desk", "backend": "outlook-desktop"}
+    other = {**MAILBOX, "name": "other"}
+    assert graph_auth.client_graph_mailboxes({"mailboxes": [MAILBOX, desk]}) == [MAILBOX]
+    assert graph_auth.client_graph_mailboxes({}) == []
+    cfg = {"clients": {"a": {"mailboxes": [MAILBOX, desk]}, "b": {"mailboxes": [other]}, "c": {}}}
+    assert [m["name"] for m in graph_auth.graph_mailboxes(cfg)] == ["ahmed", "other"]
 
 
 def test_login_device_code_flag_skips_the_browser(fake_app):

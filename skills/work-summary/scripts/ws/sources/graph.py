@@ -6,20 +6,19 @@ needs a cached sign-in (`auth.py login <name>`); without one the target is skipp
 
 The converters (`graph_message_to_record`, `graph_event_to_record`, `graph_chat_message_to_item`)
 are pure. The mail rules and the items for mail and meetings are shared with the Outlook reader
-through `ws.mail`. `GraphClient` is the only part that does HTTP, and importing this module never
-signs in or touches the network.
+through `ws.mail`. The HTTP lives in `ws.graph_client`; importing this module never signs in or
+touches the network.
 """
 
 import html
 import re
-import time
-from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
 from ws import graph_auth
 from ws.cli import RuntimeFailure
+from ws.graph_client import GraphClient, GraphError
 from ws.items import Item, bare_address, extract_refs, in_period
 from ws.mail import (
     NO_SUBJECT,
@@ -34,16 +33,12 @@ from ws.period import Period
 from ws.sources.base import RunContext, TargetIterator, TargetUnavailable
 from ws.sources.text import one_line
 from ws.times import parse_source_time, to_utc_z
-from ws.transcript_text import vtt_to_text
+from ws.transcript_text import last_cue_end, vtt_to_text
 
 BACKEND = "graph"
-BASE = "https://graph.microsoft.com/v1.0"
-TIMEOUT_SECONDS = 30
 PAGE_SIZE = 100
 CHAT_PAGE_SIZE = 50  # the most /me/chats and chat messages give per page
 TRANSCRIPT_LIMIT = 2000
-MAX_ATTEMPTS = 3
-MAX_WAIT_SECONDS = 30
 
 MAIL_FIELDS = (
     "id,subject,sentDateTime,receivedDateTime,from,toRecipients,ccRecipients,"
@@ -53,7 +48,6 @@ EVENT_FIELDS = (
     "id,subject,start,end,organizer,attendees,responseStatus,showAs,isAllDay,"
     "isCancelled,onlineMeeting,webLink"
 )
-_REQUEST_HEADERS = {"Prefer": 'outlook.timezone="UTC"', "Accept": "application/json"}
 _RESPONSE = {
     "accepted": "accepted",
     "organizer": "organizer",
@@ -72,119 +66,7 @@ _HTML_TAG_RE = re.compile(r"<[^>]*>")
 
 def configured(client_cfg: dict) -> bool:
     """The client has a mailbox read through Graph (ruling R2)."""
-    return bool(_mailboxes(client_cfg))
-
-
-def _mailboxes(client_cfg: dict) -> list[dict]:
-    return [mb for mb in client_cfg.get("mailboxes") or [] if mb.get("backend") == BACKEND]
-
-
-# --- HTTP ---------------------------------------------------------------------------------
-
-
-class GraphError(Exception):
-    """A Graph call failed. The message never holds the token. `status` is the HTTP status."""
-
-    def __init__(self, message: str, status: int | None = None):
-        super().__init__(message)
-        self.status = status
-
-
-def _status_message(status: int, body: Any) -> str:
-    code = ""
-    error = body.get("error") if isinstance(body, dict) else None
-    if isinstance(error, dict) and isinstance(error.get("code"), str):
-        code = f" {error['code']}"
-    if status == 401:
-        return f"Graph rejected the sign-in (HTTP 401{code})"
-    if status == 403:
-        return f"Graph denied access (HTTP 403{code}): consent may be missing"
-    if status == 404:
-        return f"not found on Graph (HTTP 404{code})"
-    return f"Graph answered HTTP {status}{code}"
-
-
-class GraphClient:
-    """Calls to `https://graph.microsoft.com/v1.0` with one access token.
-
-    Every request carries `Prefer: outlook.timezone="UTC"`, so event times come back in UTC and no
-    Windows time-zone table is needed. `session` is anything with `requests.Session.get`'s shape.
-    """
-
-    def __init__(self, token: str, session: Any = None):
-        if session is None:
-            import requests
-
-            session = requests.Session()
-        self._session = session
-        self._headers = {**_REQUEST_HEADERS, "Authorization": f"Bearer {token}"}
-
-    @staticmethod
-    def _url(url: str) -> str:
-        if url.startswith("/"):
-            return BASE + url
-        if url.startswith(BASE + "/"):
-            return url
-        # The token goes with every call: never send it anywhere but Graph.
-        raise GraphError("a link outside Microsoft Graph was not followed")
-
-    def _request(self, url: str, params: dict | None, accept: str | None = None):
-        headers = dict(self._headers)
-        if accept:
-            headers["Accept"] = accept
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            try:
-                response = self._session.get(
-                    self._url(url), params=params, headers=headers, timeout=TIMEOUT_SECONDS
-                )
-            except GraphError:
-                raise
-            except Exception as exc:  # requests.RequestException and its kin
-                raise GraphError(f"cannot reach Microsoft Graph ({type(exc).__name__})") from None
-            status = response.status_code
-            if status in (429, 503, 504) and attempt < MAX_ATTEMPTS:
-                try:
-                    wait = float(response.headers.get("Retry-After", ""))
-                except (TypeError, ValueError):
-                    wait = 2.0 ** attempt
-                time.sleep(min(max(wait, 0.0), MAX_WAIT_SECONDS))
-                continue
-            if status != 200:
-                try:
-                    body = response.json()
-                except ValueError:
-                    body = None
-                raise GraphError(_status_message(status, body), status)
-            return response
-        raise AssertionError("unreachable")  # the loop always returns or raises
-
-    def get(self, url: str, params: dict | None = None) -> dict:
-        """The decoded JSON object of one call."""
-        response = self._request(url, params)
-        try:
-            data = response.json()
-        except ValueError:
-            raise GraphError("Graph returned something that is not JSON") from None
-        if not isinstance(data, dict):
-            raise GraphError("Graph returned an unexpected answer")
-        return data
-
-    def text(self, url: str, params: dict | None = None) -> str:
-        """The body of one call as text (a transcript)."""
-        return self._request(url, params, accept="*/*").text
-
-    def pages(self, url: str, params: dict | None = None) -> Iterator[dict]:
-        """Every entry of `value` across the pages, following `@odata.nextLink`.
-
-        A next link already carries its query, so only the first call gets `params`.
-        """
-        next_url: str | None = url
-        while next_url:
-            page = self.get(next_url, params)
-            params = None
-            yield from page.get("value") or []
-            link = page.get("@odata.nextLink")
-            next_url = link if isinstance(link, str) and link else None
+    return bool(graph_auth.client_graph_mailboxes(client_cfg))
 
 
 def signed_in_client(mailbox: dict, allow_plaintext: bool) -> GraphClient:
@@ -463,21 +345,16 @@ def _read_events(client: GraphClient, start: datetime, end: datetime) -> list[Ev
     return events
 
 
-def _with_id(item: Item, mailbox: str, raw_id: str) -> Item:
-    """The item with a Graph id, `graph:<mailbox>:<raw id>`."""
-    return replace(item, id=f"graph:{mailbox}:{raw_id}")
-
-
 def _mail_items(records: list[MailRecord], client: str, mailbox: str) -> list[Item]:
     return [
-        _with_id(mail_to_item(rec, kind, flags, client, mailbox, BACKEND), mailbox, rec.id)
+        mail_to_item(rec, kind, flags, client, mailbox, BACKEND, id_prefix=BACKEND)
         for rec, kind, flags in select_mail(records)
     ]
 
 
 def _meeting_items(events: list[EventRecord], client: str, mailbox: str, upcoming: bool) -> list[Item]:
     return [
-        _with_id(event_to_item(ev, client, mailbox, upcoming, BACKEND), mailbox, ev.id)
+        event_to_item(ev, client, mailbox, upcoming, BACKEND, id_prefix=BACKEND)
         for ev in events
         if counts_as_meeting(ev)
     ]
@@ -497,54 +374,97 @@ def _cut(text: str, deep: bool) -> str:
     return text[: TRANSCRIPT_LIMIT - 1].rstrip() + "…"
 
 
-def _transcript_items(
-    client: GraphClient, events: list[EventRecord], client_name: str, mailbox: str, deep: bool
-) -> list[Item]:
-    """Items for the transcripts of the events that were online meetings I attended.
+_MATCH_SLACK = timedelta(minutes=15)  # a transcript may be created a little before the scheduled start
 
-    The meeting is found by the event's join URL (an event without one is not looked up). Only
-    meetings I organized are returned by `/me/onlineMeetings`, so an event with no match has no
-    transcript to read. A 401 or 403 means consent is missing and ends the target.
+
+def _event_for(created: datetime, events: list[EventRecord]) -> EventRecord | None:
+    """The occurrence a transcript belongs to: the one running when it was created, nearest first."""
+    moment = created.astimezone(timezone.utc)
+    running = [
+        e for e in events
+        if e.start.astimezone(timezone.utc) - _MATCH_SLACK <= moment <= e.end.astimezone(timezone.utc)
+    ]
+    return min(running, key=lambda e: abs(e.start.astimezone(timezone.utc) - moment), default=None)
+
+
+def _addresses_of(event: EventRecord) -> list[str]:
+    people: list[str] = []
+    for address in (bare_address(a) for a in [event.organizer, *event.attendees]):
+        if address and address not in people:
+            people.append(address)
+    return people
+
+
+def _transcript_items(
+    client: GraphClient,
+    events: list[EventRecord],
+    client_name: str,
+    mailbox: str,
+    deep: bool,
+    period: Period,
+) -> list[Item]:
+    """Items for the transcripts, created in the period, of the online meetings I attended.
+
+    The meeting is found by the event's join URL, once per URL: every occurrence of a recurring
+    series shares one, and the series' transcripts are listed under it, so a transcript is kept
+    only when it was created in the period and is read once (by id). Each item is dated from its
+    transcript (`createdDateTime`); its end is the matching occurrence's end, else the transcript's
+    last cue, else none. An event without a join URL is not looked up.
+
+    Only a 404 means "no transcript here" (`/me/onlineMeetings` returns only meetings I
+    organized). Any other GraphError propagates, so the caller skips the target with its reason.
     """
-    items: list[Item] = []
+    by_url: dict[str, list[EventRecord]] = {}
     for event in events:
-        if not event.join_url or not counts_as_meeting(event):
-            continue
+        if event.join_url and counts_as_meeting(event):
+            by_url.setdefault(event.join_url, []).append(event)
+    items: list[Item] = []
+    seen: set[str] = set()
+    for join_url, occurrences in by_url.items():
         try:
             meetings = list(client.pages(
-                "/me/onlineMeetings", {"$filter": f"JoinWebUrl eq '{_quote(event.join_url)}'"}
+                "/me/onlineMeetings", {"$filter": f"JoinWebUrl eq '{_quote(join_url)}'"}
             ))
             if not meetings:
                 continue
             base = f"/me/onlineMeetings/{meetings[0]['id']}/transcripts"
             for transcript in client.pages(base):
+                created = parse_source_time(transcript.get("createdDateTime"))
+                if created is None or not (period.start <= created < period.end):
+                    continue
+                if transcript["id"] in seen:
+                    continue
                 vtt = client.text(f"{base}/{transcript['id']}/content", {"$format": "text/vtt"})
+                seen.add(transcript["id"])
                 text, _ = vtt_to_text(vtt)
                 if not text:
                     continue
-                people: list[str] = []
-                for address in (bare_address(a) for a in [event.organizer, *event.attendees]):
-                    if address and address not in people:
-                        people.append(address)
+                event = _event_for(created, occurrences)
+                source = event or occurrences[0]
+                if event is not None:
+                    end = event.end
+                else:
+                    cue = last_cue_end(vtt)
+                    end = created + cue if cue is not None else None
                 items.append(Item(
                     id=f"graph:{mailbox}:transcript:{transcript['id']}",
                     source="graph",
                     kind="transcript",
-                    start=event.start.isoformat(),
-                    end=event.end.isoformat(),
-                    title=event.subject.strip() or NO_SUBJECT,
+                    start=created.isoformat(),
+                    end=end.isoformat() if end is not None else None,
+                    title=source.subject.strip() or NO_SUBJECT,
                     detail=_cut(text, deep),
                     client=client_name,
-                    link=event.link,
-                    people=people,
-                    refs=extract_refs(event.subject),
+                    link=source.link,
+                    people=_addresses_of(source),
+                    refs=extract_refs(source.subject),
                 ))
         except GraphError as exc:
-            if exc.status in (401, 403):
-                raise
-            continue  # this meeting has no readable transcript
+            if exc.status == 404:
+                continue  # this meeting has no transcript to read
+            raise
         except (KeyError, TypeError):
-            continue
+            continue  # an entry of an unexpected shape
     return items
 
 
@@ -660,7 +580,9 @@ class _Mailbox:
         graph = self.graph()
         label = f"{self.name} transcripts"
         try:
-            return _transcript_items(graph, self.events(), self.client_name, self.name, self.ctx.deep)
+            return _transcript_items(
+                graph, self.events(), self.client_name, self.name, self.ctx.deep, self.period
+            )
         except GraphError as exc:
             raise _fail(label, exc, "OnlineMeetings.Read and OnlineMeetingTranscript.Read.All") from exc
 
@@ -673,9 +595,9 @@ def collect_graph(
     One target per mailbox for mail and calendar, plus `<name> teams` when the mailbox has
     `teams` on and `<name> transcripts` when it has `transcripts` on.
     """
-    allow_plaintext = bool((cfg.get("settings") or {}).get("allow_plaintext_token_cache"))
+    allow_plaintext = graph_auth.plaintext_allowed(cfg)
     jobs = []
-    for mailbox in _mailboxes(client_cfg):
+    for mailbox in graph_auth.client_graph_mailboxes(client_cfg):
         reading = _Mailbox(mailbox, client, period, ctx, allow_plaintext)
         jobs.append((reading.name, reading.mail_and_calendar))
         if mailbox.get("teams", True):

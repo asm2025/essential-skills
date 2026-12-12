@@ -39,6 +39,44 @@
       "webLink": "https://outlook.office365.com/owa/?ItemID=EV-standup"
     },
     {
+      "id": "EV-standup-2",
+      "subject": "Daily standup",
+      "start": {
+        "dateTime": "2026-12-09T14:00:00.0000000",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-09T14:30:00.0000000",
+        "timeZone": "UTC"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "sara",
+          "address": "sara@vigilix.com"
+        }
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "name": "ahmed.assem",
+            "address": "ahmed.assem@vigilix.com"
+          },
+          "type": "required"
+        }
+      ],
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2026-12-01T10:00:00Z"
+      },
+      "showAs": "busy",
+      "isAllDay": false,
+      "isCancelled": false,
+      "onlineMeeting": {
+        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0"
+      },
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-standup-2"
+    },
+    {
       "id": "EV-declined",
       "subject": "Offsite planning",
       "start": {

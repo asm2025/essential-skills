@@ -95,20 +95,11 @@ def cmd_bitbucket(a) -> int:
     return 0
 
 
-def graph_mailboxes(cfg: dict) -> list[dict]:
-    return [
-        mb
-        for client in cfg["clients"].values()
-        for mb in client.get("mailboxes") or []
-        if mb.get("backend") == "graph"
-    ]
-
-
 def find_graph_mailbox(cfg: dict, name: str) -> dict:
     for client in cfg["clients"].values():
         for mailbox in client.get("mailboxes") or []:
             if mailbox["name"] == name:
-                if mailbox.get("backend") != "graph":
+                if mailbox.get("backend") != graph_auth.BACKEND:
                     raise UsageError(
                         f"mailbox {name!r} uses the {mailbox.get('backend')} backend: only graph mailboxes sign in here"
                     )
@@ -116,14 +107,10 @@ def find_graph_mailbox(cfg: dict, name: str) -> dict:
     raise UsageError(f"no mailbox named {name!r} in the config")
 
 
-def allow_plaintext(cfg: dict) -> bool:
-    return bool((cfg.get("settings") or {}).get("allow_plaintext_token_cache"))
-
-
 def cmd_login(a) -> int:
     cfg = wsconfig.load_config()
     mailbox = find_graph_mailbox(cfg, a.mailbox)
-    kind = graph_auth.login(mailbox, allow_plaintext(cfg), a.device_code)
+    kind = graph_auth.login(mailbox, graph_auth.plaintext_allowed(cfg), a.device_code)
     print(f"signed in to {mailbox['address']} (token cache: {kind})")
     return 0
 
@@ -143,8 +130,8 @@ def cmd_status() -> int:
     for workspace in bitbucket_workspaces(cfg):
         has = get_secret(secret_name("bitbucket", workspace)) is not None
         print(f"{workspace}: {'token set' if has else 'no token'}")
-    for mailbox in graph_mailboxes(cfg):
-        signed_in = graph_auth.is_signed_in(mailbox, allow_plaintext(cfg))
+    for mailbox in graph_auth.graph_mailboxes(cfg):
+        signed_in = graph_auth.is_signed_in(mailbox, graph_auth.plaintext_allowed(cfg))
         print(f"{mailbox['name']}: {'signed in' if signed_in else 'not signed in'}")
     return 0
 

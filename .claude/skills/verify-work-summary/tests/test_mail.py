@@ -180,3 +180,13 @@ def test_event_to_item_refuses_non_meetings_and_events_to_items_filters():
         event_to_item(declined, "vigilix", "m", False)
     items = events_to_items([ev(id="a"), declined, ev(id="f", show_as="free")], "vigilix", "m", True)
     assert [i.id for i in items] == ["outlook:m:a"] and items[0].flags == ["upcoming"]
+
+
+def test_id_prefix_names_the_backend_in_the_id():
+    record = rec("E1", "sent", "Build", 0, to=["a@b.com"])
+    assert mail_to_item(record, "email_sent", [], None, "m").id == "outlook:m:E1"  # the default is unchanged
+    assert mail_to_item(record, "email_sent", [], None, "m", source="graph", id_prefix="graph").id == "graph:m:E1"
+    assert event_to_item(ev(id="e1"), None, "m", False).id == "outlook:m:e1"
+    assert event_to_item(ev(id="e1"), None, "m", False, "graph", "graph").id == "graph:m:e1"
+    assert [i.id for i in events_to_items([ev(id="e1")], None, "m", False, "graph", "graph")] == ["graph:m:e1"]
+    assert [i.id for i in events_to_items([ev(id="e1")], None, "m", False)] == ["outlook:m:e1"]

@@ -15,6 +15,7 @@ from typing import Iterable, Literal
 from ws.items import Item, bare_address, extract_refs
 
 SOURCE = "outlook-desktop"
+ID_PREFIX = "outlook"
 IMPORTANCE_HIGH = 2
 NO_SUBJECT = "(no subject)"
 _DETAIL_PEOPLE = 3
@@ -136,8 +137,12 @@ def mail_to_item(
     client: str | None,
     mailbox: str,
     source: str = SOURCE,
+    id_prefix: str = ID_PREFIX,
 ) -> Item:
-    """An item for one kept mail. `mailbox` is the mailbox's configured name (it keys the id)."""
+    """An item for one kept mail. `mailbox` is the mailbox's configured name (it keys the id).
+
+    The id is `<id_prefix>:<mailbox>:<record id>`; each backend passes its own prefix.
+    """
     sender = _people([rec.sender])
     recipients = _people(rec.to, rec.cc)
     if kind == "email_sent":
@@ -145,7 +150,7 @@ def mail_to_item(
     else:
         detail = _detail("from", sender)
     return Item(
-        id=f"outlook:{mailbox}:{rec.id}",
+        id=f"{id_prefix}:{mailbox}:{rec.id}",
         source=source,
         kind=kind,
         start=rec.when.isoformat(),
@@ -168,12 +173,13 @@ def event_to_item(
     mailbox: str,
     upcoming: bool,
     source: str = SOURCE,
+    id_prefix: str = ID_PREFIX,
 ) -> Item:
     """An item for a calendar event that counts as a meeting; ValueError for one that does not."""
     if not counts_as_meeting(ev):
         raise ValueError(f"event {ev.id!r} does not count as a meeting")
     return Item(
-        id=f"outlook:{mailbox}:{ev.id}",
+        id=f"{id_prefix}:{mailbox}:{ev.id}",
         source=source,
         kind="meeting",
         start=ev.start.isoformat(),
@@ -196,10 +202,11 @@ def events_to_items(
     mailbox: str,
     upcoming: bool,
     source: str = SOURCE,
+    id_prefix: str = ID_PREFIX,
 ) -> list[Item]:
     """Items for the events that count as meetings; the others are left out."""
     return [
-        event_to_item(ev, client, mailbox, upcoming, source)
+        event_to_item(ev, client, mailbox, upcoming, source, id_prefix)
         for ev in events
         if counts_as_meeting(ev)
     ]
