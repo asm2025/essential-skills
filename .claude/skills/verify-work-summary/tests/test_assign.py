@@ -1,0 +1,467 @@
+import json
+
+import pytest
+
+from ws.assign import (
+    LEVEL_EXCLUDED, assign_clients, client_by_domains, levels_for, merge_meetings, rule_matches,
+    select_items,
+)
+from ws.cli import UsageError
+from ws.items import Item, read_items, write_items
+
+OWN_FLAIRS = "ahmed@flairstech.com"
+OWN_VIGILIX = "ahmed@vigilix.com"
+
+
+def make_cfg(rules=(), default_client=None, audiences=None):
+    return {
+        "version": 1,
+        "settings": {"default_client": default_client},
+        "clients": {
+            "flairstech": {
+                "domains": ["flairstech.com"], "author_emails": [OWN_FLAIRS],
+                "mailboxes": [{"name": "fl", "address": "Ahmed@Flairstech.com", "backend": "graph"}],
+                "repos": [{"name": "portal", "path": "D:\\Work\\Flairs\\portal"}],
+            },
+            "vigilix": {
+                "domains": ["Vigilix.com"], "author_emails": [OWN_VIGILIX], "mailboxes": [],
+                "repos": [{"name": "api", "path": "D:/Work/Vigilix/api"}],
+            },
+        },
+        "audiences": audiences if audiences is not None else {},
+        "rules": list(rules),
+    }
+
+
+def mk(id, kind="meeting", start="2026-12-07T10:00:00+00:00", end="2026-12-07T11:00:00+00:00", **kw):
+    kw.setdefault("source", "graph")
+    kw.setdefault("title", id)
+    return Item(id=id, kind=kind, start=start, end=end, **kw)
+
+
+def rule(name, client, **match):
+    return {"name": name, "client": client, "match": match}
+
+
+# --------------------------------------------------------------------------- assignment
+
+def test_rule_before_domain():
+    cfg = make_cfg(rules=[rule("sync", "vigilix", meeting_title="HeyVigilix sync")])
+    item = mk("m1", title="heyvigilix SYNC weekly", people=["bob@flairstech.com"])
+    assert assign_clients([item], cfg)[0].client == "vigilix"
+
+
+def test_domain_case_and_display_name():
+    from ws.items import item_from_dict
+
+    item = item_from_dict({
+        "id": "m1", "source": "graph", "kind": "meeting", "start": "2026-12-07T10:00:00+00:00",
+        "end": None, "title": "x", "people": ['"Bob" <Bob@Flairstech.COM>'],
+    })
+    assert assign_clients([item], make_cfg())[0].client == "flairstech"
+
+
+def test_subdomain_does_not_match():
+    item = mk("m1", people=["bob@mail.flairstech.com"])
+    assert assign_clients([item], make_cfg())[0].client is None
+
+
+def test_own_addresses_ignored():
+    # The owner's flairstech address and mailbox address are present, but only vigilix.com counts.
+    item = mk("m1", people=[OWN_FLAIRS, "ahmed@flairstech.com", "carol@vigilix.com"])
+    out = assign_clients([item], make_cfg())[0]
+    assert out.client == "vigilix"
+    assert "multi_client" not in out.flags
+
+
+def test_own_mailbox_address_ignored_case_insensitively():
+    item = mk("m1", people=["ahmed@flairstech.com", "carol@vigilix.com"])
+    assert client_by_domains(item, make_cfg()["clients"]) == ("vigilix", False)
+
+
+def test_multi_client():
+    item = mk("m1", people=["bob@flairstech.com", "carol@vigilix.com"])
+    out = assign_clients([item], make_cfg(default_client="flairstech"))[0]
+    assert out.client is None
+    assert "multi_client" in out.flags
+
+
+def test_default_client():
+    out = assign_clients([mk("m1", people=["x@gmail.com"])], make_cfg(default_client="vigilix"))[0]
+    assert out.client == "vigilix"
+    assert assign_clients([mk("m2")], make_cfg())[0].client is None
+
+
+def test_reader_client_kept():
+    commit = mk("c1", kind="commit", source="git", title="fix flairstech.com bug", client="vigilix",
+                people=["bob@flairstech.com"])
+    assert assign_clients([commit], make_cfg())[0].client == "vigilix"
+
+
+def test_calendar_multi_client_flag():
+    item = mk("m1", client="vigilix", people=["carol@vigilix.com", "bob@flairstech.com"])
+    out = assign_clients([item], make_cfg())[0]
+    assert out.client == "vigilix"
+    assert "multi_client" in out.flags
+
+
+def test_rule_first_match_wins_and_input_not_mutated():
+    cfg = make_cfg(rules=[rule("a", "flairstech", meeting_title="sync"), rule("b", "vigilix", meeting_title="sync")])
+    item = mk("m1", title="Sync")
+    assert assign_clients([item], cfg)[0].client == "flairstech"
+    assert item.client is None
+
+
+def test_rule_matches_keys():
+    mail = mk("e1", kind="email_received", title="Invoice 42 for Vigilix", people=["Bob@Flairstech.com"])
+    assert rule_matches(rule("r", "vigilix", email_subject="invoice 42"), mail)
+    assert not rule_matches(rule("r", "vigilix", meeting_title="invoice"), mail)
+    assert rule_matches(rule("r", "vigilix", attendee="BOB@flairstech.com"), mail)
+    assert rule_matches(rule("r", "vigilix", attendee="@Flairstech.com"), mail)
+    assert not rule_matches(rule("r", "vigilix", attendee="@stech.com"), mail)
+    # every key must hold
+    assert not rule_matches(rule("r", "vigilix", email_subject="invoice", attendee="x@y.com"), mail)
+    meeting = mk("m1", title="Weekly Sync")
+    assert rule_matches(rule("r", "vigilix", meeting_title="weekly"), meeting)
+    assert not rule_matches(rule("r", "vigilix", email_subject="weekly"), meeting)
+
+
+def test_rule_repo_path():
+    item = mk("c1", kind="commit", source="git", project="portal")
+    paths = {"portal": "D:\\Work\\Flairs\\portal", "api": "D:/Work/Vigilix/api"}
+    assert rule_matches(rule("r", "flairstech", repo_path="d:/work/flairs/*"), item, paths)
+    assert not rule_matches(rule("r", "flairstech", repo_path="D:/Work/Vigilix/*"), item, paths)
+    # no repo found, or no project, means no match
+    assert not rule_matches(rule("r", "flairstech", repo_path="*"), mk("c2", project="unknown"), paths)
+    assert not rule_matches(rule("r", "flairstech", repo_path="*"), mk("c3"), paths)
+    assert not rule_matches(rule("r", "flairstech", repo_path="*"), item)
+
+
+def test_rule_repo_path_through_assign_clients():
+    cfg = make_cfg(rules=[rule("vig repos", "vigilix", repo_path="D:/Work/Vigilix/*")])
+    item = mk("c1", kind="commit", source="agent", project="api")
+    assert assign_clients([item], cfg)[0].client == "vigilix"
+
+
+def test_repo_name_shared_by_two_clients_needs_all_paths_to_match():
+    cfg = make_cfg(rules=[rule("r", "vigilix", repo_path="D:/Work/Vigilix/*")])
+    cfg["clients"]["flairstech"]["repos"].append({"name": "api", "path": "D:/Work/Flairs/api"})
+    assert assign_clients([mk("c1", kind="commit", project="api")], cfg)[0].client is None
+
+
+# --------------------------------------------------------------------------- merging
+
+def cal(id, client="vigilix", **kw):
+    return mk(id, source="graph", client=client, **kw)
+
+
+def test_merge_calendar_and_notetaker():
+    calendar = cal("cal1", title="Sprint Review", link="https://teams/1", people=["carol@vigilix.com"])
+    fathom = mk("f1", source="fathom", title="sprint review!", start="2026-12-07T10:02:00+00:00",
+                end="2026-12-07T10:58:00+00:00", client="vigilix", detail="Summary text",
+                link="https://fathom/1", people=["dan@vigilix.com"])
+    out = merge_meetings([calendar, fathom], make_cfg())
+    assert len(out) == 1
+    merged = out[0]
+    assert (merged.id, merged.start, merged.end) == ("cal1", calendar.start, calendar.end)
+    assert merged.detail.startswith("Summary text")
+    assert "https://fathom/1" in merged.detail
+    assert merged.link == "https://teams/1"
+    assert merged.sources == ["graph:cal1", "fathom:f1"]
+    assert merged.people == ["carol@vigilix.com", "dan@vigilix.com"]
+
+
+def test_merge_prefers_notetaker_detail_over_calendar_body():
+    calendar = cal("cal1", title="Sprint", detail="Agenda body")
+    fathom = mk("f1", source="fathom", title="sprint", client="vigilix", detail="Notetaker summary")
+    assert merge_meetings([fathom, calendar], make_cfg())[0].detail == "Notetaker summary"
+
+
+def test_merge_by_shared_attendee_not_title():
+    a = cal("a", title="Planning", people=["carol@vigilix.com"])
+    b = mk("b", source="fathom", title="Recording 7", client="vigilix", people=["carol@vigilix.com"])
+    assert len(merge_meetings([a, b], make_cfg())) == 1
+
+
+def test_owner_address_is_not_a_shared_attendee():
+    a = cal("a", title="Planning", people=[OWN_VIGILIX, "carol@vigilix.com"])
+    b = cal("b", title="Retro", people=[OWN_VIGILIX, "dan@vigilix.com"])
+    assert len(merge_meetings([a, b], make_cfg())) == 2
+
+
+def test_no_merge_small_overlap():
+    a = cal("a", title="Alpha", people=["carol@vigilix.com"], start="2026-12-07T10:00:00+00:00",
+            end="2026-12-07T11:00:00+00:00")
+    b = cal("b", title="Beta", people=["dan@vigilix.com"], start="2026-12-07T10:50:00+00:00",
+            end="2026-12-07T11:50:00+00:00")
+    assert len(merge_meetings([a, b], make_cfg())) == 2
+
+
+def test_half_of_the_shorter_one_merges():
+    a = cal("a", title="Same", end="2026-12-07T12:00:00+00:00")  # 2h
+    b = mk("b", source="fathom", title="Same", client="vigilix", start="2026-12-07T10:30:00+00:00",
+           end="2026-12-07T11:30:00+00:00")  # 1h, fully inside
+    assert len(merge_meetings([a, b], make_cfg())) == 1
+
+
+def test_overlap_math_uses_utc_across_dst():
+    # 2026-11-01 Toronto falls back; the same wall clock, different offsets, is an hour apart.
+    a = cal("a", title="Same", start="2026-11-01T00:30:00-04:00", end="2026-11-01T01:30:00-04:00")
+    b = cal("b", title="Same", start="2026-11-01T01:30:00-05:00", end="2026-11-01T02:30:00-05:00")
+    assert len(merge_meetings([a, b], make_cfg())) == 2  # UTC: 04:30-05:30 vs 06:30-07:30
+    c = cal("c", title="Same", start="2026-11-01T00:45:00-04:00", end="2026-11-01T01:15:00-04:00")
+    assert len(merge_meetings([a, c], make_cfg())) == 1
+
+
+def test_upcoming_not_merged():
+    a = cal("a", title="Same", flags=["upcoming"])
+    b = cal("b", title="Same")
+    assert len(merge_meetings([a, b], make_cfg())) == 2
+    assert len(merge_meetings([a, mk("c", source="fathom", title="Same", flags=["upcoming"])], make_cfg())) == 2
+
+
+def test_different_clients_never_merge_with_each_other():
+    a = cal("a", client="vigilix", title="Same", people=["x@y.com"])
+    b = cal("b", client="flairstech", title="Same", people=["x@y.com"])
+    out = merge_meetings([a, b], make_cfg())
+    assert [(i.id, i.client) for i in out] == [("a", "vigilix"), ("b", "flairstech")]
+
+
+def test_item_without_end_is_not_merged():
+    a = cal("a", title="Same")
+    b = cal("b", title="Same", end=None)
+    assert len(merge_meetings([a, b], make_cfg())) == 2
+
+
+def test_non_meeting_items_pass_through_in_order():
+    commit = mk("c1", kind="commit", source="git", client="vigilix")
+    a, b = cal("a", title="Same"), mk("b", source="fathom", title="Same", client="vigilix")
+    out = merge_meetings([commit, a, b], make_cfg())
+    assert [i.id for i in out] == ["c1", "a"]
+
+
+def test_unassigned_merges_into_one_client():
+    calendar = cal("cal1", client="vigilix", title="Design sync", people=["carol@vigilix.com"])
+    other = cal("cal2", client="flairstech", title="Other thing", start="2026-12-08T10:00:00+00:00",
+                end="2026-12-08T11:00:00+00:00")
+    fathom = mk("f1", source="fathom", title="Design sync", detail="Fathom summary", flags=["multi_client"],
+                people=["carol@vigilix.com", "bob@flairstech.com"])
+    out = merge_meetings([calendar, other, fathom], make_cfg())
+    assert [i.id for i in out] == ["cal1", "cal2"]
+    merged = out[0]
+    assert merged.client == "vigilix"
+    assert merged.detail.startswith("Fathom summary")
+    assert merged.sources == ["graph:cal1", "fathom:f1"]
+
+
+def test_unassigned_two_client_match_stays():
+    v = cal("v", client="vigilix", title="Joint call", people=["carol@vigilix.com"])
+    f = cal("f", client="flairstech", title="Joint call", people=["bob@flairstech.com"])
+    fathom = mk("f1", source="fathom", title="Joint call", detail="Summary", flags=["multi_client"],
+                people=["carol@vigilix.com", "bob@flairstech.com"])
+    out = merge_meetings([v, f, fathom], make_cfg())
+    assert [(i.id, i.client) for i in out] == [("v", "vigilix"), ("f", "flairstech"), ("f1", None)]
+    assert "multi_client" in out[2].flags
+    assert out[0] == v and out[1] == f
+
+
+def test_unassigned_two_client_match_gets_flag_even_without_attendees():
+    v = cal("v", client="vigilix", title="Joint call")
+    f = cal("f", client="flairstech", title="Joint call")
+    fathom = mk("f1", source="fathom", title="Joint call")
+    out = merge_meetings([v, f, fathom], make_cfg())
+    assert out[2].client is None and "multi_client" in out[2].flags
+
+
+def test_unassigned_no_match_stays_unflagged():
+    out = merge_meetings([mk("f1", source="fathom", title="Lonely")], make_cfg())
+    assert out[0].client is None and out[0].flags == []
+
+
+# --------------------------------------------------------------------------- selection
+
+def sample_items():
+    return [
+        mk("fc", kind="commit", source="git", client="flairstech"),
+        mk("fe", kind="email_sent", client="flairstech"),
+        mk("vc", kind="commit", source="git", client="vigilix"),
+        mk("ve", kind="email_sent", client="vigilix"),
+        mk("vm", kind="meeting", client="vigilix"),
+        mk("vp", kind="pull_request", source="github", client="vigilix"),
+        mk("u1", kind="commit", source="git"),
+        mk("xx", kind="commit", source="git", client="other"),
+    ]
+
+
+def ids(items):
+    return [i.id for i in items]
+
+
+def test_select_levels():
+    report, hours, unassigned = select_items(
+        sample_items(), {"flairstech": "full", "vigilix": "summary"}, False)
+    assert ids(report) == ["fc", "fe", "vc", "vp"]
+    assert ids(hours) == ["fc", "fe", "vc", "ve", "vm", "vp"]
+    assert ids(unassigned) == ["u1"]
+    assert LEVEL_EXCLUDED["summary"] >= {"email_sent", "meeting"}
+
+
+def test_hours_level_no_report_items():
+    report, hours, _ = select_items(sample_items(), {"vigilix": "hours"}, False)
+    assert report == []
+    assert ids(hours) == ["vc", "ve", "vm", "vp"]
+
+
+def test_never_other_client():
+    levels = levels_for(make_cfg(), None, "vigilix", False)
+    report, hours, unassigned = select_items(sample_items(), levels, False)
+    for item in report + hours:
+        assert item.client == "vigilix"
+    assert ids(unassigned) == ["u1"]
+
+
+def test_combined_includes_unassigned_in_report_only():
+    levels = levels_for(make_cfg(), None, None, True)
+    report, hours, unassigned = select_items(sample_items(), levels, True)
+    assert "u1" in ids(report) and "u1" not in ids(hours)
+    assert {"ve", "vm", "fe"} <= set(ids(report))  # every client at full
+    assert "xx" not in ids(report) + ids(hours)  # a client outside the config never reaches the output
+
+
+def test_upcoming_items_stay_in_both_files():
+    items = [mk("up", kind="meeting", client="vigilix", flags=["upcoming"])]
+    report, hours, _ = select_items(items, {"vigilix": "full"}, False)
+    assert ids(report) == ids(hours) == ["up"]
+
+
+# --------------------------------------------------------------------------- levels_for
+
+def test_levels_for_ambiguous():
+    with pytest.raises(UsageError) as exc:
+        levels_for(make_cfg(audiences={"board": {"clients": {"vigilix": "summary"}}}), None, None, False)
+    message = str(exc.value)
+    assert message.startswith("choose an audience, a client, or --combined")
+    assert "flairstech" in message and "vigilix" in message and "board" in message
+
+
+def test_levels_for_single_client_default():
+    cfg = make_cfg()
+    del cfg["clients"]["flairstech"]
+    assert levels_for(cfg, None, None, False) == {"vigilix": "full"}
+
+
+def test_levels_for_choices():
+    cfg = make_cfg(audiences={"board": {"clients": {"vigilix": "summary", "flairstech": "hours"}}})
+    assert levels_for(cfg, "board", None, False) == {"vigilix": "summary", "flairstech": "hours"}
+    assert levels_for(cfg, None, "vigilix", False) == {"vigilix": "full"}
+    assert levels_for(cfg, None, None, True) == {"flairstech": "full", "vigilix": "full"}
+
+
+def test_levels_for_unknown_names_list_the_valid_ones():
+    cfg = make_cfg(audiences={"board": {"clients": {}}})
+    with pytest.raises(UsageError, match="flairstech, vigilix"):
+        levels_for(cfg, None, "nobody", False)
+    with pytest.raises(UsageError, match="board"):
+        levels_for(cfg, "nobody", None, False)
+
+
+def test_levels_for_rejects_two_choices():
+    with pytest.raises(UsageError):
+        levels_for(make_cfg(), None, "vigilix", True)
+
+
+# --------------------------------------------------------------------------- the CLI
+
+@pytest.fixture
+def home_config(tmp_path):
+    import os
+    from pathlib import Path
+
+    def write(cfg):
+        home = Path(os.environ["WORK_SUMMARY_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        full = {"me": {"name": "Ahmed"}, "targets": {}, **cfg}
+        (home / "config.json").write_text(json.dumps(full), encoding="utf-8")
+
+    return write
+
+
+def test_cli_end_to_end(tmp_path, run_script, home_config):
+    cfg = make_cfg(audiences={"board": {"clients": {"vigilix": "summary", "flairstech": "full"}}})
+    home_config(cfg)
+    run = tmp_path / "run"
+    run.mkdir()
+    write_items(run / "items-git.jsonl", [
+        mk("vc", kind="commit", source="git", client="vigilix"),
+        mk("fc", kind="commit", source="git", client="flairstech"),
+    ])
+    write_items(run / "items-graph.jsonl", [
+        mk("ve", kind="email_sent", client="vigilix"),
+        mk("u1", kind="email_received", people=["x@gmail.com"]),
+        mk("vc", kind="commit", source="git", client="flairstech", title="duplicate id"),
+    ])
+    write_items(run / "items-connector-fathom.jsonl", [
+        mk("f1", source="fathom", title="Standup", people=["carol@vigilix.com"]),
+    ])
+    r = run_script("assign.py", "--run", run, "--audience", "board")
+    assert r.returncode == 0, r.stderr
+    assert [i.id for i in read_items(run / "report-items.jsonl")] == ["vc", "fc"]
+    hours = {i.id: i.client for i in read_items(run / "hours-items.jsonl")}
+    assert hours == {"vc": "vigilix", "fc": "flairstech", "ve": "vigilix", "f1": "vigilix"}
+    assert [i.id for i in read_items(run / "unassigned.jsonl")] == ["u1"]
+    selection = json.loads((run / "selection.json").read_text(encoding="utf-8"))
+    assert selection == {
+        "mode": "audience", "name": "board", "levels": {"vigilix": "summary", "flairstech": "full"},
+        "counts": {"vigilix": 3, "flairstech": 1}, "unassigned": 1,
+    }
+    assert "unassigned: 1" in r.stdout and "vigilix (summary): 3 items" in r.stdout
+    # a second run ignores its own outputs
+    assert run_script("assign.py", "--run", run, "--client", "vigilix").returncode == 0
+    selection = json.loads((run / "selection.json").read_text(encoding="utf-8"))
+    assert selection["mode"] == "client" and selection["name"] == "vigilix"
+    assert {i.client for i in read_items(run / "hours-items.jsonl")} == {"vigilix"}
+
+
+def test_cli_combined(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    run = tmp_path / "run"
+    run.mkdir()
+    write_items(run / "items-git.jsonl", [mk("vc", kind="commit", client="vigilix"), mk("u1", kind="commit")])
+    assert run_script("assign.py", "--run", run, "--combined").returncode == 0
+    assert [i.id for i in read_items(run / "report-items.jsonl")] == ["vc", "u1"]
+    selection = json.loads((run / "selection.json").read_text(encoding="utf-8"))
+    assert selection["mode"] == "combined" and selection["name"] is None
+
+
+def test_cli_usage_errors(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    run = tmp_path / "run"
+    run.mkdir()
+    r = run_script("assign.py", "--run", run)
+    assert r.returncode == 2 and "flairstech" in r.stderr and "vigilix" in r.stderr
+    r = run_script("assign.py", "--run", run, "--client", "nobody")
+    assert r.returncode == 2 and "vigilix" in r.stderr
+    r = run_script("assign.py", "--run", run, "--audience", "nobody")
+    assert r.returncode == 2
+    r = run_script("assign.py", "--run", run, "--client", "vigilix", "--combined")
+    assert r.returncode == 2
+    r = run_script("assign.py", "--client", "vigilix")
+    assert r.returncode == 2
+
+
+def test_cli_bad_line(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    run = tmp_path / "run"
+    run.mkdir()
+    good = json.dumps({"id": "a", "source": "git", "kind": "commit", "start": "2026-12-07T10:00:00+00:00",
+                       "end": None, "title": "t"})
+    (run / "items-git.jsonl").write_text(good + "\n{not json\n", encoding="utf-8")
+    r = run_script("assign.py", "--run", run, "--client", "vigilix")
+    assert r.returncode == 1
+    assert "items-git.jsonl" in r.stderr and "line 2" in r.stderr
+    assert not (run / "report-items.jsonl").exists()
+
+
+def test_cli_missing_run_folder(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    assert run_script("assign.py", "--run", tmp_path / "nope", "--client", "vigilix").returncode == 1
