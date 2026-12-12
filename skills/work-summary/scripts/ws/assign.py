@@ -176,7 +176,7 @@ def assign_clients(items: list, cfg: dict) -> list:
 
 # --------------------------------------------------------------------------- meeting merge
 
-def _normalize_title(title: str) -> str:
+def normalize_title(title: str) -> str:
     return _SPACE_RE.sub(" ", _PUNCT_RE.sub("", title.casefold())).strip()
 
 
@@ -206,8 +206,8 @@ def _same_meeting(a: Item, b: Item, own: set) -> bool:
     shorter = min((e - s).total_seconds() for s, e in (_span(a), _span(b)))
     if overlap * 2 < shorter:
         return False
-    title = _normalize_title(a.title)
-    if title and title == _normalize_title(b.title):
+    title = normalize_title(a.title)
+    if title and title == normalize_title(b.title):
         return True
     return bool((set(_people(a)) & set(_people(b))) - own)
 
