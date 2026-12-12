@@ -55,7 +55,14 @@ Check that the output lists only the files you meant. Do not run the whole suite
 | `scripts/assign.py`, `ws/assign.py` (client assignment, rules, audience filter) | `test_assign.py`, `test_e2e.py` |
 | `scripts/timesheet.py`, `ws/hours.py`, `ws/ledger.py` | `test_hours.py`, `test_ledger.py`, `test_timesheet_cli.py` |
 | `scripts/render.py`, `ws/report.py`, `ws/render_md.py` | `test_report.py`, `test_render_cli.py`, `test_render_md.py`, `test_e2e.py` |
-| Output files, targets, backups (`ws/output.py`, `ws/fsutil.py`, `ws/render_table.py`, `ws/targets.py`) | `test_output.py`, `test_targets.py`, `test_render_table.py`, `test_fsutil.py` |
+| `ws/fsutil.py` (atomic writes) | `test_fsutil.py`, `test_ledger.py`, `test_timesheet_cli.py`, `test_render_cli.py`, `test_assign.py` |
+| Output files, targets, backups (`ws/output.py`, `ws/render_table.py`, `ws/targets.py`) | `test_output.py`, `test_targets.py`, `test_render_table.py`, `test_fsutil.py` |
+| `ws/times.py` (time parsing and normalization) | `test_github.py`, then the reader files that use it: `test_bitbucket.py`, `test_graph.py`, `test_hours.py`, `test_assign.py`, `test_render_table.py`, `test_timesheet_cli.py` |
+| `ws/sources/text.py` (shared reader text helpers) | `test_bitbucket.py`, `test_github.py`, `test_graph.py` |
+| `ws/sources/base.py` (reader framework) | `test_git.py`, `test_transcripts.py`, `test_outlook_com.py`, `test_graph.py`, `test_github.py`, `test_bitbucket.py`, `test_check.py`, `test_collect.py` |
+| `ws/keychain.py` | `test_auth_tokens.py`, `test_bitbucket.py` |
+| `ws/paths.py` (config, ledger, and token paths) | `test_config.py`, `test_ledger.py`, `test_timesheet_cli.py`, `test_graph_auth.py` |
+| `ws/cli.py` (`UsageError`, `RuntimeFailure`, `run_main`) | every script's tests: `test_config.py`, `test_collect.py`, `test_assign.py`, `test_timesheet_cli.py`, `test_render_cli.py`, `test_auth_tokens.py` |
 | `SKILL.md`, `references/*.md`, `requirements.txt` | `test_docs.py` |
 | Anything that crosses scripts | `test_e2e.py` |
 
