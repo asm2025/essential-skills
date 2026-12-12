@@ -153,6 +153,8 @@ def assign_clients(items: list, cfg: dict) -> list:
 
     out = []
     for item in items:
+        if item.client == "":
+            item = replace(item, client=None)
         if item.client:
             out.append(flag_other_clients(item))
             continue
@@ -227,9 +229,11 @@ def _merge_group(group: list) -> Item:
     base = next((i for i in group if _is_calendar(i)), None) \
         or next((i for i in group if i.kind == "meeting"), None) or group[0]
     ordered = [base] + [i for i in group if i is not base]
+    # Detail order: notetaker and transcript-file sources, then transcripts from any source, then calendar items.
     notetakers = [i for i in ordered if i.source not in CALENDAR_SOURCES]
-    others = [i for i in ordered if i.source in CALENDAR_SOURCES]
-    detail = next((i.detail for i in notetakers + others if i.detail.strip()), "")
+    transcripts = [i for i in ordered if i.source in CALENDAR_SOURCES and i.kind == "transcript"]
+    calendars = [i for i in ordered if i.source in CALENDAR_SOURCES and i.kind != "transcript"]
+    detail = next((i.detail for i in notetakers + transcripts + calendars if i.detail.strip()), "")
     link = next((i.link for i in ordered if i.link), None)
     extra_links = _union([i.link for i in ordered if i.link and i.link != link])
     if extra_links:
@@ -266,12 +270,12 @@ def _merge_entries(entries: list, own: set) -> list:
     return entries
 
 
-def merge_meetings(items: list, cfg: dict | None = None) -> list:
+def merge_meetings(items: list, cfg: dict) -> list:
     """Merge duplicate `meeting` and `transcript` items (run after `assign_clients`).
 
-    `cfg` gives the owner's own addresses, which never count as a shared attendee.
+    `cfg` is required: it gives the owner's own addresses, which never count as a shared attendee.
     """
-    own = own_addresses(_clients(cfg or {}))
+    own = own_addresses(_clients(cfg))
     entries = [[pos, item] for pos, item in enumerate(items)]
     keep = [e for e in entries if not _mergeable(e[1])]
     by_client: dict = {}
@@ -287,23 +291,30 @@ def merge_meetings(items: list, cfg: dict | None = None) -> list:
     # 1. Within each client.
     merged_by_client = {c: _merge_entries(group, own) for c, group in by_client.items()}
 
-    # 2. Each unassigned item against every client's meetings.
+    # 2. Each unassigned item against every client's meetings. Every item is compared with the
+    # step-1 snapshot, and the merges are applied afterwards, so one recording's attendees never
+    # decide whether a later recording matches.
+    snapshot = {c: [e[1] for e in group] for c, group in merged_by_client.items()}
     unassigned = []
+    pending = []
     for entry in loose:
         item = entry[1]
         hits = {}
-        for client, group in merged_by_client.items():
-            matching = [e for e in group if _same_meeting(item, e[1], own)]
+        for client, group in snapshot.items():
+            matching = [(n, m) for n, m in enumerate(group) if _same_meeting(item, m, own)]
             if matching:
-                hits[client] = max(matching, key=lambda e: _overlap_seconds(item, e[1]))
+                hits[client] = max(matching, key=lambda nm: _overlap_seconds(item, nm[1]))[0]
         if len(hits) == 1:
-            client, target = next(iter(hits.items()))
-            target[1] = _merge_group([target[1], replace(item, client=client)])
-            target[0] = min(target[0], entry[0])
+            client, index = next(iter(hits.items()))
+            pending.append((client, index, entry))
         elif len(hits) > 1:
             unassigned.append([entry[0], _with_flag(item, "multi_client")])
         else:
             unassigned.append(entry)
+    for client, index, entry in pending:
+        target = merged_by_client[client][index]
+        target[1] = _merge_group([target[1], replace(entry[1], client=client)])
+        target[0] = min(target[0], entry[0])
 
     result = keep + unassigned + [e for group in merged_by_client.values() for e in group]
     return [item for _, item in sorted(result, key=lambda e: e[0])]
@@ -320,7 +331,7 @@ def select_items(items: list, levels: dict, combined: bool) -> tuple:
     """
     report, hours, unassigned = [], [], []
     for item in items:
-        if item.client is None:
+        if not item.client:
             unassigned.append(item)
             if combined:
                 report.append(item)
@@ -332,6 +343,11 @@ def select_items(items: list, levels: dict, combined: bool) -> tuple:
         if level == "full" or (level == "summary" and item.kind not in LEVEL_EXCLUDED["summary"]):
             report.append(item)
     return report, hours, unassigned
+
+
+def count_dropped(items: list, levels: dict) -> int:
+    """How many assigned items `select_items` leaves out because their client is not in `levels`."""
+    return sum(1 for item in items if item.client and item.client not in levels)
 
 
 def _names(names) -> str:

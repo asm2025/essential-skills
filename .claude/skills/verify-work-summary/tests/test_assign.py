@@ -3,7 +3,7 @@ import json
 import pytest
 
 from ws.assign import (
-    LEVEL_EXCLUDED, assign_clients, client_by_domains, levels_for, merge_meetings, rule_matches,
+    LEVEL_EXCLUDED, assign_clients, client_by_domains, count_dropped, levels_for, merge_meetings, rule_matches,
     select_items,
 )
 from ws.cli import UsageError
@@ -205,10 +205,11 @@ def test_half_of_the_shorter_one_merges():
 
 
 def test_overlap_math_uses_utc_across_dst():
-    # 2026-11-01 Toronto falls back; the same wall clock, different offsets, is an hour apart.
+    # 2026-11-01 Toronto falls back. The wall clocks 00:30-01:30 and 01:00-02:00 overlap, but in UTC
+    # the meetings are 04:30-05:30 and 06:00-07:00, so they are disjoint.
     a = cal("a", title="Same", start="2026-11-01T00:30:00-04:00", end="2026-11-01T01:30:00-04:00")
-    b = cal("b", title="Same", start="2026-11-01T01:30:00-05:00", end="2026-11-01T02:30:00-05:00")
-    assert len(merge_meetings([a, b], make_cfg())) == 2  # UTC: 04:30-05:30 vs 06:30-07:30
+    b = cal("b", title="Same", start="2026-11-01T01:00:00-05:00", end="2026-11-01T02:00:00-05:00")
+    assert len(merge_meetings([a, b], make_cfg())) == 2
     c = cal("c", title="Same", start="2026-11-01T00:45:00-04:00", end="2026-11-01T01:15:00-04:00")
     assert len(merge_meetings([a, c], make_cfg())) == 1
 
@@ -252,6 +253,45 @@ def test_unassigned_merges_into_one_client():
     assert merged.client == "vigilix"
     assert merged.detail.startswith("Fathom summary")
     assert merged.sources == ["graph:cal1", "fathom:f1"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_unassigned_merge_is_order_independent(reverse):
+    m = cal("m", client="vigilix", title="Sync", people=["carol@vigilix.com"])
+    a = mk("a", source="fathom", title="Sync", people=["dan@vigilix.com"], detail="A")
+    # b matches m only through dan, who is a's attendee and not m's
+    b = mk("b", source="fathom", title="Other", people=["dan@vigilix.com"], detail="B")
+    loose = [b, a] if reverse else [a, b]
+    out = merge_meetings([m, *loose], make_cfg())
+    by_id = {i.id: i for i in out}
+    assert set(by_id) == {"m", "b"}
+    assert by_id["b"].client is None and by_id["b"].flags == []
+    assert by_id["m"].sources == ["graph:m", "fathom:a"]
+
+
+def test_two_loose_items_both_merge_into_the_same_meeting():
+    m = cal("m", client="vigilix", title="Sync")
+    a = mk("a", source="fathom", title="Sync", detail="A")
+    b = mk("b", source="transcripts", kind="transcript", title="sync", detail="B")
+    out = merge_meetings([m, a, b], make_cfg())
+    assert [i.id for i in out] == ["m"]
+    assert out[0].sources == ["graph:m", "fathom:a", "transcripts:b"]
+
+
+def test_detail_preference_order():
+    calendar = cal("m", title="Sync", detail="Calendar body")
+    graph_transcript = mk("t", kind="transcript", source="graph", client="vigilix", title="Sync",
+                          detail="Teams transcript")
+    assert merge_meetings([calendar, graph_transcript], make_cfg())[0].detail == "Teams transcript"
+    fathom = mk("f", source="fathom", client="vigilix", title="Sync", detail="Notetaker")
+    assert merge_meetings([calendar, graph_transcript, fathom], make_cfg())[0].detail == "Notetaker"
+    empty_fathom = mk("f", source="fathom", client="vigilix", title="Sync", detail="  ")
+    assert merge_meetings([calendar, graph_transcript, empty_fathom], make_cfg())[0].detail == "Teams transcript"
+
+
+def test_merge_meetings_requires_cfg():
+    with pytest.raises(TypeError):
+        merge_meetings([])
 
 
 def test_unassigned_two_client_match_stays():
@@ -303,7 +343,38 @@ def test_select_levels():
     assert ids(report) == ["fc", "fe", "vc", "vp"]
     assert ids(hours) == ["fc", "fe", "vc", "ve", "vm", "vp"]
     assert ids(unassigned) == ["u1"]
-    assert LEVEL_EXCLUDED["summary"] >= {"email_sent", "meeting"}
+
+
+def test_summary_level_drops_every_excluded_kind():
+    extra = [
+        mk("vchat", kind="chat", client="vigilix"),
+        mk("vtr", kind="transcript", client="vigilix"),
+        mk("vin", kind="email_received", client="vigilix"),
+        mk("vrv", kind="review", source="github", client="vigilix"),
+        mk("vji", kind="jira_issue", source="jira", client="vigilix"),
+    ]
+    report, hours, _ = select_items(sample_items() + extra, {"vigilix": "summary"}, False)
+    for gone in ("vchat", "vtr", "vin", "ve", "vm"):
+        assert gone not in ids(report) and gone in ids(hours)
+    assert {"vc", "vp", "vrv", "vji"} <= set(ids(report))
+
+
+def test_excluded_kinds_constant():
+    assert LEVEL_EXCLUDED["summary"] == {"email_sent", "email_received", "meeting", "chat", "transcript"}
+
+
+def test_count_dropped():
+    assert count_dropped(sample_items(), {"vigilix": "full"}) == 2 + 0 + 1  # flairstech x2, "other" x1
+    assert count_dropped(sample_items(), {"flairstech": "full", "vigilix": "full"}) == 1
+
+
+def test_empty_client_is_unassigned():
+    out = assign_clients([mk("c1", kind="commit", client="")], make_cfg(default_client="vigilix"))[0]
+    assert out.client == "vigilix"  # treated as no client: falls to the default
+    out = assign_clients([mk("c2", kind="commit", client="")], make_cfg())[0]
+    assert out.client is None
+    report, hours, unassigned = select_items([mk("c3", kind="commit", client="")], {"vigilix": "full"}, False)
+    assert (report, hours, ids(unassigned)) == ([], [], ["c3"])
 
 
 def test_hours_level_no_report_items():
@@ -413,13 +484,41 @@ def test_cli_end_to_end(tmp_path, run_script, home_config):
     assert selection == {
         "mode": "audience", "name": "board", "levels": {"vigilix": "summary", "flairstech": "full"},
         "counts": {"vigilix": 3, "flairstech": 1}, "unassigned": 1,
+        "dropped_other_clients": 0, "duplicate_ids": 1,
     }
     assert "unassigned: 1" in r.stdout and "vigilix (summary): 3 items" in r.stdout
+    assert "duplicate_ids: 1" in r.stdout and "dropped_other_clients: 0" in r.stdout
     # a second run ignores its own outputs
     assert run_script("assign.py", "--run", run, "--client", "vigilix").returncode == 0
     selection = json.loads((run / "selection.json").read_text(encoding="utf-8"))
     assert selection["mode"] == "client" and selection["name"] == "vigilix"
+    assert selection["dropped_other_clients"] == 1  # fc belongs to flairstech
+    assert "dropped_other_clients: 1" in run_script("assign.py", "--run", run, "--client", "vigilix").stdout
     assert {i.client for i in read_items(run / "hours-items.jsonl")} == {"vigilix"}
+
+
+def test_cli_failed_run_leaves_no_stale_outputs(tmp_path, run_script, home_config):
+    cfg = make_cfg(audiences={"board": {"clients": {"vigilix": "full"}}})
+    home_config(cfg)
+    run = tmp_path / "run"
+    run.mkdir()
+    write_items(run / "items-git.jsonl", [mk("vc", kind="commit", client="vigilix")])
+    outputs = ["report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl", "selection.json"]
+    assert run_script("assign.py", "--run", run, "--audience", "board").returncode == 0
+    assert all((run / n).exists() for n in outputs)
+    assert run_script("assign.py", "--run", run, "--audience", "bord").returncode == 2
+    assert not any((run / n).exists() for n in outputs)
+    # a bad item line after a good run also leaves nothing
+    assert run_script("assign.py", "--run", run, "--audience", "board").returncode == 0
+    (run / "items-bad.jsonl").write_text("{oops\n", encoding="utf-8")
+    assert run_script("assign.py", "--run", run, "--audience", "board").returncode == 1
+    assert not any((run / n).exists() for n in outputs)
+    assert not list(run.glob("*.tmp"))
+    # a conflicting command line also clears them
+    (run / "items-bad.jsonl").unlink()
+    assert run_script("assign.py", "--run", run, "--audience", "board").returncode == 0
+    assert run_script("assign.py", "--run", run, "--audience", "board", "--combined").returncode == 2
+    assert not any((run / n).exists() for n in outputs)
 
 
 def test_cli_combined(tmp_path, run_script, home_config):

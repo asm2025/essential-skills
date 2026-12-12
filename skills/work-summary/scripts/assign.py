@@ -6,7 +6,9 @@ assign.py - assign clients, merge duplicate meetings, and filter a run's items f
 
 Reads every items-*.jsonl in DIR (the readers' and the agent's items-connector-*.jsonl) and writes
 report-items.jsonl, hours-items.jsonl, unassigned.jsonl, and selection.json:
-{"mode": "audience"|"client"|"combined", "name", "levels", "counts": {client: n}, "unassigned": n}.
+{"mode": "audience"|"client"|"combined", "name", "levels", "counts": {client: n}, "unassigned": n,
+"dropped_other_clients": n, "duplicate_ids": n}. The four outputs of an earlier run are deleted
+first (once the run folder is known), so a failed run leaves nothing to read.
 With none of the three options, the only configured client is used; with several, it is an error.
 
 report-items.jsonl is the only file a report may be written from: it holds the selected clients'
@@ -14,7 +16,8 @@ items, without the email, meeting, chat, and transcript items of a summary clien
 item of an hours client. hours-items.jsonl holds every selected client's items (timesheet.py reads
 it). unassigned.jsonl holds the items that got no client. With --combined the unassigned items are
 also in report-items.jsonl. counts are the items per selected client in hours-items.jsonl.
-Items with a duplicate id across files keep the first. An invalid item line exits 1, naming the
+Items with a duplicate id across files keep the first (duplicate_ids counts the dropped ones);
+dropped_other_clients counts items of clients outside the selection. An invalid item line exits 1, naming the
 file and line.
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
@@ -27,12 +30,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
-from ws.assign import assign_clients, levels_for, merge_meetings, select_items  # noqa: E402
-from ws.cli import ArgParser, RuntimeFailure, run_main  # noqa: E402
+from ws.assign import assign_clients, count_dropped, levels_for, merge_meetings, select_items  # noqa: E402
+from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.items import read_items, write_items  # noqa: E402
 
-OUTPUTS = ("report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl")
 SELECTION = "selection.json"
+OUTPUTS = ("report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl", SELECTION)
 
 
 def build_parser() -> ArgParser:
@@ -45,16 +48,29 @@ def build_parser() -> ArgParser:
     return ap
 
 
-def read_run_items(run_dir: Path) -> list:
-    items, seen = [], set()
+def read_run_items(run_dir: Path) -> tuple:
+    """(items, duplicates): the first item of each id, and how many later ones were dropped."""
+    items, seen, duplicates = [], set(), 0
     for path in sorted(run_dir.glob("items-*.jsonl")):
-        if path.name in OUTPUTS:
-            continue
         for item in read_items(path):
-            if item.id not in seen:
-                seen.add(item.id)
-                items.append(item)
-    return items
+            if item.id in seen:
+                duplicates += 1
+                continue
+            seen.add(item.id)
+            items.append(item)
+    return items, duplicates
+
+
+def remove_outputs(run_dir: Path) -> None:
+    """Delete the outputs of an earlier run (and temp files), so a failed run leaves nothing stale."""
+    for name in OUTPUTS:
+        for path in (run_dir / name, run_dir / (name + ".tmp")):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise RuntimeFailure(f"cannot remove {path}: {exc}") from exc
 
 
 def write_atomic(path: Path, items) -> int:
@@ -64,11 +80,29 @@ def write_atomic(path: Path, items) -> int:
     return count
 
 
+def clean_after_bad_arguments(argv) -> None:
+    """A bad command line (two choices, a typo) still must not leave an earlier run's outputs."""
+    probe = ArgParser(add_help=False)
+    probe.add_argument("--run")
+    try:
+        known, _ = probe.parse_known_args(list(argv))
+    except UsageError:
+        return
+    if known.run and Path(known.run).is_dir():
+        remove_outputs(Path(known.run))
+
+
 def main(argv) -> int:
-    a = build_parser().parse_args(argv)
+    try:
+        a = build_parser().parse_args(argv)
+    except UsageError:
+        clean_after_bad_arguments(argv)
+        raise
     run_dir = Path(a.run)
     if not run_dir.is_dir():
         raise RuntimeFailure(f"{run_dir} is not a folder")
+    # From here on a failure must leave no outputs: an earlier run's files would be stale.
+    remove_outputs(run_dir)
     cfg = wsconfig.load_config()
     levels = levels_for(cfg, a.audience, a.client, a.combined)
     if a.audience:
@@ -78,14 +112,17 @@ def main(argv) -> int:
     else:
         mode, name = "client", a.client or next(iter(levels))
 
-    items = merge_meetings(assign_clients(read_run_items(run_dir), cfg), cfg)
+    read, duplicates = read_run_items(run_dir)
+    items = merge_meetings(assign_clients(read, cfg), cfg)
     report, hours, unassigned = select_items(items, levels, a.combined)
+    dropped = count_dropped(items, levels)
 
     counts = {client: 0 for client in levels}
     for item in hours:
         counts[item.client] += 1
     selection = {
         "mode": mode, "name": name, "levels": levels, "counts": counts, "unassigned": len(unassigned),
+        "dropped_other_clients": dropped, "duplicate_ids": duplicates,
     }
 
     write_atomic(run_dir / "report-items.jsonl", report)
@@ -100,6 +137,8 @@ def main(argv) -> int:
     for client, level in levels.items():
         print(f"  {client} ({'full' if a.combined else level}): {counts[client]} items")
     print(f"unassigned: {len(unassigned)}")
+    print(f"dropped_other_clients: {dropped}")
+    print(f"duplicate_ids: {duplicates}")
     return 0
 
 
