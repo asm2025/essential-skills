@@ -1,6 +1,7 @@
 import itertools
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -82,12 +83,26 @@ def test_run_json(run_script, portal, tmp_path):
     assert meta["args"]["upcoming_days"] == 5
 
 
-def test_upcoming_end_is_null_without_the_flag(run_script, portal, tmp_path):
+def test_run_records_the_ahead_window_without_a_flag(run_script, portal, tmp_path):
     write_config({"vigilix": client([("portal", portal)])})
     run = tmp_path / "run"
-    assert collect(run_script, "--run", run).returncode == 0
+    r = run_script("collect.py", "run", "--period", "last-month", "--sources", "git", "--run", run)
+    assert r.returncode == 0, r.stderr
     meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
-    assert meta["clients"]["vigilix"]["upcoming_end"] is None
+    c = meta["clients"]["vigilix"]
+    assert c["upcoming_end"] is not None
+    assert re.match(r"^[A-Z][a-z]+ \d{4}$", c["ahead_label"])
+    assert meta["args"]["upcoming_days"] is None
+
+
+def test_run_upcoming_days_overrides_the_label(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    r = collect(run_script, "--run", run, "--upcoming-days", "0")
+    assert r.returncode == 0, r.stderr
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    assert meta["clients"]["vigilix"]["ahead_label"].startswith("through ")
+    assert meta["args"]["upcoming_days"] == 0
 
 
 def test_default_run_folder_and_clients(run_script, portal):
@@ -283,9 +298,14 @@ def test_upcoming_end_reaches_the_readers_as_datetimes(monkeypatch, tmp_path):
         assert meta["clients"][name]["upcoming_end"] == moment.isoformat()
     assert ends["vigilix"].tzinfo.key == "America/Toronto" and ends["flairstech"].tzinfo.key == "Africa/Cairo"
 
-    seen.clear()
+    seen.clear()  # without the flag the window still follows from the period
     assert collect_module.main(argv + ["--run", str(tmp_path / "without")]) == 0
-    assert seen[0].upcoming_end is None
+    ends = seen[0].upcoming_end
+    assert set(ends) == {"vigilix", "flairstech"}
+    assert all(isinstance(v, datetime) and v.tzinfo is not None for v in ends.values())
+    meta = json.loads((tmp_path / "without" / "run.json").read_text(encoding="utf-8"))
+    for name, moment in ends.items():
+        assert meta["clients"][name]["upcoming_end"] == moment.isoformat()
 
 
 # --------------------------------------------------------------------------- unexpected reader errors

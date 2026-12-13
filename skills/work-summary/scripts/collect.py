@@ -18,8 +18,11 @@ starts after the run's start time gets the `upcoming` flag here whatever the rea
 today or later never counts a meeting that has not happened.
 
 --period is one of today, yesterday, this-week (default), last-week, this-month, last-month,
-standup. --from and --to (YYYY-MM-DD, inclusive) replace it. --upcoming-days N also records
-the end of the next N workdays per client (0: the end of today) for the calendar readers.
+standup. --from and --to (YYYY-MM-DD, inclusive) replace it. The run always records, per client,
+the end of the look-ahead window (run.json `upcoming_end`) and its label (`ahead_label`), and the
+calendar readers read ahead to it: the end of the period that follows the reported one, or the next
+workday when that period is already over. --upcoming-days N replaces it with the next N workdays
+(0: the end of today).
 
 --sign-in is for a Graph mailbox with no token cache on this machine (no OS-encrypted store, and
 settings.allow_plaintext_token_cache off): the owner signs in during the run (a browser window, or
@@ -52,7 +55,7 @@ from ws import config as wsconfig  # noqa: E402
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.fsutil import write_json_atomic  # noqa: E402
 from ws.items import write_items  # noqa: E402
-from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
+from ws.period import PERIOD_WORDS, ahead_window, client_tz, resolve_period  # noqa: E402
 from ws.remotes import clear_origin_cache  # noqa: E402
 from ws.runfolder import RUN_FILE, SOURCES_FILE, foreign_entries  # noqa: E402
 from ws.sources import CONFIGURED, READERS  # noqa: E402
@@ -205,16 +208,16 @@ def cmd_run(a) -> int:
         work_week = client_cfg["work_week"]
         period = resolve_period(a.period, start=a.start, end=a.end, tz=tz, work_week=work_week, now=now)
         periods[name] = period
-        upcoming_end = None
-        if a.upcoming_days is not None:
-            upcoming_ends[name] = upcoming_window(now, tz, work_week, a.upcoming_days)[1]
-            upcoming_end = upcoming_ends[name].isoformat()
+        upcoming_ends[name], ahead_label = ahead_window(
+            a.period, start=a.start, end=a.end, tz=tz, work_week=work_week, now=now, upcoming_days=a.upcoming_days,
+        )
         clients_meta[name] = {
             "start": period.start.isoformat(),
             "end": period.end.isoformat(),
             "tz": tz.key,
             "workdays": [d.isoformat() for d in period.workdays],
-            "upcoming_end": upcoming_end,
+            "upcoming_end": upcoming_ends[name].isoformat(),
+            "ahead_label": ahead_label,
         }
 
     run_dir = new_run_folder(a.run)
@@ -235,10 +238,7 @@ def cmd_run(a) -> int:
     write_json(run_dir / RUN_FILE, run_meta)
     print(f"RUN={run_dir}")
 
-    ctx = RunContext(
-        run_dir=run_dir, deep=a.deep, now=now, upcoming_end=upcoming_ends if a.upcoming_days is not None else None,
-        sign_in=sign_in,
-    )
+    ctx = RunContext(run_dir=run_dir, deep=a.deep, now=now, upcoming_end=upcoming_ends, sign_in=sign_in)
     states: list[SourceState] = []
     try:
         for source in sources:
