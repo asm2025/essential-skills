@@ -79,6 +79,21 @@ def test_one_client_with_two_addresses_asks_for_the_mailbox():
     ]
 
 
+def test_audience_over_two_clients_asks_even_when_the_report_lists_one():
+    # the report may list fewer clients than the audience covers (a week with items for one only)
+    selection = {"mode": "audience", "name": "flair-manager",
+                 "levels": {"flairstech": "summary", "vigilix": "summary"}}
+    with pytest.raises(UsageError) as exc:
+        choose_sender(make_cfg(), report_for("vigilix"), selection, None)
+    assert str(exc.value).splitlines()[0] == "choose the mailbox for this draft with --mailbox:"
+    assert "  vigilix-mail  me@vigilix.com  (vigilix)" in str(exc.value)
+
+
+def test_client_selection_still_picks_the_clients_mailbox_when_the_report_lists_it():
+    sender = choose_sender(make_cfg(), report_for("vigilix"), client_selection(), None)
+    assert sender.name == "vigilix-mail"
+
+
 def test_two_clients_ask_for_the_mailbox():
     selection = {"mode": "client", "name": "vigilix", "levels": {"vigilix": "full", "flairstech": "full"}}
     with pytest.raises(UsageError, match="^choose the mailbox for this draft with --mailbox:"):

@@ -57,8 +57,9 @@ def _requested_sender(cfg: dict, name: str) -> Sender:
 
 def choose_sender(cfg: dict, report: dict, selection: dict, requested: str | None) -> Sender:
     """The mailbox a draft is created in. Never guessed: `--mailbox`, else the audience's `draft_mailbox`,
-    else the one mailbox address of the single client the report covers, else a usage error that lists the
-    candidates so the owner chooses. A combined report is the owner's alone and gets no draft."""
+    else the one mailbox address of the single client the selection covers (an audience's clients, or the
+    client), else a usage error that lists the candidates so the owner chooses. `report` is not consulted
+    for this: it may list fewer clients than the selection covers. A combined report is the owner's alone and gets no draft."""
     if selection.get("mode") == "combined":
         raise UsageError("a combined report is the owner's alone; drafts are not made for it")
     if requested:
@@ -68,7 +69,9 @@ def choose_sender(cfg: dict, report: dict, selection: dict, requested: str | Non
         if draft:
             return _requested_sender(cfg, draft)
 
-    clients = [entry["client"] for entry in report.get("clients") or []]
+    # The selection, not the report: a report may list fewer clients than the audience covers, and then the
+    # choice is not obvious.
+    clients = list(selection.get("levels") or {})
     if len(clients) == 1:
         own = [s for s in _classic_mailboxes(cfg) if s.client == clients[0]]
         if len({s.address.casefold() for s in own}) == 1:

@@ -47,8 +47,8 @@ when it still matches the report file (line endings, a leading BOM, and whitespa
 may differ, as an editor leaves them), else it exits 1 with `the report changed since <html> was written;
 render the .html again and review it`. The draft goes in the Drafts folder of one Outlook account, chosen
 in this order: --mailbox (a mailbox name from the config, any client), the audience's `draft_mailbox`, the
-one classic Outlook mailbox address of the single client the report covers, else exit 2 with the
-candidates listed. A combined report gets no draft (exit 2). --to and --cc take addresses separated by
+one classic Outlook mailbox address of the single client the selection covers (an audience's clients, or
+the client), else exit 2 with the candidates listed. A combined report gets no draft (exit 2). --to and --cc take addresses separated by
 commas or semicolons; --subject replaces `<Weekly report | Monthly report | Report | Standup | Timesheet>:
 <clients> \u2014 <period label>`. Outlook puts its signature for that account below the report. It needs the
 packages `.html` needs.
