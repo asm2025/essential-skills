@@ -54,21 +54,24 @@ TABLE_ATTRS = ' border="1" cellspacing="0" cellpadding="6"'
 _ATTRS = r"""(\s(?:[^'">]|"[^"]*"|'[^']*')*)?"""
 _OPEN_TAG = re.compile(r"<(%s)%s>" % ("|".join(STYLES), _ATTRS), re.IGNORECASE)
 _TD_TAG = re.compile(r"<td%s>" % _ATTRS, re.IGNORECASE)
-_STYLE_ATTR = re.compile(r"""\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+# One attribute (name, optional value) of a tag's attribute text. Scanning attribute by attribute keeps a
+# `style='...'` inside another attribute's quoted value (a link title) from being taken for the style attribute.
+_ATTR = re.compile(r"""\s+([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?""")
 _INPUT_TAG = re.compile(r"<input\b%s>\s?" % _ATTRS, re.IGNORECASE)
+_WEB_LINK = re.compile(r"(?:https?|mailto):", re.IGNORECASE)
 _QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
 
 
 def _merge_style(attrs: str, style: str) -> str:
     """Return tag attributes with `style` added (existing style values win)."""
     attrs = attrs or ""
-    m = _STYLE_ATTR.search(attrs)
-    if m:
-        existing = (m.group(1) if m.group(1) is not None else m.group(2)).strip()
-        existing = existing.replace('"', "'")  # it moves into a double-quoted value
-        if existing and not existing.endswith(";"):
-            existing += ";"
-        return attrs[:m.start()] + f' style="{style} {existing}"' + attrs[m.end():]
+    for m in _ATTR.finditer(attrs):
+        if m.group(1).lower() == "style":
+            existing = (m.group(2) or "").strip("\"'").strip()
+            existing = existing.replace('"', "'")  # it moves into a double-quoted value
+            if existing and not existing.endswith(";"):
+                existing += ";"
+            return attrs[:m.start()] + f' style="{style} {existing}"' + attrs[m.end():]
     return f'{attrs} style="{style}"'
 
 
@@ -111,8 +114,8 @@ def render_markdown(md_text: str, breaks: bool, *, raw_html: bool = True, images
     """Render Markdown to unstyled HTML (CommonMark plus tables, strikethrough, links, task lists).
 
     raw_html=False escapes raw HTML in the Markdown as text. images=False turns the image
-    syntax into plain text and drops the file: link exception that local images need. Both
-    are for text other people wrote.
+    syntax into plain text and links only http, https, and mailto addresses. Both are for text
+    other people wrote.
     """
     md_text = md_text.replace("\0", "").replace("\r\n", "\n").replace("\r", "\n")
     md = (MarkdownIt("commonmark", {"breaks": breaks, "linkify": True, "html": raw_html})
@@ -127,6 +130,10 @@ def render_markdown(md_text: str, breaks: bool, *, raw_html: bool = True, images
         default_validate = md.validateLink
         # markdown-it rejects file: URLs by default; local image links use them.
         md.validateLink = lambda url: url.strip().lower().startswith("file:") or default_validate(url)
+    else:
+        # Text other people wrote links only to the web or a mail address: a drive path, a `//host/share`
+        # (which Outlook would open over SMB), and a relative path are shown as text.
+        md.validateLink = lambda url: _WEB_LINK.match(url.strip()) is not None
     return md.render(md_text)
 
 
