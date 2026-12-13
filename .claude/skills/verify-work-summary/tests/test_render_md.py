@@ -231,7 +231,26 @@ def test_focus_heading_without_a_label():
 def test_markdown_without_sources_starts_at_heading():
     data = report([{"client": "vigilix", "level": "full", "hours_total": 3.0,
                     "sections": {"highlights": [entry("Shipped login")]}}])
-    text = report_to_markdown(data, STATES, None, with_sources=False)
+    text = report_to_markdown(data, STATES, None, for_email=True)
     assert text.startswith("# Report — ")
     assert "Sources:" not in text
     assert text == report_to_markdown(data, STATES, None).split("\n\n", 1)[1]
+
+
+def test_for_email_leaves_out_sources_and_links_that_are_not_web_or_mail():
+    sections = {"requests": [
+        entry("web", link="https://x.example/a"),
+        entry("mail", link="mailto:sam@x.example"),
+        entry("file", link="file:///D:/My Transcripts/a.txt"),
+        entry("fileplain", link="file:///D:/Transcripts/a.txt"),
+    ]}
+    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+    text = report_to_markdown(data, STATES, None, for_email=True)
+    lines = text.splitlines()
+    assert text.startswith("# Report — ") and "Sources:" not in text
+    assert "- web ([link](https://x.example/a))" in lines
+    assert "- mail ([link](mailto:sam@x.example))" in lines
+    assert "- file" in lines and "- fileplain" in lines
+    assert "file:" not in text
+    # chat and .md keep the file link
+    assert "file:///D:/Transcripts/a.txt" in report_to_markdown(data, STATES, None)

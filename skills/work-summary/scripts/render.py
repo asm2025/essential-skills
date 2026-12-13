@@ -23,7 +23,8 @@ the text.
 
 An `.html` is the report as an email body for the owner to review: a complete UTF-8 HTML document with
 no `Sources:` line. Raw HTML and images in entries are shown as text (entry text comes from other
-people), so no tag, image, or `file:` link is made from it. Only --overwrite applies: --append
+people), so no tag or image is made from it, only http, https, and mailto links are made, and an entry's link
+that is not one of those (a transcript's `file:` path) is left out. Only --overwrite applies: --append
 and --target are a usage error (exit 2). It needs three packages from requirements.txt that `.md`, `.xlsx`,
 and `.csv` do not (markdown-it-py, mdit-py-plugins, linkify-it-py): without them it exits 1.
 
@@ -149,7 +150,7 @@ class Loaded(NamedTuple):
     text: str
     timesheet: list | None   # timesheet.json rows, for a timesheet report
     items: dict              # item id -> Item, from report-items.jsonl
-    email_markdown: str      # the report Markdown without the `Sources:` line, for the `.html` email body
+    email_markdown: str      # the report Markdown for the `.html` email body: no `Sources:` line, no `file:` links
 
 
 def load_run(run: Path, report: dict) -> tuple:
@@ -188,7 +189,7 @@ def load_and_validate(a) -> Loaded:
               file=sys.stderr)
     shown, labels = visible_states(states, selection), read_ahead_labels(run)
     text = report_to_markdown(report, shown, rows, labels)
-    email_markdown = report_to_markdown(report, shown, rows, labels, with_sources=False)
+    email_markdown = report_to_markdown(report, shown, rows, labels, for_email=True)
     return Loaded(report, selection, text, rows, items, email_markdown)
 
 

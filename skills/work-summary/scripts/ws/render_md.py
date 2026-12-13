@@ -74,27 +74,29 @@ def sources_line(states: list) -> str:
 
 
 SAFE_LINK_SCHEMES = ("http", "https", "mailto", "file")
+EMAIL_LINK_SCHEMES = ("http", "https", "mailto")
 
 
-def _safe_link(link) -> str | None:
-    """The link when its scheme is http, https, mailto, or file (any case); otherwise None, so the
-    text is shown without a link (`javascript:` and `data:` links never reach the Markdown)."""
+def _safe_link(link, schemes=SAFE_LINK_SCHEMES) -> str | None:
+    """The link when its scheme is one of `schemes` (any case); otherwise None, so the text is shown
+    without a link (`javascript:` and `data:` links never reach the Markdown). `file:` is allowed for
+    chat and files, where a transcript item links its path; an email does not carry it."""
     if not isinstance(link, str) or not link.strip():
         return None
     try:
         scheme = urlsplit(link.strip()).scheme.lower()
     except ValueError:
         return None
-    return link if scheme in SAFE_LINK_SCHEMES else None
+    return link if scheme in schemes else None
 
 
-def _entry_line(entry: dict, section: str) -> str:
+def _entry_line(entry: dict, section: str, schemes=SAFE_LINK_SCHEMES) -> str:
     """One bullet. Deliberately unlike `report.field_values`, which has no tag prefix: a target cell
     keeps `{blockers}` and `{risks}` apart by field, while the chat answer shows the tag inline."""
     text = re.sub(r"\s*[\r\n]+\s*", " ", entry["text"]).strip()
     if section == "blockers_and_risks" and entry.get("tag"):
         text = f"{entry['tag'].capitalize()}: {text}"
-    link = _safe_link(entry.get("link"))
+    link = _safe_link(entry.get("link"), schemes)
     if link:
         if re.search(r"[\s)]", link):
             plain = re.sub(r"[\r\n]+", " ", link)
@@ -122,12 +124,14 @@ def _timesheet_table(rows: list) -> list:
 
 
 def report_to_markdown(report: dict, states: list, timesheet: list | None, ahead_labels: dict | None = None, *,
-                       with_sources: bool = True) -> str:
+                       for_email: bool = False) -> str:
     """`ahead_labels` maps client -> the label of the period ahead (run.json `ahead_label`); the focus
-    heading reads `Focus for <label>`, or just `Focus` when the client has none. `with_sources=False`
-    leaves out the `Sources:` line, so the text starts at the `# ...` heading (the email body)."""
+    heading reads `Focus for <label>`, or just `Focus` when the client has none. `for_email=True`
+    makes the email body: no `Sources:` line (the text starts at the `# ...` heading) and no entry link
+    that is not an http, https, or mailto link (a transcript's `file:` path means nothing to the reader)."""
     report_type = report.get("type", "report")
-    out = [sources_line(states), ""] if with_sources else []
+    out = [] if for_email else [sources_line(states), ""]
+    schemes = EMAIL_LINK_SCHEMES if for_email else SAFE_LINK_SCHEMES
     out.append(f"# {TITLES.get(report_type, 'Report')} — {report['period']['label']}")
     if report_type == "timesheet":
         if timesheet is None:
@@ -147,8 +151,8 @@ def report_to_markdown(report: dict, states: list, timesheet: list | None, ahead
                 heading = HEADINGS[section]
                 if section == "focus" and (ahead_labels or {}).get(client["client"]):
                     heading = f"{heading} for {ahead_labels[client['client']]}"
-                out += ["", f"### {heading}", *(_entry_line(e, section) for e in entries)]
+                out += ["", f"### {heading}", *(_entry_line(e, section, schemes) for e in entries)]
     unassigned = report.get("unassigned") or []
     if unassigned:
-        out += ["", "## Unassigned", *(_entry_line(e, "") for e in unassigned)]
+        out += ["", "## Unassigned", *(_entry_line(e, "", schemes) for e in unassigned)]
     return "\n".join(out) + "\n"
