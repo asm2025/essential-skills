@@ -4,6 +4,7 @@ import pytest
 
 from ws import config as wsconfig
 from ws import ledger
+from ws.hours import Row
 from ws.items import Item, write_items
 from ws.paths import ledger_dir
 
@@ -36,6 +37,8 @@ def build_run(tmp_path, items, clients=("acme",), created=CREATED):
     }
     (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
     write_items(run / "hours-items.jsonl", items)
+    selection = {"mode": "client", "name": clients[0], "levels": {c: "full" for c in clients}}
+    (run / "selection.json").write_text(json.dumps(selection), encoding="utf-8")
     return run
 
 
@@ -282,3 +285,122 @@ def test_not_a_run_folder(tmp_path, run_script):
     assert r.returncode == 1
     assert "run.json" in r.stderr
     assert run_script("timesheet.py").returncode == 2
+
+
+def test_confirm_twice_replaces_the_period_in_the_ledger(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    assert run_script("timesheet.py", "estimate", "--run", run).returncode == 0
+    assert run_script("timesheet.py", "confirm", "--run", run).returncode == 0
+    write_items(run / "hours-items.jsonl", [item("c3", "commit", "2026-12-09T09:00:00+00:00", project="api")])
+    assert run_script("timesheet.py", "estimate", "--run", run).returncode == 0
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert "acme: removed 2 ledger rows of 2026-12-07..2026-12-11 that this confirmation no longer has" in r.stdout
+    assert [(x["date"], x["task_key"]) for x in ledger.load("acme", "2026-12")] == [("2026-12-09", "repo:api")]
+
+
+def test_confirm_clears_a_client_whose_rows_all_went_away(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    run_script("timesheet.py", "estimate", "--run", run)
+    run_script("timesheet.py", "confirm", "--run", run)
+    write_items(run / "hours-items.jsonl", [])
+    run_script("timesheet.py", "estimate", "--run", run)
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert "acme: removed 3 ledger rows" in r.stdout
+    assert ledger.load("acme", "2026-12") == []
+
+
+def test_confirm_does_not_report_rows_it_replaces(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    run_script("timesheet.py", "estimate", "--run", run)
+    run_script("timesheet.py", "confirm", "--run", run)
+    run_script("timesheet.py", "estimate", "--run", run)
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert "removed" not in r.stdout
+
+
+def test_confirm_with_rows_but_no_client_period_exits_1_and_writes_nothing(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    run_script("timesheet.py", "estimate", "--run", run)
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    del meta["clients"]["acme"]["start"]
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 1 and "no valid period for client 'acme'" in r.stderr
+    assert not (run / "timesheet.json").exists()
+    assert ledger.load("acme", "2026-12") == []
+
+
+def test_confirm_skips_a_client_with_no_rows_and_no_period(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items(), clients=("acme", "globex"))
+    run_script("timesheet.py", "estimate", "--run", run)
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    del meta["clients"]["globex"]["start"]
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert len(ledger.load("acme", "2026-12")) == 3
+
+
+def test_confirm_keeps_ledger_rows_outside_the_period(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    ledger.upsert([Row(date="2026-12-01", client="acme", project="portal", task="portal", task_key="repo:portal",
+                       proposed_hours=2.0, basis="b", final_hours=2.0, items=["old"])], "t0")
+    run_script("timesheet.py", "estimate", "--run", run)
+    assert run_script("timesheet.py", "confirm", "--run", run).returncode == 0
+    assert [x["date"] for x in ledger.load("acme", "2026-12")] == ["2026-12-01", "2026-12-08", "2026-12-08", "2026-12-09"]
+
+
+def test_confirm_uses_the_clients_zone_for_the_period_days(tmp_path, run_script):
+    # 2026-12-07T00:00 in Cairo (+02:00) is 2026-12-06T22:00Z; the period is Dec 7 to Dec 11 there.
+    run = build_run(tmp_path, [item("c1", "commit", "2026-12-07T08:00:00+00:00", project="portal")])
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    meta["clients"]["acme"].update(start="2026-12-06T22:00:00+00:00", end="2026-12-11T22:00:00+00:00",
+                                   tz="Africa/Cairo")
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    ledger.upsert([Row(date="2026-12-11", client="acme", project="p", task="p", task_key="x:late",
+                       proposed_hours=1.0, basis="b", final_hours=1.0, items=["o"]),
+                   Row(date="2026-12-12", client="acme", project="p", task="p", task_key="x:after",
+                       proposed_hours=1.0, basis="b", final_hours=1.0, items=["o"])], "t0")
+    run_script("timesheet.py", "estimate", "--run", run)
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert "removed 1 ledger rows of 2026-12-07..2026-12-11" in r.stdout
+    assert [x["task_key"] for x in ledger.load("acme", "2026-12")] == ["repo:portal", "x:after"]
+
+
+def test_dropped_row_is_left_out_of_timesheet_json(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    run_script("timesheet.py", "estimate", "--run", run)
+    run_script("timesheet.py", "adjust", "--run", run, "--row", "1", "--hours", "0")
+    run_script("timesheet.py", "confirm", "--run", run)
+    sheet = json.loads((run / "timesheet.json").read_text(encoding="utf-8"))
+    assert len(sheet) == 2 and all(r["final_hours"] > 0 for r in sheet)
+    assert any(r["final_hours"] == 0 for r in ledger.load("acme", "2026-12"))
+    run_script("timesheet.py", "estimate", "--run", run)
+    rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
+    assert rows[0]["final_hours"] == 0
+
+
+def test_estimate_and_adjust_delete_a_stale_timesheet(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    run_script("timesheet.py", "estimate", "--run", run)
+    run_script("timesheet.py", "confirm", "--run", run)
+    assert (run / "timesheet.json").exists()
+    run_script("timesheet.py", "adjust", "--run", run, "--row", "1", "--hours", "3")
+    assert not (run / "timesheet.json").exists()
+    run_script("timesheet.py", "confirm", "--run", run)
+    assert (run / "timesheet.json").exists()
+    assert run_script("timesheet.py", "estimate", "--run", run).returncode == 0
+    assert not (run / "timesheet.json").exists()
+
+
+def test_confirm_without_selection_exits_1(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    run_script("timesheet.py", "estimate", "--run", run)
+    (run / "selection.json").unlink()
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 1 and "no selection.json; run assign.py --run" in r.stderr
+    assert not (run / "timesheet.json").exists()

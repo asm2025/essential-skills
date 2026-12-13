@@ -113,3 +113,43 @@ def test_bad_names_and_corrupt_file():
     path.write_text("{not json", encoding="utf-8")
     with pytest.raises(RuntimeFailure):
         ledger.load("acme", "2026-12")
+
+
+def test_replace_period_deletes_the_client_period_and_writes_the_rows():
+    ledger.upsert([
+        mkrow(["a"], final=1.0, date="2026-11-30"), mkrow(["b"], final=1.0, date="2026-12-07"),
+        mkrow(["c"], final=1.0, key="repo:api", date="2026-12-08"), mkrow(["d"], final=1.0, date="2026-12-20"),
+        mkrow(["e"], final=1.0, date="2026-12-08", client="globex"),
+    ], "t1")
+    replaced = ledger.replace_period(
+        "acme", "2026-12-07", "2026-12-11", [mkrow(["b"], final=3.0, date="2026-12-07")], "t2")
+    assert replaced == 1  # repo:api on 2026-12-08 is gone and not replaced; the 2026-12-07 row is replaced
+    rows = ledger.load("acme", "2026-12")
+    assert [(r["date"], r["task_key"], r["final_hours"]) for r in rows] == [
+        ("2026-12-07", "repo:portal", 3.0), ("2026-12-20", "repo:portal", 1.0)]
+    assert len(ledger.load("acme", "2026-11")) == 1
+    assert len(ledger.load("globex", "2026-12")) == 1
+
+
+def test_replace_period_without_rows_clears_the_period_and_deletes_empty_files():
+    ledger.upsert([mkrow(["a"], final=1.0, date="2026-12-07")], "t1")
+    assert ledger.replace_period("acme", "2026-12-07", "2026-12-11", [], "t2") == 1
+    assert not (ledger_dir() / "acme" / "2026-12.json").exists()
+    assert ledger.replace_period("acme", "2026-12-07", "2026-12-11", [], "t2") == 0
+
+
+def test_replace_period_spans_months_and_includes_both_end_days():
+    ledger.upsert([
+        mkrow(["a"], final=1.0, date="2026-11-30"), mkrow(["b"], final=1.0, date="2026-12-01"),
+        mkrow(["c"], final=1.0, date="2026-12-02"), mkrow(["d"], final=1.0, date="2026-11-29"),
+    ], "t1")
+    assert ledger.replace_period("acme", "2026-11-30", "2026-12-01", [], "t2") == 2
+    assert [r["date"] for r in ledger.load("acme", "2026-11")] == ["2026-11-29"]
+    assert [r["date"] for r in ledger.load("acme", "2026-12")] == ["2026-12-02"]
+
+
+def test_replace_period_needs_final_hours_and_writes_nothing_then():
+    ledger.upsert([mkrow(["a"], final=1.0, date="2026-12-07")], "t1")
+    with pytest.raises(RuntimeFailure):
+        ledger.replace_period("acme", "2026-12-07", "2026-12-11", [mkrow(["b"])], "t2")
+    assert len(ledger.load("acme", "2026-12")) == 1

@@ -111,7 +111,7 @@ Show the proposal in chat and take corrections until the owner confirms. Map the
 |---|---|
 | "Tue: 6h total" | `timesheet.py adjust --run <run> --day <that date> --total 6` (add `--client <c>` when several clients have rows that day). It spreads 6 hours over that day's rows in proportion to their proposed hours, rounded to the step. |
 | "task 3 is 2h" | `timesheet.py adjust --run <run> --row 3 --hours 2` (the row number the table printed). |
-| "drop row 4" | `timesheet.py adjust --run <run> --row 4 --hours 0` |
+| "drop row 4" | `timesheet.py adjust --run <run> --row 4 --hours 0`. A row at 0 hours is left out of every output (`timesheet.json`, chat, `.md`, `.xlsx`, `.csv`, and the day's `Total`) and stays at 0 in the ledger, so the next estimate reuses the 0. |
 | "looks right" | `timesheet.py confirm --run <run>` |
 
 Only `confirm` sets the unset `final_hours` to the proposal, writes the ledger (`<home>/ledger/<client>/<yyyy-mm>.json`, one entry per row with its proposed hours, final hours, basis, item ids, and the confirmation time), and writes `<run>/timesheet.json`. Running the same period again reuses the confirmed rows; rows with new activity are marked `new`. `timesheet.py ledger list [--client C]`, `ledger show --client C --month YYYY-MM`, and `ledger remove --client C (--all | --date D --task KEY --month M)` correct or clear entries; `remove` needs `--all` or at least one of `--date`, `--task`, `--month`.

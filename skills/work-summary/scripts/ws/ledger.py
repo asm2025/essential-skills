@@ -2,7 +2,8 @@
 
 Each file is a JSON list with one entry per row: date, client, project, task, task_key,
 proposed_hours, final_hours, basis, items, and confirmed_at. A row is identified by
-(date, client, task_key), and its file is chosen by the month of its date.
+(date, client, task_key), and its file is chosen by the month of its date. `replace_period` swaps a
+client's whole period for new rows; `upsert` only adds or replaces single rows.
 """
 
 import json
@@ -119,6 +120,41 @@ def upsert(rows: list, confirmed_at: str) -> None:
         for entry in new_entries:
             current[(entry["date"], entry["task_key"])] = entry
         save(client, month, sorted(current.values(), key=_sort_key))
+
+
+def replace_period(client: str, first_day: str, last_day: str, rows: list, confirmed_at: str) -> int:
+    """Delete every entry of the client dated first_day to last_day (ISO dates, both included), then
+    write the rows as `upsert` does. A month file left empty is deleted.
+
+    Returns how many deleted entries the rows do not replace (same date and task_key). Every row must
+    belong to the client and have final_hours; nothing is written otherwise.
+    """
+    entries = [stored_row(row, confirmed_at) for row in rows]  # validate before writing anything
+    wrong = sorted({e["client"] for e in entries if e["client"] != client})
+    if wrong:
+        raise RuntimeFailure(f"cannot replace the period of {client} with rows of {', '.join(wrong)}")
+    replaced = {(e["date"], e["task_key"]) for e in entries}
+    dropped = 0
+    for month in months(client):
+        if not first_day[:7] <= month <= last_day[:7]:
+            continue
+        current = load(client, month)
+        kept = [r for r in current if not first_day <= str(r.get("date", "")) <= last_day]
+        if len(kept) == len(current):
+            continue
+        dropped += sum(
+            1 for r in current if first_day <= str(r.get("date", "")) <= last_day
+            and (r.get("date"), r.get("task_key")) not in replaced
+        )
+        if kept:
+            save(client, month, kept)
+        else:
+            try:
+                _path(client, month).unlink()
+            except OSError as exc:
+                raise RuntimeFailure(f"cannot remove the ledger file {_path(client, month)}: {exc}") from exc
+    upsert(rows, confirmed_at)
+    return dropped
 
 
 def remove(client: str, date: str | None, task_key: str | None, month: str | None) -> int:

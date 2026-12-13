@@ -227,6 +227,19 @@ def test_timesheet_levels_in_chat_and_file(tmp_path, run_script):
     assert "Sam" not in written.read_text(encoding="utf-8")
 
 
+def test_zero_hour_timesheet_row_gets_no_line_in_the_csv(tmp_path, run_script):
+    def sheet_row(task, hours):
+        return {"date": "2026-12-07", "client": "vigilix", "project": "Portal", "task": task, "task_key": "",
+                "proposed_hours": 1, "final_hours": hours, "basis": "b", "items": [], "confirmed_at": "x"}
+    rows = [sheet_row("Login work", 2), sheet_row("Dropped chore", 0)]
+    run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=rows)
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "ts.csv")
+    assert result.returncode == 0, result.stderr
+    (written,) = list(tmp_path.glob("*-ts.csv"))
+    text = written.read_text(encoding="utf-8-sig")
+    assert "Login work" in text and "Dropped chore" not in text
+
+
 def test_timesheet_row_without_final_hours_is_refused_by_the_cli(tmp_path, run_script):
     rows = [{"date": "2026-12-07", "client": "vigilix", "project": "", "task": "t", "final_hours": None,
              "proposed_hours": 1, "basis": "b"}]

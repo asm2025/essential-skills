@@ -273,7 +273,8 @@ def timesheet_rows_for(rows: list, levels: dict) -> list:
     A `full` client keeps its rows. A `summary` or `hours` client gets one row per day with the task
     `Total`, no project, no basis, and the day's summed final hours: meeting titles and email counts
     are the detail those levels exclude. A row of a client outside `levels` is refused, and so is a
-    row of the wrong shape (a RuntimeFailure that names its number).
+    row of the wrong shape (a RuntimeFailure that names its number). A row with 0 final hours (a dropped
+    row) is left out, and so is a `Total` row that would hold 0.
     """
     _check_rows(rows)
     outside = sorted({str(r.get("client")) for r in rows if r.get("client") not in levels})
@@ -284,6 +285,8 @@ def timesheet_rows_for(rows: list, levels: dict) -> list:
     totals: dict = {}
     for row in rows:
         hours = final_hours(row)
+        if hours == 0:
+            continue
         client = row["client"]
         if levels[client] == "full":
             out.append(row)

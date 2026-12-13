@@ -285,6 +285,19 @@ def row(date, client, task, hours, project="Portal", basis="meeting 30m", key=""
             "proposed_hours": hours, "final_hours": hours, "basis": basis, "items": ["a"], "confirmed_at": "t"}
 
 
+def test_zero_hour_rows_are_left_out():
+    rows = [row("2026-12-08", "acme", "A", 0.0), row("2026-12-08", "acme", "B", 1.0),
+            row("2026-12-09", "globex", "C", 0.0), row("2026-12-09", "globex", "D", 0.0)]
+    out = timesheet_rows_for(rows, {"acme": "full", "globex": "summary"})
+    assert [(r["client"], r["final_hours"]) for r in out] == [("acme", 1.0)]
+
+
+def test_zero_hour_rows_do_not_count_in_a_total_row():
+    rows = [row("2026-12-08", "globex", "A", 0.0), row("2026-12-08", "globex", "B", 1.5)]
+    (total,) = timesheet_rows_for(rows, {"globex": "hours"})
+    assert (total["task"], total["final_hours"], total["proposed_hours"]) == ("Total", 1.5, 1.5)
+
+
 def test_timesheet_rows_full_client_unchanged():
     rows = [row("2026-12-07", "vigilix", "Login", 2.0), row("2026-12-07", "vigilix", "Email", 0.5)]
     assert timesheet_rows_for(rows, {"vigilix": "full"}) == rows

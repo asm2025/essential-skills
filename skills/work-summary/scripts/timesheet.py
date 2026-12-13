@@ -17,10 +17,14 @@ time add no hours.
 adjust updates timesheet-proposed.json: --day spreads a total over that day's rows in proportion to
 their proposed hours (--client is required when the day has rows for several clients); --row sets
 one row, by the number estimate printed.
-confirm sets every unset final_hours to proposed_hours, writes the ledger
-(<home>/ledger/<client>/<yyyy-mm>.json), and writes DIR/timesheet.json: a JSON list of the rows
-(date, client, project, task, task_key, proposed_hours, final_hours, basis, items, confirmed_at),
-sorted by date, client, and task.
+estimate and adjust delete DIR/timesheet.json, so confirm again before rendering.
+confirm sets every unset final_hours to proposed_hours, replaces each selected client's period in the
+ledger (<home>/ledger/<client>/<yyyy-mm>.json) with the rows, and writes DIR/timesheet.json: a JSON list
+of the rows with hours above 0 (date, client, project, task, task_key, proposed_hours, final_hours, basis,
+items, confirmed_at), sorted by date, client, and task. It needs DIR/selection.json (from assign.py) for
+the clients and run.json for their periods. A client whose rows all went away is cleared for the period.
+For each client it prints "<client>: removed <n> ledger rows of <first>..<last> that this confirmation no
+longer has" when earlier rows of the period are gone; a source skipped in this run drops its rows.
 ledger remove needs --all or at least one of --date, --task, --month.
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
@@ -29,7 +33,7 @@ import json
 import math
 import sys
 from dataclasses import asdict, fields
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -42,7 +46,7 @@ from ws.fsutil import write_json_atomic  # noqa: E402
 from ws.hours import Row, estimate, order_key, spread_total  # noqa: E402
 from ws.items import read_items  # noqa: E402
 from ws.period import client_tz  # noqa: E402
-from ws.runfolder import PROPOSED_FILE, RUN_FILE, SHEET_FILE  # noqa: E402
+from ws.runfolder import PROPOSED_FILE, RUN_FILE, SELECTION_FILE, SHEET_FILE  # noqa: E402
 from ws.times import parse_source_time  # noqa: E402
 
 ITEMS_FILE = "hours-items.jsonl"
@@ -195,6 +199,14 @@ def client_period(run_meta: dict, name: str) -> tuple[datetime, datetime]:
     return start, end
 
 
+def delete_stale_sheet(run_dir: Path) -> None:
+    """Remove timesheet.json: it no longer matches the proposal being written."""
+    try:
+        (run_dir / SHEET_FILE).unlink(missing_ok=True)
+    except OSError as exc:
+        raise RuntimeFailure(f"cannot remove {run_dir / SHEET_FILE}: {exc}") from exc
+
+
 def cmd_estimate(a) -> int:
     run_dir = run_folder(a.run)
     items_path = run_dir / ITEMS_FILE
@@ -210,6 +222,7 @@ def cmd_estimate(a) -> int:
     periods = {name: client_period(run_meta, name) for name in sorted({i.client for i in items if i.client})}
     rows = estimate(items, cfg["settings"]["hours"], zones(cfg, run_meta), now=now, period_by_client=periods)
     rows = ledger.reuse(rows)
+    delete_stale_sheet(run_dir)
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     if rows:
         print_table(rows)
@@ -248,21 +261,57 @@ def cmd_adjust(a) -> int:
             raise UsageError(f"{day} has rows for several clients ({', '.join(names)}); pass --client")
         step = wsconfig.load_valid_config()["settings"]["hours"]["round_to_hours"]
         spread_total(chosen, total, step)
+    delete_stale_sheet(run_dir)
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     print_table(rows)
     return 0
 
 
+def period_days(run_meta: dict, name: str, zone) -> tuple[str, str]:
+    """The first and last local day of the client's period, in its zone."""
+    start, end = client_period(run_meta, name)
+    last = end - timedelta(microseconds=1)
+    return start.astimezone(zone).date().isoformat(), last.astimezone(zone).date().isoformat()
+
+
 def cmd_confirm(a) -> int:
     run_dir = run_folder(a.run)
+    selection_path = run_dir / SELECTION_FILE
+    if not selection_path.is_file():
+        raise RuntimeFailure(f"no {SELECTION_FILE}; run assign.py --run {run_dir} first")
+    selection = read_json(selection_path)
+    levels = selection.get("levels") if isinstance(selection, dict) else None
+    if not isinstance(levels, dict):
+        raise RuntimeFailure(f"{selection_path} has no 'levels' object")
     rows = read_rows(run_dir)
+    outside = sorted({r.client for r in rows if r.client not in levels})
+    if outside:
+        raise RuntimeFailure(f"{PROPOSED_FILE} has rows for clients not in {SELECTION_FILE}: {', '.join(outside)}")
     for row in rows:
         if row.final_hours is None:
             row.final_hours = row.proposed_hours
+    run_meta = read_json(run_dir / RUN_FILE)
+    zone_by_client = zones(wsconfig.load_valid_config(), run_meta)
+    plan = []  # (client, first day, last day, rows); every period is checked before the ledger is touched
+    for client in levels:
+        client_rows = [r for r in rows if r.client == client]
+        try:
+            if client not in zone_by_client:
+                raise RuntimeFailure(f"no time zone for client '{client}' in the config or {RUN_FILE}")
+            first, last = period_days(run_meta, client, zone_by_client[client])
+        except RuntimeFailure:
+            if client_rows:
+                raise
+            continue
+        plan.append((client, first, last, client_rows))
     confirmed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    ledger.upsert(rows, confirmed_at)
+    for client, first, last, client_rows in plan:
+        removed = ledger.replace_period(client, first, last, client_rows, confirmed_at)
+        if removed:
+            print(f"{client}: removed {removed} ledger rows of {first}..{last} that this confirmation no longer has")
     entries = sorted(
-        (ledger.stored_row(r, confirmed_at) for r in rows), key=lambda e: order_key(e["date"], e["client"], e["task"])
+        (ledger.stored_row(r, confirmed_at) for r in rows if r.final_hours > 0),
+        key=lambda e: order_key(e["date"], e["client"], e["task"]),
     )
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     write_json(run_dir / SHEET_FILE, entries)
