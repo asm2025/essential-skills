@@ -24,9 +24,9 @@ I use a small local tool that builds my weekly work summary and timesheet from m
 | `Calendars.Read` | List my meetings, for the report and my timesheet |
 | `Chat.Read` | List the Teams messages I sent, for the report |
 | `OnlineMeetings.Read` | Find my Teams meetings by their join link |
-| `OnlineMeetingTranscript.Read.All` | Read the transcripts of the meetings I attended, for meeting notes |
+| `OnlineMeetingTranscript.Read.All` | Read the transcripts of the meetings I organized, for meeting notes |
 
-These are delegated permissions: the tool acts only as me, can see only what I can already see, and has no access of its own. It writes nothing: it does not send, change, or delete mail, events, or chats. Nothing is sent to a third party: the data stays on my computer, and the sign-in tokens are kept in my operating system's encrypted store.
+These are delegated permissions: the tool acts only as me, can see only what I can already see, and has no access of its own. It writes nothing: it does not send, change, or delete mail, events, or chats. Nothing is sent to a third party: the data stays on my computer, and the sign-in tokens are not written to disk in plain text unless I opt in.
 
 **How to grant consent**
 

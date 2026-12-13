@@ -2,7 +2,7 @@
 
 The config is one JSON file. Its place, first match wins: `$WORK_SUMMARY_CONFIG`, then `$WORK_SUMMARY_HOME/config.json`, then `~/.work-summary/config.json` (`%USERPROFILE%\.work-summary\config.json` on Windows). `WORK_SUMMARY_HOME` also moves the `ledger/` and `tokens/` folders. `config.py path` prints the file in use. No secret is ever stored in it: Bitbucket tokens live in the OS keychain and Graph tokens in an encrypted cache under `tokens/`.
 
-Every write is validated before it is saved: a change that fails validation exits `1`, lists each problem, and leaves the file as it was. A `--set` value of the wrong type for its field (`--set teams=1`, where a bool is needed) is a usage error and exits `2`. Missing fields are filled with the defaults below when the file is read. `collect.py`, `assign.py`, `timesheet.py`, `render.py`, `auth.py`, and `config.py check` validate the file whenever they load it: a hand edit with a mistake (an empty `work_week`, a `domains` that is a string) stops them with `ERROR:` and one line per problem, and exit `1`.
+Every write is validated before it is saved: a change that fails validation exits `1`, lists each problem, and leaves the file as it was. A `--set` value of the wrong type for an entity field (`--set teams=1`, where a bool is needed) is a usage error and exits `2`; a wrong value given to `settings set` fails validation and exits `1`. Missing fields are filled with the defaults below when the file is read. `collect.py`, `assign.py`, `timesheet.py`, `render.py`, `auth.py`, and `config.py check` validate the file whenever they load it: a hand edit with a mistake (an empty `work_week`, a `domains` that is a string) stops them with `ERROR:` and one line per problem, and exit `1`.
 
 ## How `config.py` is called
 
@@ -154,7 +154,7 @@ python <skill-dir>/scripts/config.py target add vigilix-weekly-notes --set 'shee
 Templates use `{field}` and `{field:format}`; `{{` and `}}` are literal braces. An unknown field is an error that lists the available ones. A cell that is only a number field (`{hours_total}`) stays a number so a sheet can sum it.
 
 - Every row kind: `me.name`, `client`, `period_start`, `period_end`, `week_monday` (the Monday of the period's first day), `hours_total`.
-- With `row_per` of `report` or `client`: the report's sections, as `- text` lines (`highlights`, `progress`, `meetings`, `blockers_and_risks`, `requests`, `next_steps` for a report; `done`, `today`, `blockers` for a standup), plus `blockers` and `risks` for a report, split from the `blocker` and `risk` tags.
+- With `row_per` of `report` or `client`: the report's sections, as `- text` lines (`highlights`, `progress`, `meetings`, `blockers_and_risks`, `requests`, `next_steps` for a report; `done`, `today`, `blockers` for a standup), plus, for a report, also `blockers` or `risks`, split from the `blocker` and `risk` tags.
 - With `row_per` of `item`: `text`, `link`, `tag`, `date`, `source`; for a timesheet, `date`, `project`, `task`, `hours`, `basis`.
 - Date fields take `strftime` codes. `%-d` and `%-m` give no leading zero on every OS, and `%b`, `%B`, `%a`, `%A` are English whatever the machine's locale.
 
@@ -164,7 +164,7 @@ Key `name`. Rules place items that no reader gave a client. They are checked in 
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `match` | object | required | Non-empty. Keys, all of which must hold: `meeting_title` (case-insensitive substring of a meeting or transcript title), `email_subject` (substring of an email subject), `attendee` (an address, or `@domain.com` for a whole domain), `repo_path` (a glob such as `D:/Work/Vigilix/*`, matched against the item's repo path with `/` separators, ignoring case). Values are non-empty strings. |
+| `match` | object | required | Non-empty. Keys, all of which must hold: `meeting_title` (case-insensitive substring of a meeting or transcript title), `email_subject` (case-insensitive substring of an email subject), `attendee` (an address, or `@domain.com` for a whole domain), `repo_path` (a glob such as `D:/Work/Vigilix/*`, matched against the item's repo path with `/` separators, ignoring case). Values are non-empty strings. |
 | `client` | string | required | An existing client. |
 
 ```bash

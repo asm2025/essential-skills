@@ -307,7 +307,7 @@ def login(
     app, kind = build_app(mailbox, allow_plaintext)
     if kind == "none":
         announce(
-            "Warning: no token cache is available, so this sign-in will not persist past this command. "
+            "WARNING: no token cache is available, so this sign-in will not persist past this command. "
             "Set settings.allow_plaintext_token_cache to true, or install an OS keyring "
             "(Credential Manager, Keychain, libsecret); or sign in on each run with collect.py run --sign-in."
         )

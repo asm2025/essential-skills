@@ -7,7 +7,7 @@ description: Summarizes what the owner worked on for one or more clients, from g
 
 The owner works for several clients at once, each with its own mailbox, Jira, repos, and meetings. This skill collects the owner's activity for a period, keeps each client's data apart, and writes a report for the right audience. Python scripts read the local sources and do the filtering, hour arithmetic, and file writing; you read the connectors (Jira, Microsoft 365, notetakers), write the report text, and drive the scripts.
 
-`<skill-dir>` is the folder holding this file. Run the scripts with `python` on Windows and `python3` on macOS and Linux. Every script exits `0` on success, `1` on a runtime error (the message is on stderr as `ERROR: ...`), and `2` on a usage error. Read the message and fix the cause; never retry the same call unchanged.
+`<skill-dir>` is the folder holding this file. Run the scripts with `python` on Windows and `python3` on macOS and Linux. Every script exits `0` on success, `1` on a runtime error (the message is on stderr as `ERROR: ...`), and `2` on a usage error. A missing package fails at import with a Python traceback instead, which the Dependencies check below prevents. Read the message and fix the cause; never retry the same call unchanged.
 
 References, loaded only when a step points at them:
 
@@ -48,7 +48,7 @@ If pip refuses with `externally-managed-environment`, ask whether to install wit
 
 ## Calling the skill
 
-Plain words are read by you; the options exist as flags on the scripts.
+Plain words are read by you; most options exist as flags on the scripts.
 
 ```
 /work-summary
@@ -65,7 +65,7 @@ Plain words are read by you; the options exist as flags on the scripts.
 - **Period:** `today`, `yesterday`, `this week`, `last week`, `this month`, `last month`, or `--from YYYY-MM-DD --to YYYY-MM-DD` (inclusive). The default is this week, or the standup period for a standup.
 - **Who it is for:** `for <audience>` (that audience's clients, each at its detail level), `for <client>` or `--client <client>` (that client alone, at full detail), or `--combined` (every client plus Unassigned, for the owner only). With none given: the only client when just one is configured; otherwise ask, listing the audiences (`config.py audience list`), the clients (`config.py client list`), and the combined view.
 - **Output:** chat by default. A file only when the owner names one: a path such as `D:\out\ts.xlsx`, or a bare type (`md`, `xlsx`, `csv`). `into <target>` picks a saved layout (`config.py target list`). `--append` takes the exact path of an existing file; `--overwrite` takes the exact path of a file to replace (it also creates one that is missing).
-- **Other options:** `--deep` reads full meeting transcripts; `--language <name>` writes the report in that language (default English; names, issue keys, and quotes stay as written).
+- **Other options:** `--deep` reads full meeting transcripts; `--language <name>` is not a script flag: you write the report text in that language (default English; names, issue keys, and quotes stay as written) and set `"language"` in the report file.
 
 ## Workflow
 

@@ -226,6 +226,7 @@ def test_login_warns_before_the_browser_when_the_sign_in_will_not_persist(monkey
     assert graph_auth.login(MAILBOX, False, False, announce=announce) == "none"
     warning, calls_then = seen[0]
     assert calls_then == []  # before the browser opens
+    assert warning.startswith("WARNING:")
     assert "will not persist" in warning and "allow_plaintext_token_cache" in warning and "keyring" in warning
 
 

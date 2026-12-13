@@ -33,7 +33,7 @@ Agent skills. Each folder under `skills/` is self-contained: a `SKILL.md` the ag
 - **Keep clients apart.** Each item is assigned to a client by its source, then your rules, then email domains; an item that matches two clients stays Unassigned. A report for one manager is built from only that audience's clients, each at its own detail level (`full`, `summary`, or `hours`), and the filter runs in code, not in the prompt.
 - **Three report types.** A weekly or monthly manager report, a timesheet, and standup notes, for any period (`today`, `last week`, `--from` and `--to`).
 - **Timesheets you confirm.** Hours are estimated from meetings, commit sessions, sent emails, and Jira worklogs, counted once where they overlap, rounded, and shown for your corrections. Nothing is final until you confirm, and confirmed hours are reused the next time.
-- **Chat or file.** Chat by default. `.md`, `.xlsx`, and `.csv` on request, with timestamped names, `--append` to add a row to an existing tracker (after a backup), and saved target layouts that fill a spreadsheet's own columns.
+- **Chat or file.** Chat by default. `.md`, `.xlsx`, and `.csv` on request, with timestamped names, `--append` to add a row to an existing tracker (an `.xlsx` is backed up first), and saved target layouts that fill a spreadsheet's own columns.
 
 ```
 /work-summary report last week for flairstech-manager

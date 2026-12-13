@@ -47,11 +47,12 @@ The tests build real git repositories through `tests/gitrepo.py`, and `conftest.
 | `ws/period.py` (periods, time zones, daylight saving) | `test_period.py`, `test_collect.py` |
 | `ws/items.py` (the item schema) | `test_items.py`, `test_docs.py`, then every reader file below |
 | `ws/sources/git.py` | `test_git.py` |
-| GitHub reader (`ws/remotes.py`, `ws/sources/github.py`) | `test_github.py` |
+| GitHub reader (`ws/remotes.py`, `ws/sources/github.py`) | `test_github.py`, `test_bitbucket.py` |
 | Bitbucket reader | `test_bitbucket.py`, `test_auth_tokens.py` |
-| Outlook COM reader, `ws/mail.py` | `test_outlook_com.py`, `test_mail.py` |
+| Outlook COM reader, `ws/mail.py` | `test_outlook_com.py`, `test_mail.py`, `test_graph.py` |
 | Graph reader, `ws/graph_auth.py`, `ws/graph_client.py`, `scripts/auth.py` | `test_graph.py`, `test_graph_auth.py`, `test_auth_tokens.py` |
-| Transcript reader, `ws/transcript_text.py` | `test_transcripts.py` |
+| Transcript reader, `ws/transcript_text.py` | `test_transcripts.py`, `test_graph.py` |
+| `ws/upcoming.py` (events ahead of the period) | `test_collect.py`, `test_assign.py` |
 | `scripts/assign.py`, `ws/assign.py` (client assignment, rules, audience filter) | `test_assign.py`, `test_e2e.py` |
 | `scripts/timesheet.py`, `ws/hours.py`, `ws/ledger.py` | `test_hours.py`, `test_ledger.py`, `test_timesheet_cli.py` |
 | `scripts/render.py`, `ws/report.py`, `ws/render_md.py`, `ws/entries.py` | `test_report.py`, `test_render_cli.py`, `test_render_md.py`, `test_e2e.py` |
@@ -68,7 +69,7 @@ The tests build real git repositories through `tests/gitrepo.py`, and `conftest.
 
 ## What the suite proves
 
-- **Client assignment and the privacy gate.** Reader client, then rules, then domains, then the default client, else Unassigned; case and display-name variants of addresses; the multi-client case; meeting merging; the audience filter leaves no other client's item in `report-items.jsonl` or `hours-items.jsonl` (`test_assign.py`, `test_e2e.py`).
+- **Client assignment and the privacy gate.** Reader client, then `rules`, then domains; then duplicate meetings merge (an unassigned recording joins the one client whose meeting it matches); then `settings.default_client` takes what is still unassigned, except a `multi_client` item and any recording linked to one; then a second merge pass that never pulls a `multi_client` item into a client; case and display-name variants of addresses; the multi-client case; the audience filter leaves no other client's item in `report-items.jsonl` or `hours-items.jsonl` (`test_assign.py`, `test_e2e.py`).
 - **Periods and time zones.** Week and month boundaries, a commit at 01:30 Cairo time counting for Monday in Toronto, last week across the 2026-11-01 daylight-saving change (`test_period.py`, `test_git.py`, `test_collect.py`).
 - **Readers.** Odd repos (not a repo, no commits, spaces in the path, detached HEAD, one author with two emails), recorded Outlook, Graph, Bitbucket, and GitHub samples, localized reply prefixes, several Outlook accounts in one profile, transcript files (`.txt`, `.md`, `.vtt`, `.srt`, `.docx`).
 - **Hours.** Priority walk over overlapping intervals, rounding, long-day flags, the ledger (confirm, reuse, `new` rows, remove) (`test_hours.py`, `test_ledger.py`, `test_timesheet_cli.py`).
@@ -87,7 +88,7 @@ Pytest's pass or fail output is the evidence. Report the files you ran and their
 ## Cleanup
 
 ```bash
-python "$VWS" cleanup          # deletes the harness's run folders and keeps the venv
+python "$VWS" cleanup          # deletes <root>/runs and keeps the venv
 python "$VWS" cleanup --venv   # also deletes the venv
 ```
 
