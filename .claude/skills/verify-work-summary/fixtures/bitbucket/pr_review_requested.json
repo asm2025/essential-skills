@@ -1,0 +1,14 @@
+{
+  "id": 21,
+  "title": "Rework retention job PMNV-95",
+  "description": "Moves the retention job to the queue.",
+  "state": "OPEN",
+  "created_on": "2026-11-20T10:00:00.000000+00:00",
+  "updated_on": "2026-11-21T10:00:00.000000+00:00",
+  "author": {"display_name": "Sam", "account_id": "557058:sam-id", "uuid": "{bbbb}"},
+  "links": {"html": {"href": "https://bitbucket.org/acme/portal/pull-requests/21"}},
+  "participants": [
+    {"user": {"display_name": "Ahmed", "account_id": "557058:me-id"}, "role": "REVIEWER", "approved": false, "state": null},
+    {"user": {"display_name": "Kim", "account_id": "557058:kim-id"}, "role": "REVIEWER", "approved": true, "state": "approved"}
+  ]
+}

@@ -6,6 +6,8 @@ OS keychain as `bitbucket:<workspace>`; requests use basic auth with the configu
 `bb_pr_to_items` is a pure conversion; `make_session`, `fetch_all`, and `read_repo` do the HTTP.
 """
 
+import sys
+from datetime import datetime
 from functools import partial
 
 from ws.items import Item, extract_refs, in_period
@@ -147,10 +149,78 @@ def fetch_all(get, url: str, params=None) -> list:
         page = get(next_url, None)
 
 
+def _quoted(value: str) -> str:
+    """`value` as a string literal of the Bitbucket filter language."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def open_pr_item(pr: dict, repo: str, client: str, now: datetime, review_requested: bool) -> Item:
+    """An open pull request that waits on me, ahead of the run: no hours, never merged.
+
+    `review_requested` is a pull request someone asked me to review; otherwise it is one I opened.
+    Raises BitbucketError for a row without an `id`.
+    """
+    number = pr.get("id")
+    if number is None:
+        raise BitbucketError("Bitbucket listed a pull request without an id")
+    title = pr.get("title") or ""
+    base = f"bitbucket:{client}:{repo}:pr:{number}"
+    if review_requested:
+        item_id = f"{base}:review-requested"
+        item_title = f"Review requested: PR #{number}: {title}"
+        detail = "state: open; review requested"
+    else:
+        item_id = base
+        item_title = title
+        detail = "state: open"
+    return Item(
+        id=item_id, source="bitbucket", kind="pull_request", start=now.isoformat(), end=None,
+        title=item_title, detail=detail, client=client, project=repo, link=_html_link(pr),
+        refs=extract_refs(title), flags=["upcoming"],
+    )
+
+
+def _review_owed(participants, me: str) -> bool:
+    """True unless my participant entry has approved or requested changes."""
+    for entry in participants if isinstance(participants, list) else []:
+        if isinstance(entry, dict) and _account(entry.get("user")) == me:
+            return not entry.get("approved") and entry.get("state") != "changes_requested"
+    return True  # the listing matched me as a reviewer, so no entry means nothing given yet
+
+
+def _read_ahead(get, base: str, repo: str, client: str, me: str, now: datetime) -> dict[str, Item]:
+    """The open pull requests that wait on me. Raises BitbucketError when a listing fails or is malformed."""
+    found: dict[str, Item] = {}
+    who = _quoted(me)
+    listing = {"pagelen": PAGE_LENGTH, "fields": "+values.participants"}
+    for pr in fetch_all(get, base, dict(listing, q=f'state = "OPEN" AND reviewers.account_id = {who}')):
+        if not isinstance(pr, dict):
+            raise BitbucketError("Bitbucket listed a pull request that is not an object")
+        item = open_pr_item(pr, repo, client, now, review_requested=True)
+        participants = pr.get("participants")
+        if participants is None:
+            # The collection may leave `participants` out (it is documented as omitted by default);
+            # the pull request by id always carries it.
+            participants = get(f"{base}/{pr['id']}", None).get("participants")
+        if _review_owed(participants, me):
+            found.setdefault(item.id, item)
+    for pr in fetch_all(get, base, dict(listing, q=f'state = "OPEN" AND author.account_id = {who}')):
+        if not isinstance(pr, dict):
+            raise BitbucketError("Bitbucket listed a pull request that is not an object")
+        item = open_pr_item(pr, repo, client, now, review_requested=False)
+        found.setdefault(item.id, item)
+    return found
+
+
 def read_repo(
-    repo: str, workspace: str, slug: str, client: str, session, me: str, period: Period
+    repo: str, workspace: str, slug: str, client: str, session, me: str, period: Period,
+    now: datetime | None = None,
 ) -> list[Item]:
-    """The client's Bitbucket items in one repo. Raises TargetUnavailable when a call fails."""
+    """The client's Bitbucket items in one repo. Raises TargetUnavailable when a call fails.
+
+    With `now`, the open pull requests that wait on me are read too, as `upcoming` items starting
+    at `now`; a failure there costs those items only, never the period's.
+    """
     def get(url, params=None):
         return _get(session, url, params)
 
@@ -169,6 +239,14 @@ def read_repo(
                 items.setdefault(item.id, item)
     except BitbucketError as exc:
         raise TargetUnavailable(repo, str(exc)) from exc
+    if now is not None:
+        try:
+            ahead = _read_ahead(get, base, repo, client, me, now)
+        except BitbucketError as exc:
+            print(f"WARNING: bitbucket could not read the open pull requests in {repo}: {exc}", file=sys.stderr)
+        else:
+            for item_id, item in ahead.items():
+                items.setdefault(item_id, item)  # a pull request the period read holds keeps its item
     return sorted(items.values(), key=lambda i: (i.start, i.id))
 
 
@@ -183,7 +261,7 @@ def _account_id(session, workspace: str, repo: str) -> str:
     return str(account)
 
 
-def _job(repo, workspace, slug, client, email, period, state: dict) -> list[Item]:
+def _job(repo, workspace, slug, client, email, period, now, state: dict) -> list[Item]:
     """Read one repo; the session and account id are made once per workspace."""
     if workspace not in state:
         try:
@@ -195,7 +273,7 @@ def _job(repo, workspace, slug, client, email, period, state: dict) -> list[Item
         session = make_session(email, token)
         state[workspace] = (session, _account_id(session, workspace, repo))
     session, me = state[workspace]
-    return read_repo(repo, workspace, slug, client, session, me, period)
+    return read_repo(repo, workspace, slug, client, session, me, period, now=now)
 
 
 def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
@@ -236,7 +314,7 @@ def collect_bitbucket(
             continue
         seen.add((parsed[1].lower(), parsed[2].lower()))
         workspace, email = emails[parsed[1].lower()]
-        jobs.append((repo["name"], partial(_job, repo["name"], workspace, parsed[2], client, email, period, state)))
+        jobs.append((repo["name"], partial(_job, repo["name"], workspace, parsed[2], client, email, period, ctx.now, state)))
     if not jobs:
         # No repo reads from a configured workspace: the source is still read, and finds nothing.
         jobs = [("", list)]

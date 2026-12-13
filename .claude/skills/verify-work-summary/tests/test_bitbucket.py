@@ -106,10 +106,17 @@ class FakeResponse:
 
 
 class FakeSession:
-    def __init__(self, status=200):
+    def __init__(self, status=200, review=(), authored=(), ahead_status=200, full=()):
         self.status = status
         self.calls = []
         self.auth = None
+        self.review = list(review)  # rows of the `reviewers.account_id` listing
+        self.authored = list(authored)  # rows of the `author.account_id` listing
+        self.ahead_status = ahead_status  # the HTTP status of both ahead listings
+        self.full = {pr["id"]: pr for pr in full}  # the pull requests `pullrequests/<id>` returns whole
+
+    def ahead_queries(self):
+        return [p["q"] for _, p in self.calls if p and "account_id" in p.get("q", "")]
 
     def get(self, url, params=None, timeout=None):
         self.calls.append((url, params))
@@ -118,6 +125,15 @@ class FakeSession:
         base = "https://api.bitbucket.org/2.0/"
         assert url.startswith(base)
         path = url[len(base):]
+        q = (params or {}).get("q", "")
+        if path == "repositories/acme/portal/pullrequests" and "account_id" in q:
+            if self.ahead_status != 200:
+                return FakeResponse({"error": {"message": "nope"}}, self.ahead_status)
+            return FakeResponse({"values": self.review if "reviewers.account_id" in q else self.authored})
+        if path.startswith("repositories/acme/portal/pullrequests/") and path.rsplit("/", 1)[-1].isdigit():
+            number = int(path.rsplit("/", 1)[-1])
+            if number in self.full:
+                return FakeResponse(self.full[number])
         if path == "user":
             return FakeResponse({"account_id": ME})
         if path == "repositories/acme/portal/pullrequests":
@@ -311,3 +327,134 @@ def test_rejected_token_is_a_target_problem(tmp_path, monkeypatch):
     assert "401" in err.value.reason and "token" in err.value.reason
     for text in (err.value.reason, str(err.value), repr(err.value), err.value.target):
         assert SECRET not in text  # never echoes the secret
+
+
+def read_with(session, **kw):
+    return bitbucket.read_repo("portal", "acme", "portal", "vigilix", session, ME, PERIOD, now=NOW, **kw)
+
+
+def ahead_rows(items):
+    return {i.id: i for i in items if "upcoming" in i.flags}
+
+
+def test_review_requested_pr_ahead():
+    session = FakeSession(review=[load("pr_review_requested.json")])
+    items = read_with(session)
+    (item,) = ahead_rows(items).values()
+    assert item.id == "bitbucket:vigilix:portal:pr:21:review-requested"
+    assert item.kind == "pull_request" and item.source == "bitbucket"
+    assert item.title == "Review requested: PR #21: Rework retention job PMNV-95"
+    assert item.detail == "state: open; review requested"
+    assert item.start == NOW.isoformat() and item.end is None
+    assert item.flags == ["upcoming"]
+    assert item.link == "https://bitbucket.org/acme/portal/pull-requests/21"
+    assert item.project == "portal" and item.client == "vigilix"
+    assert item.refs == ["PMNV-95"]
+    item_from_dict(json.loads(json.dumps(item.__dict__)))
+
+
+def test_review_already_approved_is_not_ahead():
+    pr = load("pr_review_requested.json")
+    pr["participants"][0].update(approved=True, state="approved")
+    assert ahead_rows(read_with(FakeSession(review=[pr]))) == {}
+
+
+def test_changes_requested_is_not_ahead():
+    pr = load("pr_review_requested.json")
+    pr["participants"][0].update(approved=False, state="changes_requested")
+    assert ahead_rows(read_with(FakeSession(review=[pr]))) == {}
+
+
+def test_review_row_without_participants_reads_the_pull_request_whole():
+    # the collection may leave `participants` out (the API docs say it does by default)
+    whole = load("pr_review_requested.json")
+    row = {k: v for k, v in whole.items() if k != "participants"}
+    session = FakeSession(review=[row], full=[whole])
+    assert list(ahead_rows(read_with(session))) == ["bitbucket:vigilix:portal:pr:21:review-requested"]
+    approved = json.loads(json.dumps(whole))
+    approved["participants"][0].update(approved=True, state="approved")
+    assert ahead_rows(read_with(FakeSession(review=[row], full=[approved]))) == {}
+
+
+def test_open_authored_pr_ahead_keeps_a_period_item():
+    authored = load("pr_authored_open.json")
+    session = FakeSession(authored=[authored, load("pr.json")])  # 17 is also in the period read
+    items = read_with(session)
+    by_id = {i.id: i for i in items}
+    ahead = by_id["bitbucket:vigilix:portal:pr:30"]
+    assert ahead.flags == ["upcoming"] and ahead.start == NOW.isoformat()
+    assert ahead.detail == "state: open" and ahead.title == "Add export endpoint PMNV-99"
+    assert ahead.link == "https://bitbucket.org/acme/portal/pull-requests/30"
+    period = by_id["bitbucket:vigilix:portal:pr:17"]  # the period item wins: real start, no flag, one item
+    assert period.flags == [] and period.start == "2026-12-08T13:00:12.345678+00:00"
+    assert [i.id for i in items].count("bitbucket:vigilix:portal:pr:17") == 1
+
+
+def test_ahead_queries_use_the_account_id():
+    session = FakeSession()
+    read_with(session)
+    assert session.ahead_queries() == [
+        f'state = "OPEN" AND reviewers.account_id = "{ME}"',
+        f'state = "OPEN" AND author.account_id = "{ME}"',
+    ]
+    for _, params in session.calls[-2:]:
+        assert params["pagelen"] == bitbucket.PAGE_LENGTH
+        assert params["fields"] == "+values.participants"
+
+
+def test_without_now_nothing_is_read_ahead():
+    session = FakeSession(review=[load("pr_review_requested.json")])
+    items = bitbucket.read_repo("portal", "acme", "portal", "vigilix", session, ME, PERIOD)
+    assert ahead_rows(items) == {} and session.ahead_queries() == []
+
+
+@pytest.mark.parametrize("status, reason", [
+    (429, "Bitbucket answered HTTP 429"),
+    (500, "Bitbucket answered HTTP 500"),
+    (403, "Bitbucket rejected the email and token (HTTP 403)"),
+])
+def test_failed_ahead_listing_keeps_the_period_items(status, reason, capsys):
+    session = FakeSession(ahead_status=status, review=[load("pr_review_requested.json")])
+    items = read_with(session)
+    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    err = capsys.readouterr().err
+    assert f"WARNING: bitbucket could not read the open pull requests in portal: {reason}" in err
+
+
+def test_failed_second_ahead_listing_drops_both_ahead_lists(capsys):
+    # the review list succeeded, the authored list fails: nothing half-ahead is kept
+    class Half(FakeSession):
+        def get(self, url, params=None, timeout=None):
+            if params and "author.account_id" in params.get("q", ""):
+                return FakeResponse({"error": {}}, 500)
+            return super().get(url, params, timeout)
+
+    items = read_with(Half(review=[load("pr_review_requested.json")]))
+    assert ahead_rows(items) == {}
+    assert len(items) == 2
+    assert "WARNING: bitbucket could not read the open pull requests in portal" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("which", ["review", "authored"])
+def test_malformed_ahead_row_keeps_the_period_items(which, capsys):
+    bad = {"title": "no id", "state": "OPEN"}
+    session = FakeSession(**{which: [load("pr_review_requested.json"), bad]})
+    items = read_with(session)  # does not raise
+    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    assert "WARNING: bitbucket could not read the open pull requests in portal" in capsys.readouterr().err
+
+
+def test_a_failed_period_read_still_skips_the_repo():
+    with pytest.raises(TargetUnavailable):
+        read_with(FakeSession(status=500))
+
+
+def test_collect_passes_the_run_time_to_the_ahead_read(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "portal", "git@bitbucket.org:acme/portal.git")
+    keyring.set_password("work-summary", "bitbucket:acme", "tok")
+    session = FakeSession(review=[load("pr_review_requested.json")])
+    monkeypatch.setattr(bitbucket, "make_session", lambda email, token: session)
+    ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
+    ((_, items),) = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx))
+    (ahead,) = ahead_rows(items).values()
+    assert ahead.id.endswith(":pr:21:review-requested") and ahead.start == NOW.isoformat()
