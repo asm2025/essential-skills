@@ -14,7 +14,7 @@ from functools import partial
 
 from ws.items import Item, extract_refs, in_period
 from ws.period import Period
-from ws.remotes import origin_url, parse_remote
+from ws.remotes import origin_url, resolve_remote
 from ws.sources.base import (
     RunContext,
     SourceState,
@@ -61,7 +61,7 @@ def github_repos(client_cfg: dict) -> list[tuple[str, str]]:
     seen: set[str] = set()
     for repo in client_cfg.get("repos") or []:
         url = origin_url(repo["path"])
-        parsed = parse_remote(url) if url else None
+        parsed = resolve_remote(url) if url else None
         if not parsed or parsed[0] != HOST:
             continue
         slug = f"{parsed[1]}/{parsed[2]}"
@@ -205,7 +205,7 @@ def review_comments_by(
 def read_repo(repo: str, slug: str, client: str, login: str, period: Period, gh=None) -> list[Item]:
     """The client's GitHub items in one repo. Raises TargetUnavailable when `gh` fails for it."""
     gh = gh or run_gh
-    updated = f"{to_utc_z(period.start)}..{to_utc_z(period.end)}"
+    updated = f">={to_utc_z(period.start)}"  # no upper bound: a later update must not hide an earlier PR
     since = to_utc_z(period.start)
 
     def search(who: str) -> list[dict]:
@@ -217,7 +217,7 @@ def read_repo(repo: str, slug: str, client: str, login: str, period: Period, gh=
         if len(found) >= int(SEARCH_LIMIT):
             print(
                 f"WARNING: github search in {slug} hit the {SEARCH_LIMIT} result limit; "
-                "pull requests of this period may be missing (read a shorter period)",
+                "pull requests of this period may be missing (read a period that starts later)",
                 file=sys.stderr,
             )
         return found

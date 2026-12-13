@@ -7,6 +7,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 GIT_TIMEOUT_SECONDS = 30
+SSH_TIMEOUT_SECONDS = 5
+_KNOWN_HOSTS = {  # the hosts' own SSH-over-443 names
+    "github.com": "github.com",
+    "ssh.github.com": "github.com",
+    "bitbucket.org": "bitbucket.org",
+    "altssh.bitbucket.org": "bitbucket.org",
+}
 _SCP_RE = re.compile(r"^(?:[^@/\s]+@)?([^:/\s]+):(?!//)(?![\\/])(\S+)$")
 
 
@@ -52,10 +59,55 @@ def parse_remote(url: str) -> tuple[str, str, str] | None:
 
 
 _ORIGINS: dict = {}  # resolved repo folder -> origin URL or None, for the length of one run
+_SSH_HOSTS: dict = {}  # SSH host or alias -> the host `ssh -G` resolves it to, for one run
 
 
 def clear_origin_cache() -> None:
     _ORIGINS.clear()
+    _SSH_HOSTS.clear()
+
+
+def _ssh_hostname(host: str) -> str:
+    """The `hostname` line of `ssh -G <host>` (the real host behind an alias), or the host on any failure."""
+    if host not in _SSH_HOSTS:
+        name = host
+        try:
+            result = subprocess.run(
+                ["ssh", "-G", host],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, timeout=SSH_TIMEOUT_SECONDS,
+            )
+            if result.returncode == 0:
+                for line in result.stdout.splitlines():
+                    key, _, value = line.strip().partition(" ")
+                    if key.lower() == "hostname" and value.strip():
+                        name = value.strip().lower()
+                        break
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        _SSH_HOSTS[host] = name
+    return _SSH_HOSTS[host]
+
+
+def resolve_remote(url: str) -> tuple[str, str, str] | None:
+    """`parse_remote`, with the host behind an SSH alias or an SSH-over-443 name resolved.
+
+    `ssh.github.com` is `github.com` and `altssh.bitbucket.org` is `bitbucket.org`, with no `ssh` run.
+    For another host in an scp-style or `ssh://` remote, the `hostname` of `ssh -G <host>` is used
+    (a `Host` alias in `~/.ssh/config`); when `ssh` fails or times out the host is kept.
+    An `http(s)` remote never starts `ssh`.
+    """
+    parsed = parse_remote(url)
+    if not parsed:
+        return None
+    host, owner, repo = parsed
+    if host in _KNOWN_HOSTS:
+        return (_KNOWN_HOSTS[host], owner, repo)
+    scheme = url.strip().partition("://")[0].lower() if "://" in url else "ssh"
+    if scheme.endswith("ssh") or scheme.startswith("ssh"):
+        host = _ssh_hostname(host)
+        host = _KNOWN_HOSTS.get(host, host)
+    return (host, owner, repo)
 
 
 def origin_url(repo_path) -> str | None:

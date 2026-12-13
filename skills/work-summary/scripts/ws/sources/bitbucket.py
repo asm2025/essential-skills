@@ -11,7 +11,7 @@ from functools import partial
 from ws.items import Item, extract_refs, in_period
 from ws.keychain import KeychainUnavailable, get_secret, secret_name
 from ws.period import Period
-from ws.remotes import origin_url, parse_remote
+from ws.remotes import origin_url, resolve_remote
 from ws.sources.base import RunContext, SourceState, TargetIterator, TargetUnavailable
 from ws.sources.text import comment_detail
 from ws.times import iso, to_utc_z
@@ -229,7 +229,7 @@ def collect_bitbucket(
     seen: set = set()  # two config repos with one origin are read once
     for repo in client_cfg.get("repos") or []:
         url = origin_url(repo["path"])
-        parsed = parse_remote(url) if url else None
+        parsed = resolve_remote(url) if url else None
         if not parsed or parsed[0] != HOST or parsed[1].lower() not in emails:
             continue
         if (parsed[1].lower(), parsed[2].lower()) in seen:

@@ -10,6 +10,7 @@ import pytest
 import ws.sources.github as github
 from ws.items import Item, item_from_dict
 from ws.period import resolve_period
+from ws import remotes
 from ws.remotes import origin_url, parse_remote
 from ws.sources import CONFIGURED, READERS
 from ws.sources.base import RunContext, SourceUnavailable, TargetUnavailable
@@ -192,13 +193,107 @@ def test_read_repo_with_fake_gh():
     assert len(searches) == 2
     for call in searches:
         assert call[call.index("--repo") + 1] == "acme/portal"
-        assert call[call.index("--updated") + 1] == "2026-12-07T05:00:00Z..2026-12-12T05:00:00Z"
+        assert call[call.index("--updated") + 1] == ">=2026-12-07T05:00:00Z"
         assert call[call.index("--json") + 1] == "number,title,url,createdAt,closedAt,state"
     assert any("--author" in c and c[c.index("--author") + 1] == "@me" for c in searches)
     assert any("--reviewed-by" in c and c[c.index("--reviewed-by") + 1] == "@me" for c in searches)
     comments_call = next(c for c in gh.calls if "pulls/comments" in c[-1])
     assert "--paginate" in comments_call
     assert "since=2026-12-07T05:00:00Z" in comments_call[-1]
+
+
+def test_search_has_no_upper_bound_on_updated():
+    gh = FakeGh()
+    github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, gh)
+    searches = [c for c in gh.calls if c[:2] == ["search", "prs"]]
+    assert searches
+    for call in searches:
+        assert call[call.index("--updated") + 1] == ">=2026-12-07T05:00:00Z"
+
+
+def test_search_limit_warning_says_to_start_later(capsys, monkeypatch):
+    class Full(FakeGh):
+        def __call__(self, args):
+            if args[:2] == ["search", "prs"]:
+                self.calls.append(list(args))
+                return json.dumps([load("pr_review.json")])
+            return super().__call__(args)
+
+    monkeypatch.setattr(github, "SEARCH_LIMIT", "1")
+    github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, Full())
+    err = capsys.readouterr().err
+    assert "pull requests of this period may be missing (read a period that starts later)" in err
+    assert "shorter period" not in err
+
+
+def test_ssh_alias_resolves_to_github(monkeypatch):
+    def fake_run(cmd, **kw):
+        assert cmd[:2] == ["ssh", "-G"] and cmd[2] == "github-work"
+        assert kw["stdin"] == subprocess.DEVNULL and kw["timeout"] == 5
+        return subprocess.CompletedProcess(cmd, 0, stdout="user git\nhostname github.com\nport 22\n", stderr="")
+
+    monkeypatch.setattr(remotes.subprocess, "run", fake_run)
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("git@github-work:acme/web.git") == ("github.com", "acme", "web")
+
+
+def test_ssh_github_com_on_443_is_github_without_running_ssh(monkeypatch):
+    monkeypatch.setattr(remotes.subprocess, "run", lambda *a, **k: pytest.fail("ssh must not run for a known host"))
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("ssh://git@ssh.github.com:443/acme/web.git") == ("github.com", "acme", "web")
+
+
+def test_known_hosts_and_https_never_start_ssh(monkeypatch):
+    monkeypatch.setattr(remotes.subprocess, "run", lambda *a, **k: pytest.fail("ssh must not run"))
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("git@github.com:acme/web.git") == ("github.com", "acme", "web")
+    assert remotes.resolve_remote("git@altssh.bitbucket.org:team/repo.git") == ("bitbucket.org", "team", "repo")
+    assert remotes.resolve_remote("https://git.example.com/acme/web.git") == ("git.example.com", "acme", "web")
+
+
+def test_ssh_answer_on_ssh_github_com_maps_to_github(monkeypatch):
+    out = subprocess.CompletedProcess([], 0, stdout="hostname ssh.github.com\n", stderr="")
+    monkeypatch.setattr(remotes.subprocess, "run", lambda *a, **k: out)
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("git@gh-443:acme/web.git") == ("github.com", "acme", "web")
+
+
+def test_ssh_alias_is_asked_once_per_host(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="hostname github.com\n", stderr="")
+
+    monkeypatch.setattr(remotes.subprocess, "run", fake_run)
+    remotes.clear_origin_cache()
+    remotes.resolve_remote("git@github-work:acme/web.git")
+    remotes.resolve_remote("git@github-work:acme/api.git")
+    assert len(calls) == 1
+    remotes.clear_origin_cache()
+    remotes.resolve_remote("git@github-work:acme/web.git")
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("failure", [OSError("no ssh"), subprocess.TimeoutExpired("ssh", 5)])
+def test_ssh_failure_keeps_the_alias(monkeypatch, failure):
+    def fail(*a, **k):
+        raise failure
+
+    monkeypatch.setattr(remotes.subprocess, "run", fail)
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("git@github-work:acme/web.git")[0] == "github-work"
+
+
+def test_ssh_nonzero_exit_keeps_the_alias(monkeypatch):
+    out = subprocess.CompletedProcess([], 255, stdout="", stderr="bad")
+    monkeypatch.setattr(remotes.subprocess, "run", lambda *a, **k: out)
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("git@github-work:acme/web.git")[0] == "github-work"
+
+
+def test_resolve_remote_of_a_local_path_is_none():
+    assert remotes.resolve_remote("/srv/git/web.git") is None
 
 
 def test_read_repo_skips_a_pr_opened_before_the_period():

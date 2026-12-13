@@ -8,6 +8,7 @@ import keyring
 import pytest
 
 import ws.sources.bitbucket as bitbucket
+from ws import remotes
 from ws.items import item_from_dict
 from ws.period import resolve_period
 from ws.sources import CONFIGURED, READERS
@@ -261,6 +262,27 @@ def test_reader_with_fake_session(tmp_path, monkeypatch):
     assert params["q"] == "updated_on >= 2026-12-07T05:00:00.000000+00:00"
     assert params["state"] == ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]
     assert params["sort"] == "-updated_on"
+
+
+def test_ssh_alias_origin_is_read_as_bitbucket(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "portal", "git@bb-work:acme/portal.git")
+    keyring.set_password("work-summary", "bitbucket:acme", "tok")
+    monkeypatch.setattr(bitbucket, "make_session", lambda email, token: FakeSession())
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        if cmd[:2] == ["ssh", "-G"]:
+            assert cmd[2] == "bb-work"
+            return subprocess.CompletedProcess(cmd, 0, stdout="user git\nhostname altssh.bitbucket.org\n", stderr="")
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(remotes.subprocess, "run", fake_run)
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("git@bb-work:team/repo.git") == ("bitbucket.org", "team", "repo")
+    ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
+    results = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx))
+    assert [t for t, _ in results] == ["portal"]
+    assert len(results[0][1]) == 2
 
 
 def test_two_config_repos_with_one_origin_are_read_once(tmp_path, monkeypatch):
