@@ -8,6 +8,7 @@ from ws.cli import UsageError
 from ws.items import Item, in_period
 from ws.period import (
     PERIOD_WORDS,
+    ahead_window,
     client_tz,
     resolve_period,
     upcoming_window,
@@ -17,6 +18,10 @@ from ws.period import (
 TORONTO = ZoneInfo("America/Toronto")
 MON_FRI = ["mon", "tue", "wed", "thu", "fri"]
 NOW = datetime(2026, 12, 10, 15, 0, tzinfo=TORONTO)
+
+
+def local(y, m, d):
+    return datetime(y, m, d, tzinfo=TORONTO)
 
 
 def resolve(word=None, *, start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=NOW):
@@ -229,3 +234,48 @@ def test_bad_arguments_are_usage_errors():
         resolve("today", start=date(2026, 12, 7), end=date(2026, 12, 8))
     with pytest.raises(UsageError):
         resolve(start=date(2026, 12, 7))
+
+
+@pytest.mark.parametrize("word, end, label", [
+    ("today", local(2026, 12, 12), "Fri Dec 11"),
+    ("yesterday", local(2026, 12, 11), "today"),
+    ("standup", local(2026, 12, 11), "today"),
+    ("this-week", local(2026, 12, 19), "the week of Dec 14"),
+    (None, local(2026, 12, 19), "the week of Dec 14"),
+    ("last-week", local(2026, 12, 12), "the week of Dec 7"),
+    ("this-month", local(2027, 2, 1), "January 2027"),
+    ("last-month", local(2027, 1, 1), "December 2026"),
+])
+def test_ahead_window_per_period(word, end, label):
+    assert ahead_window(word, start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=NOW) == (end, label)
+
+
+def test_ahead_window_floor_when_the_following_period_is_over():
+    sunday = datetime(2026, 12, 13, 12, 0, tzinfo=TORONTO)
+    assert ahead_window("last-week", start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=sunday) == (
+        local(2026, 12, 15), "Mon Dec 14")
+
+
+def test_ahead_window_for_dates():
+    w = lambda s, e: ahead_window(None, start=s, end=e, tz=TORONTO, work_week=MON_FRI, now=NOW)
+    assert w(date(2026, 12, 1), date(2026, 12, 7)) == (local(2026, 12, 15), "Dec 10 \u2013 Dec 14")  # label from today
+    assert w(date(2026, 11, 1), date(2026, 11, 30)) == (local(2026, 12, 31), "Dec 10 \u2013 Dec 30")
+    assert w(date(2026, 12, 10), date(2026, 12, 16)) == (local(2026, 12, 24), "Dec 17 \u2013 Dec 23")  # ahead of today
+    assert w(date(2026, 1, 1), date(2026, 3, 31)) == (local(2026, 12, 12), "Fri Dec 11")  # capped, then floor
+
+
+def test_ahead_window_yesterday_on_a_friday_has_no_floor():
+    friday = datetime(2026, 12, 11, 9, 0, tzinfo=TORONTO)
+    assert ahead_window("yesterday", start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=friday) == (
+        local(2026, 12, 12), "today")
+
+
+def test_ahead_window_sunday_work_week():
+    sun_thu = ["sun", "mon", "tue", "wed", "thu"]
+    assert ahead_window("this-week", start=None, end=None, tz=TORONTO, work_week=sun_thu, now=NOW) == (
+        local(2026, 12, 18), "the week of Dec 13")
+
+
+def test_ahead_window_override():
+    assert ahead_window("last-month", start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=NOW,
+                        upcoming_days=5) == (local(2026, 12, 18), "through Thu Dec 17")

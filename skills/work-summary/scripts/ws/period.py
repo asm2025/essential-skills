@@ -3,6 +3,10 @@
 Day boundaries are local midnights built from wall-clock dates, so a week across a daylight-saving
 change keeps its true start and end offsets. Subtracting two aware times that share one ZoneInfo
 ignores the offset change; convert both to UTC to measure elapsed time.
+
+The look-ahead window (ahead_window) runs from now to the end of the period that follows the one
+being reported, with a label for report headings. upcoming_window is the same window counted in
+workdays, which a client's upcoming_days setting or --upcoming-days asks for.
 """
 
 from dataclasses import dataclass
@@ -139,3 +143,92 @@ def upcoming_window(
         if day.weekday() in indexes:
             remaining -= 1
     return now, _midnight(day + timedelta(days=1), tz)
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MONTH_NAMES = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _month_day(d: date) -> str:
+    return f"{_MONTHS[d.month - 1]} {d.day}"
+
+
+def _day_label(d: date) -> str:
+    return f"{_DAYS[d.weekday()]} {_month_day(d)}"
+
+
+def _next_workday(day: date, indexes: set[int]) -> date:
+    """The first workday after day; the next calendar day when the work week is empty."""
+    d = day + timedelta(days=1)
+    for _ in range(7):
+        if d.weekday() in indexes:
+            return d
+        d += timedelta(days=1)
+    return day + timedelta(days=1)
+
+
+def _first_of_next_month(d: date) -> date:
+    return (d.replace(day=1) + timedelta(days=32)).replace(day=1)
+
+
+def ahead_window(
+    word: str | None,
+    *,
+    start: date | None,
+    end: date | None,
+    tz: ZoneInfo,
+    work_week: list[str],
+    now: datetime,
+    upcoming_days: int | None = None,
+) -> tuple[datetime, str]:
+    """The end of the look-ahead window and its label; the window always starts at now.
+
+    The window covers the period that follows the reported one (the next workday after today, today,
+    the next or this work week, the next or this month, or as many days as --from/--to spans after
+    its end). A following period that has already ended at now is replaced by the next workday after
+    today. upcoming_days replaces all of it with upcoming_window's workday count.
+    """
+    resolve_period(word, start=start, end=end, tz=tz, work_week=work_week, now=now)
+    indexes = _workday_indexes(work_week)
+    now = _local_now(now, tz)
+    today = now.date()
+
+    if upcoming_days is not None:
+        _, window_end = upcoming_window(now, tz, work_week, upcoming_days)
+        last_day = window_end.date() - timedelta(days=1)
+        return window_end, f"through {_day_label(last_day)}"
+
+    if start is not None:
+        n = min((end - start).days + 1, 31)
+        first_day = end + timedelta(days=1)
+        last_day = end + timedelta(days=n)
+        window_end = _midnight(last_day + timedelta(days=1), tz)
+        label = f"{_month_day(max(today, first_day))} \u2013 {_month_day(last_day)}"
+    else:
+        word = word or "this-week"
+        if word == "today":
+            day = _next_workday(today, indexes)
+            window_end, label = _midnight(day + timedelta(days=1), tz), _day_label(day)
+        elif word in ("yesterday", "standup"):
+            window_end, label = _midnight(today + timedelta(days=1), tz), "today"
+        elif word in ("this-week", "last-week"):
+            week_start_idx = WEEKDAYS.index(work_week[0])
+            this_start = today - timedelta(days=(today.weekday() - week_start_idx) % 7)
+            first_day = this_start + timedelta(days=7) if word == "this-week" else this_start
+            week = [first_day + timedelta(days=i) for i in range(7)]
+            last_day = max((d for d in week if d.weekday() in indexes), default=week[-1])
+            window_end = _midnight(last_day + timedelta(days=1), tz)
+            label = f"the week of {_month_day(first_day)}"
+        else:  # this-month, last-month
+            first_day = _first_of_next_month(today) if word == "this-month" else today.replace(day=1)
+            window_end = _midnight(_first_of_next_month(first_day), tz)
+            label = f"{_MONTH_NAMES[first_day.month - 1]} {first_day.year}"
+
+    if window_end <= now:
+        day = _next_workday(today, indexes)
+        return _midnight(day + timedelta(days=1), tz), _day_label(day)
+    return window_end, label
