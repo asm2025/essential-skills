@@ -45,7 +45,7 @@ Pipeline: Playwright MCP screenshots, then `annotate.py` draws markers on them, 
 
 ## work-summary skill
 
-Pipeline: `collect.py` reads the local sources (git, GitHub, Bitbucket, Outlook COM, Graph, transcript folders) into a run folder, the agent adds connector items (Jira, Microsoft 365, notetakers), `assign.py` assigns clients and filters by audience, `timesheet.py` estimates and confirms hours, the agent writes a report file, and `render.py` validates it and writes chat output or a `.md`, `.xlsx`, or `.csv` file. `config.py` and `auth.py` set up clients and sign-ins. Design: `docs/specs/3. Work Summary.md`.
+Pipeline: `collect.py` reads the local sources (git, GitHub, Bitbucket, Outlook COM, Graph, transcript folders) into a run folder, the agent adds connector items (Jira, Microsoft 365, notetakers), `assign.py` assigns clients and filters by audience, `timesheet.py` estimates and confirms hours, the agent writes a report file, and `render.py` validates it and writes chat output or a `.md`, `.html`, `.xlsx`, or `.csv` file; `render.py draft` also saves the `.html` body as a draft in classic Outlook (never sent). `config.py` and `auth.py` set up clients and sign-ins. Design: `docs/specs/3. Work Summary.md`.
 
 - `references/config.md` and `scripts/config.py` (with `ws/config.py`) must agree: every entity and field, default, and example.
 - `references/sources.md` and the readers under `scripts/ws/sources/` must agree: what each source reads, when it is skipped, and the sign-in errors.
@@ -53,7 +53,7 @@ Pipeline: `collect.py` reads the local sources (git, GitHub, Bitbucket, Outlook 
 - The report file and target fields in `references/reports.md` and `references/config.md` must agree with `render.py` (with `ws/report.py` and `ws/targets.py`).
 - Flags and exit codes of every script are documented in `SKILL.md`; keep the two in sync. `assign.py` is the privacy gate: a change to it, or to what `render.py` accepts, needs a test in `test_assign.py` or `test_report.py` that proves no other client's item reaches the output.
 - When a script gains or drops an import, update `requirements.txt`, the Dependencies table in `SKILL.md`, and the README's Requirements section together.
-- Verify with `.claude/skills/verify-work-summary/` after any change under `skills/work-summary/`. Its tests never touch the real keychain or config. Live checks against real accounts are listed in `docs/plans/3. Work Summary-verification.md`, and those waiting on a Graph mailbox or a Bitbucket workspace in `docs/plans/3. Work Summary-verification-deferred.md`.
+- Verify with `.claude/skills/verify-work-summary/` after any change under `skills/work-summary/`. Its tests never touch the real keychain or config. Live checks against real accounts are listed in `docs/plans/3. Work Summary-verification.md`, and those waiting on a Graph mailbox or a Bitbucket workspace in `docs/plans/3. Work Summary-verification-deferred.md`. The live checks of the Outlook draft (the sending account, the signature, classic Outlook closed or not the default) are in `docs/plans/6. Work Summary Outlook Draft-verification.md`.
 
 ## Plans and specs
 

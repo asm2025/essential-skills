@@ -56,6 +56,7 @@ The tests build real git repositories through `tests/gitrepo.py`, and `conftest.
 | `scripts/assign.py`, `ws/assign.py` (client assignment, rules, audience filter) | `test_assign.py`, `test_e2e.py` |
 | `scripts/timesheet.py`, `ws/hours.py`, `ws/ledger.py` | `test_hours.py`, `test_ledger.py`, `test_timesheet_cli.py` |
 | `scripts/render.py`, `ws/report.py`, `ws/render_md.py`, `ws/entries.py` | `test_report.py`, `test_render_cli.py`, `test_render_md.py`, `test_config.py`, `test_targets.py`, `test_e2e.py` |
+| `ws/email.py`, `ws/draft.py`, `ws/mdhtml.py` (the `.html` output and Outlook drafts) | `test_email.py`, `test_draft.py`, `test_mdhtml.py`, `test_render_cli.py` |
 | `ws/fsutil.py` (atomic writes) | `test_fsutil.py`, `test_config.py`, `test_items.py`, `test_ledger.py`, `test_timesheet_cli.py`, `test_render_cli.py`, `test_render_table.py`, `test_assign.py` |
 | Output files, targets, backups (`ws/output.py`, `ws/render_table.py`, `ws/targets.py`, `ws/entries.py`) | `test_output.py`, `test_targets.py`, `test_render_table.py`, `test_fsutil.py` |
 | `ws/templates.py` (the template tokenizer shared by targets and config) | `test_targets.py`, `test_config.py` |
@@ -74,7 +75,7 @@ The tests build real git repositories through `tests/gitrepo.py`, and `conftest.
 - **Periods and time zones.** Week and month boundaries, a commit at 01:30 Cairo time counting for Monday in Toronto, last week across the 2026-11-01 daylight-saving change (`test_period.py`, `test_git.py`, `test_collect.py`).
 - **Readers.** Odd repos (not a repo, no commits, spaces in the path, detached HEAD, one author with two emails), recorded Outlook, Graph, Bitbucket, and GitHub samples, localized reply prefixes, several Outlook accounts in one profile, transcript files (`.txt`, `.md`, `.vtt`, `.srt`, `.docx`).
 - **Hours.** Priority walk over overlapping intervals, rounding, long-day flags, the ledger (confirm, reuse, `new` rows, remove) (`test_hours.py`, `test_ledger.py`, `test_timesheet_cli.py`).
-- **Reports and output.** Report file validation (every problem listed), levels, chat output, `.md`, `.xlsx`, and `.csv` files, timestamped names, `--append` and `--overwrite`, backups, locked and read-only workbooks, saved targets (`test_report.py`, `test_render_*.py`, `test_output.py`, `test_targets.py`).
+- **Reports and output.** Report file validation (every problem listed), levels, chat output, `.md`, `.html`, `.xlsx`, and `.csv` files, the Outlook draft (a fake COM namespace: the right account's Drafts folder, the report above the signature, `Send` never called, the sender order, no other client's item in the body), timestamped names, `--append` and `--overwrite`, backups, locked and read-only workbooks, saved targets (`test_report.py`, `test_render_*.py`, `test_output.py`, `test_targets.py`).
 - **The whole pipeline.** `test_e2e.py` builds two git repos and a transcript folder, configures two clients and two audiences, runs `collect.py`, writes connector items, runs `assign.py`, renders a report and a timesheet, checks that a report citing another client's meeting is refused, checks that the other audience's view holds nothing of the first client, and cleans up.
 - **The docs.** Every command in `SKILL.md` and the references exists in the scripts, every config field, section, kind, and flag is documented, and the docs use US spelling (`test_docs.py`).
 

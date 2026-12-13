@@ -1,6 +1,6 @@
 ---
 name: work-summary
-description: Summarizes what the owner worked on for one or more clients, from git, GitHub, Bitbucket, Outlook and Teams, Jira, meeting notetakers, and transcript files, as a manager report, a timesheet with confirmed hours, or standup notes, in chat or as a .md, .xlsx, or .csv file. Use for "summarize my work", "what did I do last week", "weekly report for my manager", "status report", "fill my timesheet", "timesheet", "standup notes", "action items", "next week's focus", and "configure work summary".
+description: Summarizes what the owner worked on for one or more clients, from git, GitHub, Bitbucket, Outlook and Teams, Jira, meeting notetakers, and transcript files, as a manager report, a timesheet with confirmed hours, or standup notes, in chat, as a .md, .html, .xlsx, or .csv file, or as a draft email in classic Outlook for the owner to review and send. Use for "summarize my work", "what did I do last week", "weekly report for my manager", "status report", "fill my timesheet", "timesheet", "standup notes", "action items", "next week's focus", "email draft", "Outlook draft", "draft the report as an email", and "configure work summary".
 ---
 
 # work-summary
@@ -57,6 +57,7 @@ Plain words are read by you; most options exist as flags on the scripts.
 /work-summary timesheet last week for vigilix to D:\out\ts.xlsx
 /work-summary report --from 2026-12-01 --to 2026-12-10 --combined
 /work-summary report last week for vigilix-manager into vigilix-weekly-notes --append D:\out\tracker.xlsx
+/work-summary report last week for flairstech-manager as an email draft
 /work-summary standup
 /work-summary configure
 /work-summary configure check
@@ -65,7 +66,7 @@ Plain words are read by you; most options exist as flags on the scripts.
 - **Report type:** `report` (default), `timesheet`, or `standup`.
 - **Period:** `today`, `yesterday`, `this week`, `last week`, `this month`, `last month`, or `--from YYYY-MM-DD --to YYYY-MM-DD` (inclusive). The default is this week, or the standup period for a standup.
 - **Who it is for:** `for <audience>` (that audience's clients, each at its detail level), `for <client>` or `--client <client>` (that client alone, at full detail), or `--combined` (every client plus Unassigned, for the owner only). With none given: the only client when just one is configured; otherwise ask, listing the audiences (`config.py audience list`), the clients (`config.py client list`), and the combined view.
-- **Output:** chat by default. A file only when the owner names one: a path such as `D:\out\ts.xlsx`, or a bare type (`md`, `xlsx`, `csv`). `into <target>` picks a saved layout (`config.py target list`). `--append` takes the exact path of an existing file; `--overwrite` takes the exact path of a file to replace (it also creates one that is missing).
+- **Output:** chat by default. A file only when the owner names one: a path such as `D:\out\ts.xlsx`, or a bare type (`md`, `html`, `xlsx`, `csv`). An email draft in classic Outlook (Windows) when the owner asks for an email, a draft, or an Outlook version: see "Email draft" in step 7. `into <target>` picks a saved layout (`config.py target list`). `--append` takes the exact path of an existing file; `--overwrite` takes the exact path of a file to replace (it also creates one that is missing).
 - **Other options:** `--deep` reads full meeting transcripts; `--language <name>` is not a script flag: you write the report text in that language (default English; names, issue keys, and quotes stay as written) and set `"language"` in the report file.
 
 ## Workflow
@@ -156,13 +157,21 @@ python <skill-dir>/scripts/render.py file --run <run> --report <run>/report.json
 
 Add `--append` (the file must exist) or `--overwrite` (the file is replaced, or created when missing); the path is used exactly, with no timestamp. Add `--target <name>` for a saved layout. An `.html` output (`--out "D:\out\weekly.html"` or `--out html`) is the report as an email body for the owner to review: it has no `Sources:` line, and raw HTML and images in entries are shown as text. It takes `--overwrite` only: `--append` and `--target` with it are a usage error (exit `2`). Without `markdown-it-py`, `mdit-py-plugins`, and `linkify-it-py` installed it exits `1` naming the missing package; `chat`, `.md`, `.xlsx`, and `.csv` need none of them. Quote Windows paths in shell commands (`"D:\out\ts.xlsx"`): an unquoted backslash is dropped by bash. Relay the `OK: wrote <path>` line and any `WARNING:` line (an `.xlsx` that holds charts, images, pivot tables, or tables). Without `--append` or `--overwrite`, a path gets a timestamp prefix and an existing file is never touched.
 
-When the owner asks for the report as an email draft in Outlook, write the `.html` first and let the owner review it, then:
+#### Email draft
+
+When the owner asks for the report as an email, a draft, or an Outlook version:
+
+1. Write the report file as usual (it must be for one audience or client; a combined report gets no draft).
+2. Render the `.html` to a fixed path with `--overwrite` (`render.py file ... --out "D:\out\weekly.html" --overwrite`, so the path has no timestamp and later renders replace the same file) and give the owner its full path; on Windows, offer to open it in the browser. The owner reviews it. Changes go into the report file, and the `.html` is rendered again to the same path.
+3. Only when the owner approves, ask for To and CC, and show the default subject (format below) in case they want another. Never invent or guess an address: use only what the owner gives. Both may stay empty for the owner to fill in Outlook.
+4. Run `render.py draft`, with `--html` naming the reviewed file. On the report-changed error, render the `.html` again and go back to step 2. When it exits `2` and lists candidate mailboxes, show them to the owner, ask which account to send from, and run it again with `--mailbox <name>`.
+5. Tell the owner the draft is open on screen and saved in that account's Drafts folder, with their signature below the report, and that nothing was sent. A second run saves a second draft and leaves the first: tell the owner to delete a draft they no longer want.
 
 ```bash
 python <skill-dir>/scripts/render.py draft --run <run> --report <run>/report.json --html "D:\out\weekly.html" --to "a@x.com, b@y.com" --cc "c@z.com"
 ```
 
-`--html` is the file the owner reviewed. The draft is made only while it still matches the report file; otherwise it exits `1` with `the report changed since <html> was written; render the .html again and review it`, so write the `.html` again and have the owner review it again. (An editor's saved copy that differs only in line endings, a leading BOM, or whitespace at the end still matches.) `--to` and `--cc` take addresses separated by commas or semicolons (empty entries and repeats are dropped; a malformed one exits `2`); `--subject` replaces the default `<Weekly report | Monthly report | Report | Standup | Timesheet>: <clients> — <period label>`. The draft goes in the Drafts folder of one classic Outlook account (Windows only), chosen in this order: `--mailbox <name>` (a mailbox name from the config, `outlook-desktop` backend, under any client), the audience's `draft_mailbox`, the single `outlook-desktop` mailbox address of the one client the report covers; with none of these (several candidates, or none) it exits `2` and lists the candidates, so ask the owner which one and run it again with `--mailbox`. Never guess one. A combined report gets no draft (exit `2`). The draft opens on screen with the account's signature below the report; the owner reads it and sends it from Outlook. `render.py` never sends. Relay the `OK: saved a draft in <address> Drafts: <subject>` line. Exit `1` also covers Outlook missing (not Windows, or not classic Outlook), the account not in Outlook (`add <address> to classic Outlook`), and an Outlook error, each as one `ERROR:` line. It needs the same three packages as `.html`.
+`--html` is the file the owner reviewed. The draft is made only while it still matches the report file; otherwise it exits `1` with `the report changed since <html> was written; render the .html again and review it`, so write the `.html` again and have the owner review it again. (An editor's saved copy that differs only in line endings, a leading BOM, or whitespace at the end still matches.) `--to` and `--cc` take addresses separated by commas or semicolons (empty entries and repeats are dropped; a malformed one exits `2`); `--subject` replaces the default `<Weekly report | Monthly report | Report | Standup | Timesheet>: <clients> — <period label>`. The draft goes in the Drafts folder of one classic Outlook account (Windows only), chosen in this order: `--mailbox <name>` (a mailbox name from the config, `outlook-desktop` backend, under any client), the audience's `draft_mailbox`, the single `outlook-desktop` mailbox address of the one client the report covers; with none of these (several candidates, or none) it exits `2` and lists the candidates (step 4 above). Never guess one. A combined report gets no draft (exit `2`). The draft opens on screen with the account's signature below the report; the owner reads it and sends it from Outlook. `render.py` never sends. Relay the `OK: saved a draft in <address> Drafts: <subject>` line. Exit `1` also covers Outlook missing (not Windows, or not classic Outlook), the account not in Outlook (`add <address> to classic Outlook`), and an Outlook error, each as one `ERROR:` line. It needs the same three packages as `.html`.
 
 ### 8  Unassigned, then clean up
 
