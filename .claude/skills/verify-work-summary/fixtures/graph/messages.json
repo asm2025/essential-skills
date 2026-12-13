@@ -7,15 +7,15 @@
       "receivedDateTime": "2026-12-08T15:04:06Z",
       "from": {
         "emailAddress": {
-          "name": "Ahmed Assem",
-          "address": "Ahmed.Assem@Vigilix.com"
+          "name": "Alex Morgan",
+          "address": "Alex.Morgan@Woodgrove.com"
         }
       },
       "toRecipients": [
         {
           "emailAddress": {
             "name": "Sara",
-            "address": "sara@vigilix.com"
+            "address": "sara@woodgrove.com"
           }
         }
       ],
@@ -23,7 +23,7 @@
         {
           "emailAddress": {
             "name": "Dev Team",
-            "address": "dev@vigilix.com"
+            "address": "dev@woodgrove.com"
           }
         }
       ],
@@ -41,8 +41,8 @@
       "sentDateTime": null,
       "from": {
         "emailAddress": {
-          "name": "ahmed.assem",
-          "address": "ahmed.assem@vigilix.com"
+          "name": "alex.morgan",
+          "address": "alex.morgan@woodgrove.com"
         }
       },
       "toRecipients": [],
@@ -65,14 +65,14 @@
       "from": {
         "emailAddress": {
           "name": "Sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "toRecipients": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           }
         }
       ],
@@ -93,14 +93,14 @@
       "from": {
         "emailAddress": {
           "name": "Billing",
-          "address": "billing@vigilix.com"
+          "address": "billing@woodgrove.com"
         }
       },
       "toRecipients": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           }
         }
       ],
@@ -127,8 +127,8 @@
       "toRecipients": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           }
         }
       ],
@@ -142,23 +142,23 @@
       "isDraft": false
     }
   ],
-  "vigilix": [
+  "woodgrove": [
     {
       "id": "AAMk-vig-1",
-      "subject": "Vigilix onboarding",
+      "subject": "Woodgrove onboarding",
       "sentDateTime": "2026-12-10T16:00:00Z",
       "receivedDateTime": "2026-12-10T16:00:02Z",
       "from": {
         "emailAddress": {
           "name": "PM",
-          "address": "pm@vigilix.com"
+          "address": "pm@woodgrove.com"
         }
       },
       "toRecipients": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           }
         }
       ],

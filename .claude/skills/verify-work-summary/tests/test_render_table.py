@@ -17,7 +17,7 @@ from ws.entries import entry_sources
 from ws.items import Item, write_items
 
 
-def item(item_id, start, client="vigilix", source="git", link=None, sources=None):
+def item(item_id, start, client="woodgrove", source="git", link=None, sources=None):
     return Item(id=item_id, kind="commit", start=start, end=None, client=client, source=source, title="t",
                 link=link, sources=sources or [])
 
@@ -26,7 +26,7 @@ ITEMS = {i.id: i for i in [
     item("a", "2026-12-09T10:00:00+00:00", link="https://x/a"),
     item("b", "2026-12-08T09:00:00+00:00", source="outlook-desktop", sources=["outlook-desktop", "graph"],
          link="https://x/b"),
-    item("c", "2026-12-10T09:00:00+00:00", client="flairstech", link="https://x/c"),
+    item("c", "2026-12-10T09:00:00+00:00", client="fabrikam", link="https://x/c"),
     item("d", "2026-12-10T09:30:00+00:00", client=None, source="graph"),
 ]}
 
@@ -57,28 +57,28 @@ def test_merged_meeting_source_column_shows_names():
 
 def test_report_rows_columns_and_dates():
     rep = report([
-        client("vigilix", {
+        client("woodgrove", {
             "highlights": [entry("Shipped login", ["a", "b"], link="https://entry"), entry("No items")],
             "progress": [entry("Fixed a bug", ["b"])],
         }),
-        client("flairstech", {"highlights": [entry("Did c", ["c"])]}),
+        client("fabrikam", {"highlights": [entry("Did c", ["c"])]}),
     ])
     sheets = rt.report_rows(rep, ITEMS)
-    assert list(sheets) == ["vigilix", "flairstech"]
-    assert sheets["vigilix"] == [
-        ["2026-12-08", "vigilix", "highlights", "Shipped login", "git, outlook-desktop, graph", "https://entry"],
-        ["2026-12-07", "vigilix", "highlights", "No items", "", ""],
-        ["2026-12-08", "vigilix", "progress", "Fixed a bug", "outlook-desktop, graph", "https://x/b"],
+    assert list(sheets) == ["woodgrove", "fabrikam"]
+    assert sheets["woodgrove"] == [
+        ["2026-12-08", "woodgrove", "highlights", "Shipped login", "git, outlook-desktop, graph", "https://entry"],
+        ["2026-12-07", "woodgrove", "highlights", "No items", "", ""],
+        ["2026-12-08", "woodgrove", "progress", "Fixed a bug", "outlook-desktop, graph", "https://x/b"],
     ]
-    assert sheets["flairstech"][0][5] == "https://x/c"
+    assert sheets["fabrikam"][0][5] == "https://x/c"
 
 
 def test_report_rows_combined_adds_summary_and_unassigned():
-    rep = report([client("vigilix", {"highlights": [entry("V", ["a"])]}),
-                  client("flairstech", {"highlights": [entry("F", ["c"])]})],
+    rep = report([client("woodgrove", {"highlights": [entry("V", ["a"])]}),
+                  client("fabrikam", {"highlights": [entry("F", ["c"])]})],
                  unassigned=[entry("Orphan", ["d"])])
     sheets = rt.report_rows(rep, ITEMS, combined=True)
-    assert list(sheets) == ["Summary", "vigilix", "flairstech", "Unassigned"]
+    assert list(sheets) == ["Summary", "woodgrove", "fabrikam", "Unassigned"]
     assert [row[3] for row in sheets["Summary"]] == ["V", "F", "Orphan"]
     assert sheets["Unassigned"][0][:4] == ["2026-12-10", "unassigned", "", "Orphan"]
     flat = rt.flat_rows(sheets)
@@ -86,15 +86,15 @@ def test_report_rows_combined_adds_summary_and_unassigned():
 
 
 def test_report_rows_without_combined_has_no_summary():
-    rep = report([client("vigilix", {"highlights": [entry("V", ["a"])]})])
+    rep = report([client("woodgrove", {"highlights": [entry("V", ["a"])]})])
     assert "Summary" not in rt.report_rows(rep, ITEMS)
 
 
 def test_report_rows_hours_client_gets_an_hours_row_and_empty_client_a_sheet():
-    rep = report([client("vigilix", level="hours", hours_total=12.5), client("flairstech")])
+    rep = report([client("woodgrove", level="hours", hours_total=12.5), client("fabrikam")])
     sheets = rt.report_rows(rep, ITEMS)
-    assert sheets["vigilix"] == [["2026-12-07", "vigilix", "hours", "12.5", "", ""]]
-    assert sheets["flairstech"] == []
+    assert sheets["woodgrove"] == [["2026-12-07", "woodgrove", "hours", "12.5", "", ""]]
+    assert sheets["fabrikam"] == []
 
 
 def test_sheet_names_are_sanitized_and_unique():
@@ -109,21 +109,21 @@ def test_sheet_names_are_sanitized_and_unique():
 # ------------------------------------------------------------------------------------------ timesheet rows
 
 ROWS = [
-    {"date": "2026-12-07", "client": "vigilix", "project": "Portal", "task": "Login", "proposed_hours": 2,
+    {"date": "2026-12-07", "client": "woodgrove", "project": "Portal", "task": "Login", "proposed_hours": 2,
      "final_hours": 2.5, "basis": "meeting 45m"},
-    {"date": "2026-12-08", "client": "vigilix", "project": "Portal", "task": "Fix", "proposed_hours": 1,
+    {"date": "2026-12-08", "client": "woodgrove", "project": "Portal", "task": "Fix", "proposed_hours": 1,
      "final_hours": 1.25, "basis": "commits"},
-    {"date": "2026-12-08", "client": "flairstech", "project": "", "task": "Total", "proposed_hours": 3,
+    {"date": "2026-12-08", "client": "fabrikam", "project": "", "task": "Total", "proposed_hours": 3,
      "final_hours": 3, "basis": ""},
 ]
 
 
 def test_timesheet_rows_columns_and_totals():
     sheets = rt.timesheet_rows(ROWS, totals=True)
-    assert list(sheets) == ["vigilix", "flairstech"]
-    assert sheets["vigilix"][0] == ["2026-12-07", "vigilix", "Portal", "Login", 2, "meeting 45m", 2.5]
-    assert sheets["vigilix"][-1] == ["Total", "vigilix", "", "", 3, "", 3.75]
-    assert sheets["flairstech"][-1] == ["Total", "flairstech", "", "", 3, "", 3]
+    assert list(sheets) == ["woodgrove", "fabrikam"]
+    assert sheets["woodgrove"][0] == ["2026-12-07", "woodgrove", "Portal", "Login", 2, "meeting 45m", 2.5]
+    assert sheets["woodgrove"][-1] == ["Total", "woodgrove", "", "", 3, "", 3.75]
+    assert sheets["fabrikam"][-1] == ["Total", "fabrikam", "", "", 3, "", 3]
     flat = rt.timesheet_rows(ROWS, totals=False)
     assert all(row[0] != "Total" for rows in flat.values() for row in rows)
 
@@ -141,11 +141,11 @@ def test_xlsx_sheets_and_totals(tmp_path):
     sheets = {name: (rt.TIMESHEET_HEADERS, rows) for name, rows in rt.timesheet_rows(ROWS, totals=True).items()}
     rt.write_xlsx(path, sheets, append=False)
     wb = openpyxl.load_workbook(path)
-    assert wb.sheetnames == ["vigilix", "flairstech"]
-    ws = wb["vigilix"]
+    assert wb.sheetnames == ["woodgrove", "fabrikam"]
+    ws = wb["woodgrove"]
     assert [c.value for c in ws[1]] == rt.TIMESHEET_HEADERS
     assert [c.value for c in ws[ws.max_row]][0] == "Total"
-    assert ws.cell(ws.max_row, 7).value == sum(r["final_hours"] for r in ROWS if r["client"] == "vigilix")
+    assert ws.cell(ws.max_row, 7).value == sum(r["final_hours"] for r in ROWS if r["client"] == "woodgrove")
     assert isinstance(ws.cell(2, 7).value, float)
 
 
@@ -164,14 +164,14 @@ def test_csv_timesheet_no_totals(tmp_path):
     flat = rt.flat_rows(rt.timesheet_rows(ROWS, totals=False))
     rt.write_csv(path, rt.TIMESHEET_HEADERS, flat, append=False)
     text = path.read_text(encoding="utf-8-sig")
-    assert "Total,vigilix" not in text and not any(line.startswith("Total") for line in text.splitlines())
+    assert "Total,woodgrove" not in text and not any(line.startswith("Total") for line in text.splitlines())
     parsed = list(csv.reader(io.StringIO(text)))
     assert parsed[0] == rt.TIMESHEET_HEADERS and len(parsed) == 4
 
 
 def test_csv_bom_and_arabic(tmp_path):
     path = tmp_path / "r.csv"
-    rt.write_csv(path, rt.FLAT_HEADERS, [["2026-12-07", "vigilix", "highlights", "مرحبا", "git", ""]], append=False)
+    rt.write_csv(path, rt.FLAT_HEADERS, [["2026-12-07", "woodgrove", "highlights", "مرحبا", "git", ""]], append=False)
     raw = path.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf") and not raw.startswith(b"\xef\xbb\xbf\xef\xbb\xbf")
     assert list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))[1][3] == "مرحبا"
@@ -251,11 +251,11 @@ def test_append_xlsx_missing_column_is_an_error_and_changes_nothing(tmp_path):
 def test_append_creates_missing_sheet(tmp_path):
     path = tmp_path / "recap.xlsx"
     build_recap(path)
-    rt.write_xlsx(path, {"flairstech": (rt.FLAT_HEADERS, [["d", "flairstech", "s", "i", "g", ""]])}, append=True)
+    rt.write_xlsx(path, {"fabrikam": (rt.FLAT_HEADERS, [["d", "fabrikam", "s", "i", "g", ""]])}, append=True)
     wb = openpyxl.load_workbook(path)
-    assert wb.sheetnames == ["Weekly Recap", "flairstech"]
-    assert [c.value for c in wb["flairstech"][1]] == rt.FLAT_HEADERS
-    assert wb["flairstech"]["B2"].value == "flairstech"
+    assert wb.sheetnames == ["Weekly Recap", "fabrikam"]
+    assert [c.value for c in wb["fabrikam"][1]] == rt.FLAT_HEADERS
+    assert wb["fabrikam"]["B2"].value == "fabrikam"
 
 
 def test_new_workbook_with_a_header_row_leaves_rows_above_empty(tmp_path):
@@ -304,16 +304,16 @@ def test_entry_date_uses_the_client_zone_and_compares_real_instants():
         item("late", "2026-12-08T23:30:00+00:00"),
         item("offset", "2026-12-09T00:30:00+02:00"),   # 22:30 UTC on the 8th, earlier than "late"
     ]}
-    rep = report([client("vigilix", {"highlights": [entry("E", ["late", "offset"])]})])
-    plain = rt.report_rows(rep, items)["vigilix"][0][0]
+    rep = report([client("woodgrove", {"highlights": [entry("E", ["late", "offset"])]})])
+    plain = rt.report_rows(rep, items)["woodgrove"][0][0]
     assert plain == "2026-12-09"   # the earliest instant, as written in its own offset
-    cairo = rt.report_rows(rep, items, zones={"vigilix": ZoneInfo("Africa/Cairo")})["vigilix"][0][0]
+    cairo = rt.report_rows(rep, items, zones={"woodgrove": ZoneInfo("Africa/Cairo")})["woodgrove"][0][0]
     assert cairo == "2026-12-09"
-    toronto = rt.report_rows(rep, items, zones={"vigilix": ZoneInfo("America/Toronto")})["vigilix"][0][0]
+    toronto = rt.report_rows(rep, items, zones={"woodgrove": ZoneInfo("America/Toronto")})["woodgrove"][0][0]
     assert toronto == "2026-12-08"
-    only_late = report([client("vigilix", {"highlights": [entry("E", ["late"])]})])
-    assert rt.report_rows(only_late, items, zones={"vigilix": ZoneInfo("Africa/Cairo")})["vigilix"][0][0] == "2026-12-09"
-    assert rt.report_rows(only_late, items)["vigilix"][0][0] == "2026-12-08"
+    only_late = report([client("woodgrove", {"highlights": [entry("E", ["late"])]})])
+    assert rt.report_rows(only_late, items, zones={"woodgrove": ZoneInfo("Africa/Cairo")})["woodgrove"][0][0] == "2026-12-09"
+    assert rt.report_rows(only_late, items)["woodgrove"][0][0] == "2026-12-08"
 
 
 def test_append_finds_a_sanitized_sheet_again(tmp_path):
@@ -436,17 +436,17 @@ def test_permission_error_on_replace(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------------------------------ render.py file
 
-ITEM = Item(id="git:vigilix:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
+ITEM = Item(id="git:woodgrove:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="woodgrove",
             source="git", title="Add login", link="https://example.test/c/1")
-FLAIR = Item(id="git:flairstech:flair:1", kind="commit", start="2026-12-09T10:00:00+00:00", end=None, client="flairstech",
+FLAIR = Item(id="git:fabrikam:flair:1", kind="commit", start="2026-12-09T10:00:00+00:00", end=None, client="fabrikam",
              source="git", title="Flair")
 
 
-def make_run(tmp_path, rep, mode="client", name="vigilix", levels=None, timesheet=None, items=None):
+def make_run(tmp_path, rep, mode="client", name="woodgrove", levels=None, timesheet=None, items=None):
     run = tmp_path / "run"
     run.mkdir(exist_ok=True)
     write_items(run / "report-items.jsonl", [ITEM] if items is None else items)
-    selection = {"mode": mode, "name": name, "levels": levels or {"vigilix": "full"}, "counts": {},
+    selection = {"mode": mode, "name": name, "levels": levels or {"woodgrove": "full"}, "counts": {},
                  "unassigned": 0, "dropped_other_clients": 0, "duplicate_ids": []}
     (run / "selection.json").write_text(json.dumps(selection), encoding="utf-8")
     (run / "sources.json").write_text("[]", encoding="utf-8")
@@ -459,7 +459,7 @@ def make_run(tmp_path, rep, mode="client", name="vigilix", levels=None, timeshee
 
 def good_report(type="report", sections=None):
     sections = {"highlights": [entry("Shipped login — إطلاق", [ITEM.id])]} if sections is None else sections
-    return report([client("vigilix", sections, hours_total=3.0)], type=type)
+    return report([client("woodgrove", sections, hours_total=3.0)], type=type)
 
 
 def ts_row(client_name, date, task, final, project="Portal", basis="meeting 45m"):
@@ -474,58 +474,58 @@ def test_cli_report_xlsx_sheets_and_timestamped_name(tmp_path, run_script):
     assert result.returncode == 0, result.stderr
     (written,) = (tmp_path / "out").iterdir()
     assert re.fullmatch(r"\d{14}-r\.xlsx", written.name)
-    ws = openpyxl.load_workbook(written)["vigilix"]
+    ws = openpyxl.load_workbook(written)["woodgrove"]
     assert [c.value for c in ws[1]] == rt.FLAT_HEADERS
-    assert [c.value for c in ws[2]] == ["2026-12-08", "vigilix", "highlights", "Shipped login — إطلاق", "git",
+    assert [c.value for c in ws[2]] == ["2026-12-08", "woodgrove", "highlights", "Shipped login — إطلاق", "git",
                                          "https://example.test/c/1"]
 
 
 def test_cli_combined_report_csv_is_one_flat_file(tmp_path, run_script):
-    rep = report([client("vigilix", {"highlights": [entry("V", [ITEM.id])]}),
-                  client("flairstech", {"highlights": [entry("F", [FLAIR.id])]})])
+    rep = report([client("woodgrove", {"highlights": [entry("V", [ITEM.id])]}),
+                  client("fabrikam", {"highlights": [entry("F", [FLAIR.id])]})])
     run, path = make_run(tmp_path, rep, mode="combined", name=None,
-                         levels={"vigilix": "full", "flairstech": "full"}, items=[ITEM, FLAIR])
+                         levels={"woodgrove": "full", "fabrikam": "full"}, items=[ITEM, FLAIR])
     out = tmp_path / "r.csv"
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", out)
     assert result.returncode == 0, result.stderr
     (written,) = tmp_path.glob("*-r.csv")
     rows = list(csv.reader(io.StringIO(written.read_bytes().decode("utf-8-sig"))))
-    assert rows[0] == rt.FLAT_HEADERS and [r[1] for r in rows[1:]] == ["vigilix", "flairstech"]
+    assert rows[0] == rt.FLAT_HEADERS and [r[1] for r in rows[1:]] == ["woodgrove", "fabrikam"]
 
 
 def test_cli_timesheet_xlsx_summary_level_collapses_rows(tmp_path, run_script):
-    rows = [ts_row("vigilix", "2026-12-07", "Login", 2.0), ts_row("vigilix", "2026-12-07", "Fix", 1.0),
-            ts_row("flairstech", "2026-12-07", "Secret meeting title", 4.0, basis="meeting Acquisition plan")]
-    rep = report([client("vigilix"), client("flairstech", level="summary")], type="timesheet")
+    rows = [ts_row("woodgrove", "2026-12-07", "Login", 2.0), ts_row("woodgrove", "2026-12-07", "Fix", 1.0),
+            ts_row("fabrikam", "2026-12-07", "Secret meeting title", 4.0, basis="meeting Acquisition plan")]
+    rep = report([client("woodgrove"), client("fabrikam", level="summary")], type="timesheet")
     run, path = make_run(tmp_path, rep, mode="combined", name=None,
-                         levels={"vigilix": "full", "flairstech": "summary"}, timesheet=rows, items=[ITEM, FLAIR])
+                         levels={"woodgrove": "full", "fabrikam": "summary"}, timesheet=rows, items=[ITEM, FLAIR])
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "ts.xlsx")
     assert result.returncode == 0, result.stderr
     (written,) = tmp_path.glob("*-ts.xlsx")
     wb = openpyxl.load_workbook(written)
-    assert wb.sheetnames == ["Summary", "vigilix", "flairstech"]
-    flair = [[c.value for c in row] for row in wb["flairstech"].iter_rows()]
-    assert flair[1] == ["2026-12-07", "flairstech", None, "Total", 4.0, None, 4.0]
+    assert wb.sheetnames == ["Summary", "woodgrove", "fabrikam"]
+    flair = [[c.value for c in row] for row in wb["fabrikam"].iter_rows()]
+    assert flair[1] == ["2026-12-07", "fabrikam", None, "Total", 4.0, None, 4.0]
     assert flair[2][0] == "Total" and flair[2][6] == 4.0
     assert "Secret" not in json.dumps(flair) and "Acquisition" not in json.dumps(flair)
     assert wb["Summary"].cell(wb["Summary"].max_row, 7).value == 7.0
 
 
 def test_cli_append_timesheet_xlsx_adds_no_totals_row(tmp_path, run_script):
-    rows = [ts_row("vigilix", "2026-12-07", "Login", 2.0)]
+    rows = [ts_row("woodgrove", "2026-12-07", "Login", 2.0)]
     run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=rows)
     target = tmp_path / "ts.xlsx"
     first = run_script("render.py", "file", "--run", run, "--report", path, "--out", target, "--overwrite")
     assert first.returncode == 0, first.stderr
     again = run_script("render.py", "file", "--run", run, "--report", path, "--out", target, "--append")
     assert again.returncode == 0, again.stderr
-    sheet = [[c.value for c in row] for row in openpyxl.load_workbook(target)["vigilix"].iter_rows()]
+    sheet = [[c.value for c in row] for row in openpyxl.load_workbook(target)["woodgrove"].iter_rows()]
     assert [r[0] for r in sheet if r[0] == "Total"] == ["Total"]
     assert [r[3] for r in sheet[1:]].count("Login") == 2
 
 
 def test_cli_timesheet_csv_has_no_total_row(tmp_path, run_script):
-    rows = [ts_row("vigilix", "2026-12-07", "Login", 2.0)]
+    rows = [ts_row("woodgrove", "2026-12-07", "Login", 2.0)]
     run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=rows)
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "ts.csv")
     assert result.returncode == 0, result.stderr
@@ -551,9 +551,9 @@ def test_cli_append_xlsx_backs_up_and_warns_about_charts(tmp_path, run_script):
     target = tmp_path / "book.xlsx"
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "vigilix"
+    ws.title = "woodgrove"
     ws.append(rt.FLAT_HEADERS)
-    ws.append(["d", "vigilix", "s", "old", "git", ""])
+    ws.append(["d", "woodgrove", "s", "old", "git", ""])
     chart = BarChart()
     chart.add_data(Reference(ws, min_col=1, min_row=1, max_row=2))
     ws.add_chart(chart, "J2")
@@ -564,9 +564,9 @@ def test_cli_append_xlsx_backs_up_and_warns_about_charts(tmp_path, run_script):
     (bak,) = tmp_path.glob("book.bak-*.xlsx")
     assert re.search(r"WARNING: .*book\.xlsx has charts.*Backup: .*book\.bak-\d{14}\.xlsx", result.stderr)
     assert result.stdout.strip() == f"OK: wrote {target}"
-    ws = openpyxl.load_workbook(target)["vigilix"]
+    ws = openpyxl.load_workbook(target)["woodgrove"]
     assert [c.value for c in ws[3]][3] == "Shipped login — إطلاق" and ws["D2"].value == "old"
-    assert openpyxl.load_workbook(bak)["vigilix"].max_row == 2
+    assert openpyxl.load_workbook(bak)["woodgrove"].max_row == 2
 
 
 def test_cli_overwrite_xlsx_replaces_after_backup(tmp_path, run_script):
@@ -575,7 +575,7 @@ def test_cli_overwrite_xlsx_replaces_after_backup(tmp_path, run_script):
     run, path = make_run(tmp_path, good_report())
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", target, "--overwrite")
     assert result.returncode == 0, result.stderr
-    assert openpyxl.load_workbook(target).sheetnames == ["vigilix"]
+    assert openpyxl.load_workbook(target).sheetnames == ["woodgrove"]
     (bak,) = tmp_path.glob("book.bak-*.xlsx")
     assert openpyxl.load_workbook(bak).sheetnames == ["old"]
     assert "WARNING" not in result.stderr
@@ -611,7 +611,7 @@ def test_cli_header_mismatch_on_csv_append_exit_1(tmp_path, run_script):
 
 def save_target(name, target):
     cfg = wsconfig.default_config()
-    cfg["me"]["name"] = "Ahmed"
+    cfg["me"]["name"] = "Alex"
     cfg["targets"][name] = target
     wsconfig.save_config(cfg)
 
@@ -638,7 +638,7 @@ def test_cli_target_xlsx_appends_under_the_header_row(tmp_path, run_script):
                         "--target", "notes")
     assert result.returncode == 0, result.stderr
     ws = openpyxl.load_workbook(book)["Weekly Recap"]
-    assert [c.value for c in ws[10]][:3] == ["Wk of Dec 7", "Ahmed", "- Shipped login — إطلاق"]
+    assert [c.value for c in ws[10]][:3] == ["Wk of Dec 7", "Alex", "- Shipped login — إطلاق"]
     assert ws.max_row == 10
 
 
@@ -652,7 +652,7 @@ def test_cli_target_csv_new_file(tmp_path, run_script):
     assert result.returncode == 0, result.stderr
     (written,) = tmp_path.glob("*-t.csv")
     rows = list(csv.reader(io.StringIO(written.read_bytes().decode("utf-8-sig"))))
-    assert rows == [["Task", "Client"], ["Ship it", "Vigilix"], ["Test it", "Vigilix"]]
+    assert rows == [["Task", "Client"], ["Ship it", "Woodgrove"], ["Test it", "Woodgrove"]]
 
 
 def test_cli_target_unknown_field_exit_2_and_writes_nothing(tmp_path, run_script):
@@ -683,9 +683,9 @@ def test_cli_warning_mentions_tables(tmp_path, run_script):
     book = tmp_path / "tbl.xlsx"
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "vigilix"
+    ws.title = "woodgrove"
     ws.append(rt.FLAT_HEADERS)
-    ws.append(["d", "vigilix", "s", "old", "git", ""])
+    ws.append(["d", "woodgrove", "s", "old", "git", ""])
     ws.add_table(Table(displayName="T1", ref="A1:F2"))
     wb.save(book)
     run, path = make_run(tmp_path, good_report())
@@ -714,11 +714,11 @@ def test_cli_csv_neutralizes_report_text(tmp_path, run_script):
 
 
 def test_cli_report_dates_follow_the_run_json_zone(tmp_path, run_script):
-    late = Item(id="git:vigilix:portal:late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="vigilix",
+    late = Item(id="git:woodgrove:portal:late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="woodgrove",
                 source="git", title="t")
-    rep = good_report(sections={"highlights": [entry("Late", ["git:vigilix:portal:late"])]})
+    rep = good_report(sections={"highlights": [entry("Late", ["git:woodgrove:portal:late"])]})
     run, path = make_run(tmp_path, rep, items=[late])
-    (run / "run.json").write_text(json.dumps({"clients": {"vigilix": {"tz": "Africa/Cairo"}}}), encoding="utf-8")
+    (run / "run.json").write_text(json.dumps({"clients": {"woodgrove": {"tz": "Africa/Cairo"}}}), encoding="utf-8")
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "t.csv")
     assert result.returncode == 0, result.stderr
     (written,) = tmp_path.glob("*-t.csv")

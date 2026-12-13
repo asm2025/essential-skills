@@ -21,7 +21,7 @@ PERIOD = resolve_period(
 
 
 def read(repo, authors=(ME,), name="portal", period=PERIOD):
-    return read_repo(name, str(repo), "vigilix", set(authors), period)
+    return read_repo(name, str(repo), "woodgrove", set(authors), period)
 
 
 def titles(items):
@@ -30,7 +30,7 @@ def titles(items):
 
 def test_filters_author_case_insensitive(tmp_path):
     repo = init(tmp_path / "portal")
-    commit(repo, "mine", email="Ahmed.Assem@Vigilix.com")
+    commit(repo, "mine", email="Alex.Morgan@Woodgrove.com")
     commit(repo, "theirs", email=OTHER)
     items = read(repo)
     assert titles(items) == ["mine"]
@@ -42,9 +42,9 @@ def test_item_fields(tmp_path):
     full = commit(repo, "Fix PMNV-12 login", when="2026-12-08T10:00:00+00:00", lines=3)
     (item,) = read(repo)
     assert item == Item(
-        id=f"git:vigilix:portal:{full[:12]}", source="git", kind="commit",
+        id=f"git:woodgrove:portal:{full[:12]}", source="git", kind="commit",
         start="2026-12-08T05:00:00-05:00", end=None, title="Fix PMNV-12 login",
-        detail="1 files, +3 -0", client="vigilix", project="portal",
+        detail="1 files, +3 -0", client="woodgrove", project="portal",
         people=[ME], refs=["PMNV-12"],
     )
 
@@ -79,9 +79,9 @@ def test_no_merges(tmp_path):
 def test_two_author_emails(tmp_path):
     repo = init(tmp_path / "portal")
     commit(repo, "work address")
-    commit(repo, "personal address", email="ahmed@personal.example")
+    commit(repo, "personal address", email="alex@personal.example")
     commit(repo, "stranger", email=OTHER)
-    items = read(repo, authors=(ME, "ahmed@personal.example"))
+    items = read(repo, authors=(ME, "alex@personal.example"))
     assert titles(items) == ["personal address", "work address"]
 
 
@@ -199,10 +199,10 @@ def test_parse_git_log_pure():
         + "\x1e" + "b" * 40 + "\x1f2026-12-08T10:00:00+00:00\x1f" + OTHER + "\x1fnot mine\x1frefs/heads/main"
         + "\n"
     )
-    items = parse_git_log(text, "portal", "vigilix", {ME.upper()}, PERIOD)
+    items = parse_git_log(text, "portal", "woodgrove", {ME.upper()}, PERIOD)
     assert [i.title for i in items] == ["subject PMNV-1"]
     assert items[0].detail == "2 files, +5 -1"
-    assert items[0].id == "git:vigilix:portal:" + "a" * 12
+    assert items[0].id == "git:woodgrove:portal:" + "a" * 12
 
 
 def test_same_repo_name_in_two_clients_gives_distinct_ids():
@@ -225,7 +225,7 @@ def test_two_config_repos_on_one_folder_are_read_once(tmp_path):
     }
     states = []
     items = []
-    for target, got in collect_git({}, "vigilix", client_cfg, PERIOD, ctx(tmp_path)):
+    for target, got in collect_git({}, "woodgrove", client_cfg, PERIOD, ctx(tmp_path)):
         states.append(target)
         items.extend(got)
     assert states == ["web"]
@@ -293,7 +293,7 @@ def test_collect_git_serves_good_targets_after_a_bad_one(tmp_path):
             {"name": "good", "path": str(good)},
         ],
     }
-    iterator = iter(collect_git({}, "vigilix", client_cfg, PERIOD, ctx(tmp_path)))
+    iterator = iter(collect_git({}, "woodgrove", client_cfg, PERIOD, ctx(tmp_path)))
     with pytest.raises(TargetUnavailable) as exc:
         next(iterator)
     assert exc.value.target == "plain"
@@ -306,7 +306,7 @@ def test_collect_git_serves_good_targets_after_a_bad_one(tmp_path):
 
 def test_collect_git_without_author_emails(tmp_path):
     with pytest.raises(SourceUnavailable) as exc:
-        collect_git({}, "vigilix", {"author_emails": [], "repos": [{"name": "p", "path": "x"}]}, PERIOD, ctx(tmp_path))
+        collect_git({}, "woodgrove", {"author_emails": [], "repos": [{"name": "p", "path": "x"}]}, PERIOD, ctx(tmp_path))
     assert "author" in exc.value.reason
 
 
@@ -325,7 +325,7 @@ def test_git_runs_with_the_c_locale_so_its_messages_can_be_matched(tmp_path, mon
     monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
     monkeypatch.setenv("LANGUAGE", "de")
     monkeypatch.setattr(git_source.subprocess, "run", spy)
-    git_source.read_repo("portal", str(repo), "vigilix", {ME}, PERIOD)
+    git_source.read_repo("portal", str(repo), "woodgrove", {ME}, PERIOD)
     git_source._repo_problem(str(repo))
     assert len(seen) == 2
     assert all(env["LC_ALL"] == "C" and env["LANGUAGE"] == "C" for env in seen)
@@ -335,4 +335,4 @@ def test_a_repo_with_no_commits_is_empty_not_an_error(tmp_path):
     from ws.sources import git as git_source
 
     repo = init(tmp_path / "empty")
-    assert git_source.read_repo("empty", str(repo), "vigilix", {ME}, PERIOD) == []
+    assert git_source.read_repo("empty", str(repo), "woodgrove", {ME}, PERIOD) == []

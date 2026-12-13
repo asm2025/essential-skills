@@ -1,16 +1,16 @@
 from ws.render_md import report_to_markdown
 
 STATES = [
-    {"source": "git", "client": "vigilix", "target": "portal", "status": "ok", "count": 7, "reason": None},
-    {"source": "git", "client": "vigilix", "target": "api", "status": "ok", "count": 5, "reason": None},
-    {"source": "outlook-desktop", "client": "vigilix", "target": "", "status": "ok", "count": 40, "reason": None},
-    {"source": "graph", "client": "vigilix", "target": "", "status": "skipped", "count": 0,
+    {"source": "git", "client": "woodgrove", "target": "portal", "status": "ok", "count": 7, "reason": None},
+    {"source": "git", "client": "woodgrove", "target": "api", "status": "ok", "count": 5, "reason": None},
+    {"source": "outlook-desktop", "client": "woodgrove", "target": "", "status": "ok", "count": 40, "reason": None},
+    {"source": "graph", "client": "woodgrove", "target": "", "status": "skipped", "count": 0,
      "reason": "admin consent required"},
-    {"source": "fathom", "client": "vigilix", "target": "", "status": "ok", "count": 0, "reason": None},
+    {"source": "fathom", "client": "woodgrove", "target": "", "status": "ok", "count": 0, "reason": None},
 ]
 
 
-def entry(text, items=("git:vigilix:portal:1",), tag=None, link=None):
+def entry(text, items=("git:woodgrove:portal:1",), tag=None, link=None):
     return {"text": text, "items": list(items), "tag": tag, "link": link}
 
 
@@ -30,12 +30,12 @@ def test_sources_line_and_order():
         "progress": [],
         "requests": [entry("Reply to Sam", link="https://mail.example/1")],
     }
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 31.5, "sections": sections}])
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 31.5, "sections": sections}])
     text = report_to_markdown(data, STATES, None)
     lines = text.splitlines()
     assert lines[0] == "Sources: git ok (12), outlook-desktop ok (40), graph skipped: admin consent required, fathom ok (0)"
     assert "# Report — Week of Dec 7, 2026" in lines
-    assert "## Vigilix" in lines
+    assert "## Woodgrove" in lines
     headings = [line for line in lines if line.startswith("### ")]
     assert headings == ["### Highlights", "### Blockers and risks", "### Requests and notifications", "### Action items"]
     assert "- Shipped login" in lines
@@ -65,23 +65,23 @@ def test_no_states():
 
 def test_hours_client_line():
     data = report([
-        {"client": "flairstech", "level": "hours", "hours_total": 12.0, "sections": {}},
-        {"client": "vigilix", "level": "full", "hours_total": 3, "sections": {"highlights": [entry("A")]}},
+        {"client": "fabrikam", "level": "hours", "hours_total": 12.0, "sections": {}},
+        {"client": "woodgrove", "level": "full", "hours_total": 3, "sections": {"highlights": [entry("A")]}},
     ])
     lines = report_to_markdown(data, STATES, None).splitlines()
-    index = lines.index("## Flairstech")
+    index = lines.index("## Fabrikam")
     assert lines[index + 2] == "Hours: 12"
     assert "### Highlights" not in lines[index:index + 4]
 
 
 def test_hours_decimal():
-    data = report([{"client": "flairstech", "level": "hours", "hours_total": 12.25, "sections": {}}])
+    data = report([{"client": "fabrikam", "level": "hours", "hours_total": 12.25, "sections": {}}])
     assert "Hours: 12.25" in report_to_markdown(data, [], None).splitlines()
 
 
 def test_standup_headings():
     sections = {"blockers": [entry("No access")], "done": [entry("Fixed")], "today": [entry("Review")]}
-    data = report([{"client": "vigilix", "level": "full", "hours_total": None, "sections": sections}], type="standup")
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": None, "sections": sections}], type="standup")
     lines = report_to_markdown(data, [], None).splitlines()
     assert "# Standup — Week of Dec 7, 2026" in lines
     assert [x for x in lines if x.startswith("### ")] == ["### Done", "### Today", "### Blockers"]
@@ -96,18 +96,18 @@ def test_unassigned_section():
 
 def test_timesheet_table_total():
     rows = [
-        {"date": "2026-12-07", "client": "vigilix", "project": "Portal", "task": "VIG-1 | Login", "task_key": "VIG-1",
+        {"date": "2026-12-07", "client": "woodgrove", "project": "Portal", "task": "VIG-1 | Login", "task_key": "VIG-1",
          "proposed_hours": 2.0, "final_hours": 2.5, "basis": "commits 10:05–12:40, estimated", "items": [],
          "confirmed_at": "x"},
-        {"date": "2026-12-08", "client": "vigilix", "project": "Portal", "task": "Standup", "task_key": "",
+        {"date": "2026-12-08", "client": "woodgrove", "project": "Portal", "task": "Standup", "task_key": "",
          "proposed_hours": 0.5, "final_hours": 0.5, "basis": "meeting 30m", "items": [], "confirmed_at": "x"},
     ]
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 3.0, "sections": {}}], type="timesheet")
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 3.0, "sections": {}}], type="timesheet")
     lines = report_to_markdown(data, STATES, rows).splitlines()
     assert "# Timesheet — Week of Dec 7, 2026" in lines
     assert "| Date | Client | Project | Task | Hours | Basis |" in lines
     assert "| --- | --- | --- | --- | ---: | --- |" in lines
-    assert "| 2026-12-07 | Vigilix | Portal | VIG-1 \\| Login | 2.5 | commits 10:05–12:40, estimated |" in lines
+    assert "| 2026-12-07 | Woodgrove | Portal | VIG-1 \\| Login | 2.5 | commits 10:05–12:40, estimated |" in lines
     assert "| **Total** |  |  |  | **3** |  |" in lines
 
 
@@ -122,7 +122,7 @@ def test_timesheet_without_rows_is_an_error():
 
 def test_arabic_text_passthrough():
     text = "إطلاق صفحة تسجيل الدخول"
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {"highlights": [entry(text)]}}])
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 1, "sections": {"highlights": [entry(text)]}}])
     data["language"] = "Arabic"
     assert f"- {text}" in report_to_markdown(data, [], None).splitlines()
 
@@ -135,18 +135,18 @@ def ts_row(date, client, task, hours, basis="meeting 30m", final="same"):
 
 def test_timesheet_table_collapses_rows_below_full():
     rows = [
-        ts_row("2026-12-07", "flairstech", "Call with Sam", 1.0),
-        ts_row("2026-12-07", "flairstech", "Email", 0.25, basis="2 emails"),
-        ts_row("2026-12-07", "vigilix", "Login", 2.0),
+        ts_row("2026-12-07", "fabrikam", "Call with Sam", 1.0),
+        ts_row("2026-12-07", "fabrikam", "Email", 0.25, basis="2 emails"),
+        ts_row("2026-12-07", "woodgrove", "Login", 2.0),
     ]
     data = report([
-        {"client": "flairstech", "level": "summary", "hours_total": 1.25, "sections": {}},
-        {"client": "vigilix", "level": "full", "hours_total": 2.0, "sections": {}},
+        {"client": "fabrikam", "level": "summary", "hours_total": 1.25, "sections": {}},
+        {"client": "woodgrove", "level": "full", "hours_total": 2.0, "sections": {}},
     ], type="timesheet")
     text = report_to_markdown(data, [], rows)
     lines = text.splitlines()
-    assert "| 2026-12-07 | Flairstech |  | Total | 1.25 |  |" in lines
-    assert "| 2026-12-07 | Vigilix | Portal | Login | 2 | meeting 30m |" in lines
+    assert "| 2026-12-07 | Fabrikam |  | Total | 1.25 |  |" in lines
+    assert "| 2026-12-07 | Woodgrove | Portal | Login | 2 | meeting 30m |" in lines
     assert "| **Total** |  |  |  | **3.25** |  |" in lines
     assert "Sam" not in text and "emails" not in text
 
@@ -155,7 +155,7 @@ def test_timesheet_row_outside_the_report_refused():
     import pytest
     from ws.cli import RuntimeFailure
 
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {}}], type="timesheet")
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 1, "sections": {}}], type="timesheet")
     with pytest.raises(RuntimeFailure, match="other"):
         report_to_markdown(data, [], [ts_row("2026-12-07", "other", "t", 1)])
 
@@ -164,13 +164,13 @@ def test_timesheet_row_without_final_hours_refused():
     import pytest
     from ws.cli import RuntimeFailure
 
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {}}], type="timesheet")
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 1, "sections": {}}], type="timesheet")
     with pytest.raises(RuntimeFailure, match="timesheet.py confirm"):
-        report_to_markdown(data, [], [ts_row("2026-12-07", "vigilix", "t", 1, final=None)])
+        report_to_markdown(data, [], [ts_row("2026-12-07", "woodgrove", "t", 1, final=None)])
 
 
 def test_entry_text_newlines_collapse():
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 1,
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 1,
                     "sections": {"highlights": [entry("Line one\nline two\r\n\r\n  line three")]}}])
     lines = report_to_markdown(data, [], None).splitlines()
     assert "- Line one line two line three" in lines
@@ -182,7 +182,7 @@ def test_link_rendering_is_safe():
         entry("paren", link="https://x.example/a(1)b)c"),
         entry("space", link="https://x.example/a b"),
     ]}
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 1, "sections": sections}])
     lines = report_to_markdown(data, [], None).splitlines()
     assert "- ok ([link](https://x.example/a))" in lines
     assert "- paren (<https://x.example/a(1)b)c>)" in lines
@@ -199,7 +199,7 @@ def test_only_safe_link_schemes_are_rendered_as_links():
         entry("relative", link="//evil.example/x"),
         entry("bare", link="not a url"),
     ]}
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 1, "sections": sections}])
     lines = report_to_markdown(data, [], None).splitlines()
     assert "- web ([link](HTTP://x.example/a))" in lines
     assert "- mail ([link](mailto:sam@x.example))" in lines
@@ -211,11 +211,11 @@ def test_only_safe_link_schemes_are_rendered_as_links():
 
 def _focus_report():
     sections = {"action_items": [entry("Reply to Sam")], "focus": [entry("Ship the portal")]}
-    return report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+    return report([{"client": "woodgrove", "level": "full", "hours_total": 1, "sections": sections}])
 
 
 def test_focus_heading_uses_the_ahead_label():
-    lines = report_to_markdown(_focus_report(), [], None, {"vigilix": "the week of Dec 14"}).splitlines()
+    lines = report_to_markdown(_focus_report(), [], None, {"woodgrove": "the week of Dec 14"}).splitlines()
     assert "### Action items" in lines
     assert "### Focus for the week of Dec 14" in lines
     assert lines.index("### Action items") < lines.index("### Focus for the week of Dec 14")
@@ -229,7 +229,7 @@ def test_focus_heading_without_a_label():
 
 
 def test_markdown_without_sources_starts_at_heading():
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 3.0,
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 3.0,
                     "sections": {"highlights": [entry("Shipped login")]}}])
     text = report_to_markdown(data, STATES, None, for_email=True)
     assert text.startswith("# Report — ")
@@ -244,7 +244,7 @@ def test_for_email_leaves_out_sources_and_links_that_are_not_web_or_mail():
         entry("file", link="file:///D:/My Transcripts/a.txt"),
         entry("fileplain", link="file:///D:/Transcripts/a.txt"),
     ]}
-    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+    data = report([{"client": "woodgrove", "level": "full", "hours_total": 1, "sections": sections}])
     text = report_to_markdown(data, STATES, None, for_email=True)
     lines = text.splitlines()
     assert text.startswith("# Report — ") and "Sources:" not in text

@@ -11,12 +11,12 @@ Each line of `<run>/items-connector-<name>.jsonl` is one JSON object (UTF-8 with
   "id": "jira:PMNV-33",
   "source": "jira",
   "kind": "jira_issue",
-  "client": "vigilix",
+  "client": "woodgrove",
   "start": "2026-12-08T10:05:00-05:00",
   "end": null,
   "title": "PMNV-33: Fix agent name in patch report",
   "detail": "status: In Review",
-  "link": "https://vigilix.atlassian.net/browse/PMNV-33",
+  "link": "https://woodgrove.atlassian.net/browse/PMNV-33",
   "people": [],
   "refs": ["PMNV-33"],
   "flags": [],
@@ -31,7 +31,7 @@ Each line of `<run>/items-connector-<name>.jsonl` is one JSON object (UTF-8 with
 - `start` and `end` are ISO 8601 with a UTC offset (`2026-12-08T10:05:00-05:00` or a `Z` suffix). A time with no offset is refused. Connectors often give a wall-clock time and a zone name (`dateTime` and `timeZone`) or an offset written `-0500`: convert to a real offset, write it with a colon (`-05:00`), and drop fractions of a second.
 - `kind` is one of `commit`, `pull_request`, `review`, `email_sent`, `email_received`, `meeting`, `chat`, `jira_issue`, `jira_worklog`, `transcript`. Connector items use `email_sent`, `email_received`, `meeting`, `chat`, `jira_issue`, and `jira_worklog`.
 - `flags` hold only these: `important` (high-importance mail), `flagged` (flagged mail), `action_item` (a meeting that has action items for the owner), `upcoming` (ahead of the run: not work done, never counts hours, never merged; an event that has not happened, an open Jira issue nothing in the period touched, or an open pull request). `multi_client` is set by `assign.py`, never by you.
-- `people` holds bare lowercase SMTP addresses only (`ahmed.assem@vigilix.com`, not `"Ahmed" <Ahmed.Assem@Vigilix.com>`). A display-name form is normalized to the bare address; a value that is not an address (a display name alone, an Exchange `/O=...` path) is refused, and `assign.py` exits `1` naming the file and line. Drop such values before writing the item. It lets `assign.py` place the item by domain.
+- `people` holds bare lowercase SMTP addresses only (`alex.morgan@woodgrove.com`, not `"Alex" <Alex.Morgan@Woodgrove.com>`). A display-name form is normalized to the bare address; a value that is not an address (a display name alone, an Exchange `/O=...` path) is refused, and `assign.py` exits `1` naming the file and line. Drop such values before writing the item. It lets `assign.py` place the item by domain.
 - `refs` holds the issue keys (`PMNV-33`) found in the title and detail; it links commits, pull requests, and Jira work on the same task. `project` is the Jira project key.
 - `detail` is short: the sender or recipients, a status, a summary. Keep full transcripts out unless `--deep` was given (then cut at a sensible length, never email bodies).
 - `client` is set only when the source belongs to one client (below). Otherwise it is `null` and `assign.py` places the item by rules, then domains, then by the one client whose meeting it duplicates (a recording with two clients' people included), then `settings.default_client` (which never takes a meeting with two clients' people, nor a recording linked to one), else Unassigned.
@@ -45,8 +45,8 @@ Each client's period is in `<run>/run.json`: `clients.<name>.start` and `.end` (
 After reading a connector (or deciding not to), record one state per source and client so it shows in the answer:
 
 ```bash
-python <skill-dir>/scripts/collect.py note --run <run> --source jira --client vigilix --status ok --count 14
-python <skill-dir>/scripts/collect.py note --run <run> --source jira --client flairstech --status skipped --reason "Atlassian connector not in this session"
+python <skill-dir>/scripts/collect.py note --run <run> --source jira --client woodgrove --status ok --count 14
+python <skill-dir>/scripts/collect.py note --run <run> --source jira --client fabrikam --status skipped --reason "Atlassian connector not in this session"
 ```
 
 `--status` is `ok` or `skipped`; `--count` is the number of items written (`ok` only); `--reason` says why for `skipped`. For a source whose items have no client (the notetakers), record it for each client of the run, with the full count on the first and `--count 0` on the others, so the `Sources:` line adds up to the real total. The same rule applies to Microsoft 365 items whose `client` is null.
@@ -111,7 +111,7 @@ Tools: `getAccessibleAtlassianResources` (the sites and their `cloudId`), `searc
 
 **Queries** (use each client's period from `run.json`, in the client's zone; check the exact times afterward, since Jira reads them in the owner's profile zone). `<start>` and `<end>` are `yyyy-MM-dd HH:mm`, for the `updated` field. `<first day>` and `<last day>` are `yyyy-MM-dd`: the start's date, and the day before the end's date (the period's end is exclusive), for the fields and functions that take dates only.
 
-- Issues the owner touched: `issuekey in updatedBy("<account id>", "<first day>", "<last day>")`, with `AND project in (VGX, PMNV)` when the entry has projects. `updatedBy` is a function, so it needs `issuekey in`; it takes the owner's account id (`atlassianUserInfo`), not `currentUser()`; and it takes dates only, never a time.
+- Issues the owner touched: `issuekey in updatedBy("<account id>", "<first day>", "<last day>")`, with `AND project in (WGB, PMNV)` when the entry has projects. `updatedBy` is a function, so it needs `issuekey in`; it takes the owner's account id (`atlassianUserInfo`), not `currentUser()`; and it takes dates only, never a time.
 - Work the owner logged: `worklogAuthor = currentUser() AND worklogDate >= "<first day>" AND worklogDate <= "<last day>"`. Request the `worklog` field (with `summary`, `status`, `project`, `updated`) so each worklog's `started` and `timeSpentSeconds` are known.
 - Issues assigned to the owner and updated in the period: `assignee = currentUser() AND updated >= "<start>" AND updated < "<end>"`.
 - Open issues assigned to the owner, whatever their update date: `assignee = currentUser() AND statusCategory != Done`, with the same `project in (...)` restriction. Request `duedate` and the sprint field with `summary`, `status`, `project`, and `updated`. These are the open work that action items and focus point at.
@@ -123,7 +123,7 @@ Page with `nextPageToken`: pass the previous response's token (`pageInfo.endCurs
 | `jira_issue`, one per issue | `id` | `jira:<KEY>` |
 | | `start` | The issue's `updated` time when it falls in the period; else the period's start; for an open issue that nothing in the period touched, the run's time (`run.json` `created`) |
 | | `title` | `<KEY>: <summary>` |
-| | `detail` | `status: <name>`, then the due date and sprint when known: `status: In Progress; due 2026-12-18; sprint VGX 42` |
+| | `detail` | `status: <name>`, then the due date and sprint when known: `status: In Progress; due 2026-12-18; sprint WGB 42` |
 | | `flags` | `upcoming` for an open issue that nothing in the period touched (it counts no hours and is never merged); none for an issue the period touched |
 | | `link` | `https://<site>/browse/<KEY>` |
 | | `project`, `refs` | The project key, `["<KEY>"]` |
@@ -138,7 +138,7 @@ An issue can come back from several queries. Run the queries in the order above,
 A `jira_worklog` item counts hours only with an `end`, so always set `end = started + timeSpentSeconds`. Keep only worklogs whose author is the owner and whose `started` is in the period. A search result may carry only the first worklogs of an issue: when its worklog `total` is larger than the entries returned, say so in the state's `--reason`.
 
 ```bash
-python <skill-dir>/scripts/collect.py note --run <run> --source jira --client vigilix --status ok --count 14
+python <skill-dir>/scripts/collect.py note --run <run> --source jira --client woodgrove --status ok --count 14
 ```
 
 ## Fathom

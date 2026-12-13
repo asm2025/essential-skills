@@ -13,8 +13,8 @@ def write_config(workspaces):
     home = Path(os.environ["WORK_SUMMARY_HOME"])
     home.mkdir(parents=True, exist_ok=True)
     cfg = {
-        "version": 1, "me": {"name": "Ahmed"}, "settings": {}, "audiences": {}, "targets": {}, "rules": [],
-        "clients": {"vigilix": {
+        "version": 1, "me": {"name": "Alex"}, "settings": {}, "audiences": {}, "targets": {}, "rules": [],
+        "clients": {"woodgrove": {
             "domains": [], "timezone": "America/Toronto", "work_week": ["mon", "tue", "wed", "thu", "fri"],
             "author_emails": [], "repos": [],
             "bitbucket": [{"workspace": w, "email": f"me@{w}.com"} for w in workspaces],
@@ -155,7 +155,7 @@ def test_status_lists_a_workspace_once(run_script):
     write_config(["acme"])
     home = Path(os.environ["WORK_SUMMARY_HOME"])
     cfg = json.loads((home / "config.json").read_text(encoding="utf-8"))
-    cfg["clients"]["flairstech"] = dict(cfg["clients"]["vigilix"])
+    cfg["clients"]["fabrikam"] = dict(cfg["clients"]["woodgrove"])
     (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     assert run_script("auth.py", "status").stdout.splitlines().count("acme: no token") == 1
 

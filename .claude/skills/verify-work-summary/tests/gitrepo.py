@@ -3,7 +3,7 @@
 import os
 import subprocess
 
-ME = "ahmed.assem@vigilix.com"
+ME = "alex.morgan@woodgrove.com"
 
 
 def git(repo, *args, env=None):

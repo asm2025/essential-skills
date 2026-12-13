@@ -6,7 +6,7 @@
         "created_on": "2026-12-09T11:00:00.000000+00:00",
         "deleted": false,
         "content": {"raw": "Because audits need retention, see PMNV-90."},
-        "user": {"display_name": "Ahmed", "account_id": "557058:me-id"},
+        "user": {"display_name": "Alex", "account_id": "557058:me-id"},
         "inline": {"path": "src/audit.py", "to": 12},
         "links": {"html": {"href": "https://bitbucket.org/acme/portal/pull-requests/17/_/diff#comment-302"}}
       }
@@ -17,7 +17,7 @@
         "created_on": "2026-12-09T11:05:00.000000+00:00",
         "deleted": true,
         "content": {"raw": "removed"},
-        "user": {"display_name": "Ahmed", "account_id": "557058:me-id"},
+        "user": {"display_name": "Alex", "account_id": "557058:me-id"},
         "links": {"html": {"href": "https://bitbucket.org/acme/portal/pull-requests/17/_/diff#comment-303"}}
       }
     },
@@ -27,7 +27,7 @@
         "created_on": "2026-11-01T11:00:00.000000+00:00",
         "deleted": false,
         "content": {"raw": "an old comment"},
-        "user": {"display_name": "Ahmed", "account_id": "557058:me-id"},
+        "user": {"display_name": "Alex", "account_id": "557058:me-id"},
         "links": {"html": {"href": "https://bitbucket.org/acme/portal/pull-requests/17/_/diff#comment-304"}}
       }
     }

@@ -16,11 +16,11 @@ SCRIPTS = Path(__file__).resolve().parents[4] / "skills" / "work-summary" / "scr
 def test_draft_saved_in_the_accounts_drafts_above_the_signature(monkeypatch):
     mine, other = FakeStore(), FakeStore()
     mail = mine.items.mail
-    use(monkeypatch, account("other@x.com", other), account("ahmed@flairstech.com", mine))
-    draft.save_draft("ahmed@flairstech.com", "S", ["m@f.com", "n@f.com"], ["c@f.com"], "<div>R</div>")
+    use(monkeypatch, account("other@x.com", other), account("alex@fabrikam.com", mine))
+    draft.save_draft("alex@fabrikam.com", "S", ["m@f.com", "n@f.com"], ["c@f.com"], "<div>R</div>")
     assert mine.items.added == [0] and mine.folder_ids == [16]
     assert other.items.added == [] and other.folder_ids == []
-    assert mail.SendUsingAccount.SmtpAddress == "ahmed@flairstech.com"
+    assert mail.SendUsingAccount.SmtpAddress == "alex@fabrikam.com"
     assert mail.account_at_display is mail.SendUsingAccount  # chosen before Display
     assert mail.calls[0][:2] == ("Display", False)
     assert mail.calls[0][2] == ""  # the account was set, and nothing else filled in, before Display
@@ -49,8 +49,8 @@ def test_insert_above_signature_without_body_tag():
 
 def test_unknown_account(monkeypatch):
     use(monkeypatch, account("a@y.com", FakeStore()))
-    with pytest.raises(RuntimeFailure, match="add ahmed@x.com to classic Outlook"):
-        draft.save_draft("ahmed@x.com", "S", [], [], "<div>R</div>")
+    with pytest.raises(RuntimeFailure, match="add alex@x.com to classic Outlook"):
+        draft.save_draft("alex@x.com", "S", [], [], "<div>R</div>")
 
 
 def test_outlook_unavailable(monkeypatch):
@@ -59,7 +59,7 @@ def test_outlook_unavailable(monkeypatch):
 
     monkeypatch.setattr(outlook_com, "open_namespace", unavailable)
     with pytest.raises(RuntimeFailure, match="drafts need classic Outlook on Windows: not Windows"):
-        draft.save_draft("ahmed@x.com", "S", [], [], "<div>R</div>")
+        draft.save_draft("alex@x.com", "S", [], [], "<div>R</div>")
 
 
 def test_com_error_is_one_line(monkeypatch):

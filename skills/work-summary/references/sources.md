@@ -21,10 +21,10 @@ The local sources run in the order `git`, `github`, `bitbucket`, `outlook-deskto
 `collect.py run`, `config.py check`, and `collect.py note` print one line per source, client, and target:
 
 ```
-ok git vigilix portal 12 items
-ok outlook-desktop vigilix vigilix-mail 0 items
-skipped graph vigilix vigilix-graph - not signed in; run auth.py login vigilix-graph
-skipped github vigilix - not configured
+ok git woodgrove portal 12 items
+ok outlook-desktop woodgrove woodgrove-mail 0 items
+skipped graph woodgrove woodgrove-graph - not signed in; run auth.py login woodgrove-graph
+skipped github woodgrove - not configured
 ```
 
 The chat answer starts with a `Sources:` line built from the same states, showing only the clients of the report (every client in a combined report), for example `Sources: git ok (12), graph skipped: admin consent required`. `config.py check` prints `ok` for "ready" (nothing is read) and ends with `N ready, M skipped, K not configured`.

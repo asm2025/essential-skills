@@ -34,7 +34,7 @@ LEVELS = ("full", "summary", "hours")
 
 
 def display_name(client: str) -> str:
-    """The client key with its first letter capitalized (`flairstech` -> `Flairstech`)."""
+    """The client key with its first letter capitalized (`fabrikam` -> `Fabrikam`)."""
     return client[:1].upper() + client[1:]
 
 

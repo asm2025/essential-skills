@@ -8,8 +8,8 @@ Every write is validated before it is saved: a change that fails validation exit
 
 ```
 config.py init | show | path | check
-config.py me set --set name=Ahmed
-config.py settings set --set hours.email_minutes=10 --set default_client=vigilix
+config.py me set --set name=Alex
+config.py settings set --set hours.email_minutes=10 --set default_client=woodgrove
 config.py <entity> add KEY [--client C] [--set field=value ...] [--before RULE]
 config.py <entity> list [--client C]
 config.py <entity> show KEY [--client C]
@@ -47,7 +47,7 @@ Eleven entities. Those marked "client" are stored inside a client and need `--cl
 
 ### `client`
 
-A key of `clients`. The name becomes part of file names, so it may use only letters, digits, `.`, `_`, and `-`, and starts with a letter or digit; two names that differ only by case are duplicates. `client add` prints the time zone it stored. A domain may be listed for one client only (compared without case). An author email may be listed for several clients (one personal git address is the owner's on each), but not twice for one client. `config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto`.
+A key of `clients`. The name becomes part of file names, so it may use only letters, digits, `.`, `_`, and `-`, and starts with a letter or digit; two names that differ only by case are duplicates. `client add` prints the time zone it stored. A domain may be listed for one client only (compared without case). An author email may be listed for several clients (one personal git address is the owner's on each), but not twice for one client. `config.py client add woodgrove --set domains=woodgrove.com --set timezone=America/Toronto`.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
@@ -65,15 +65,15 @@ Key `name`, the repo's name in item ids (`git:<client>:<name>:...`). Names must 
 |---|---|---|---|
 | `path` | string | required | The repo's root folder, not a subfolder (a subfolder reads as "not a git repo"). Spaces are fine. `~` is expanded. |
 
-`config.py repo add portal --client vigilix --set path=D:/Work/Vigilix/portal`. The `origin` remote of the repo decides whether GitHub and Bitbucket read it.
+`config.py repo add portal --client woodgrove --set path=D:/Work/Woodgrove/portal`. The `origin` remote of the repo decides whether GitHub and Bitbucket read it.
 
 ### `author-email` (client)
 
-Key `email`: an address that the client's commits are written under. Plain value, no fields. A client with repos and no author emails is skipped with "no author emails configured". Matching ignores case and display names. `config.py author-email add ahmed.assem@vigilix.com --client vigilix`.
+Key `email`: an address that the client's commits are written under. Plain value, no fields. A client with repos and no author emails is skipped with "no author emails configured". Matching ignores case and display names. `config.py author-email add alex.morgan@woodgrove.com --client woodgrove`.
 
 ### `domain` (client)
 
-Key `domain`: one entry of the client's `domains`. Plain value. `config.py domain add vigilix.com --client vigilix`.
+Key `domain`: one entry of the client's `domains`. Plain value. `config.py domain add woodgrove.com --client woodgrove`.
 
 ### `mailbox` (client)
 
@@ -83,30 +83,30 @@ Key `name`, unique across all clients (ignoring case). It appears in item ids, i
 |---|---|---|---|
 | `address` | string | required | The mailbox's email address, bare: `name@example.com`, not `"Name" <name@example.com>`. It may not be another client's mailbox address (compared without case); two mailboxes of one client may share it, as in the example below. Its domain is the tenant for a Graph sign-in. |
 | `backend` | string | required | `outlook-desktop` (classic Outlook over COM, Windows only) or `graph` (Microsoft Graph, any OS). |
-| `folders` | list of strings | `Sent Items`, `Inbox`, `Inbox/*` | The folders to read. `Sent Items` and `Inbox` are the store's own folders in any Outlook language. Any other entry is a path from the store root (`Clients/Vigilix`). A trailing `/*` means every subfolder, recursively, and not the folder itself: `Inbox/*` is every Inbox subfolder. Junk, Deleted Items, Drafts, and Archive are not read unless listed. A folder that does not exist skips that mailbox target with a reason. |
+| `folders` | list of strings | `Sent Items`, `Inbox`, `Inbox/*` | The folders to read. `Sent Items` and `Inbox` are the store's own folders in any Outlook language. Any other entry is a path from the store root (`Clients/Woodgrove`). A trailing `/*` means every subfolder, recursively, and not the folder itself: `Inbox/*` is every Inbox subfolder. Junk, Deleted Items, Drafts, and Archive are not read unless listed. A folder that does not exist skips that mailbox target with a reason. |
 | `client_id` | string or null | `null` | An Azure app (client) id that replaces the default Microsoft Graph Command Line Tools app, for a tenant that blocks it. |
 | `teams` | bool | `true` | Read Teams chats. Needs the `graph` backend or the Microsoft 365 connector; classic Outlook cannot. On `graph` it adds the `Chat.Read` consent. |
 | `calendar` | bool | `true` | Read the calendar. |
 | `transcripts` | bool | `false` | Read Teams meeting transcripts. Allowed only with the `graph` backend. |
 
 ```bash
-python <skill-dir>/scripts/config.py mailbox add vigilix-mail --client vigilix --set address=ahmed.assem@vigilix.com --set backend=outlook-desktop --set 'folders=["Sent Items","Inbox","Inbox/*"]'
-python <skill-dir>/scripts/config.py mailbox folders vigilix-mail
-python <skill-dir>/scripts/config.py mailbox add vigilix-graph --client vigilix --set address=ahmed.assem@vigilix.com --set backend=graph --set transcripts=true
-python <skill-dir>/scripts/config.py mailbox update vigilix-mail --client vigilix --set 'folders=Sent Items,Inbox,Inbox/*,Clients/Vigilix'
+python <skill-dir>/scripts/config.py mailbox add woodgrove-mail --client woodgrove --set address=alex.morgan@woodgrove.com --set backend=outlook-desktop --set 'folders=["Sent Items","Inbox","Inbox/*"]'
+python <skill-dir>/scripts/config.py mailbox folders woodgrove-mail
+python <skill-dir>/scripts/config.py mailbox add woodgrove-graph --client woodgrove --set address=alex.morgan@woodgrove.com --set backend=graph --set transcripts=true
+python <skill-dir>/scripts/config.py mailbox update woodgrove-mail --client woodgrove --set 'folders=Sent Items,Inbox,Inbox/*,Clients/Woodgrove'
 ```
 
 `mailbox folders <name>` prints the folder paths of that mailbox, one per line, to pick the `folders` entries from. For `outlook-desktop` it asks the running classic Outlook; for `graph` it uses the cached sign-in, or with `--sign-in` signs the mailbox in for this one command when the machine has no token cache (`sources.md`). It takes no `--client`.
 
 ### `jira` (client)
 
-Key `site`: the Jira site host (`vigilix.atlassian.net`). Jira items take the client whose `jira` entry names the site.
+Key `site`: the Jira site host (`woodgrove.atlassian.net`). Jira items take the client whose `jira` entry names the site.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `projects` | list of strings | `[]` | Project keys to read. Empty means every project of the site. |
 
-`config.py jira add vigilix.atlassian.net --client vigilix --set projects=VGX,PMNV`
+`config.py jira add woodgrove.atlassian.net --client woodgrove --set projects=WGB,PMNV`
 
 ### `bitbucket` (client)
 
@@ -116,11 +116,11 @@ Key `workspace`: the Bitbucket Cloud workspace.
 |---|---|---|---|
 | `email` | string | required | The Atlassian account email that the API token belongs to (basic auth). |
 
-`config.py bitbucket add vigilix --client vigilix --set email=ahmed.assem@vigilix.com`, then the owner stores the token with `auth.py bitbucket set-token vigilix`. Only repos whose `origin` is on bitbucket.org in a configured workspace are read.
+`config.py bitbucket add woodgrove --client woodgrove --set email=alex.morgan@woodgrove.com`, then the owner stores the token with `auth.py bitbucket set-token woodgrove`. Only repos whose `origin` is on bitbucket.org in a configured workspace are read.
 
 ### `transcript-folder` (client)
 
-Key `path`: a folder of exported transcripts (`.txt`, `.vtt`, `.srt`, `.md`, `.docx`). Plain value. Only its top level is read. `config.py transcript-folder add D:/Work/Vigilix/transcripts --client vigilix`.
+Key `path`: a folder of exported transcripts (`.txt`, `.vtt`, `.srt`, `.md`, `.docx`). Plain value. Only its top level is read. `config.py transcript-folder add D:/Work/Woodgrove/transcripts --client woodgrove`.
 
 ### `audience`
 
@@ -132,13 +132,13 @@ Key `name`: who a report is for.
 | `draft_mailbox` | string or null | `null` | The mailbox that `render.py draft` creates this audience's email drafts in (the account they are sent from). It may be any `outlook-desktop` mailbox in the config, under any client, including a client the audience does not cover. Setting it to a name that is no mailbox, or to a `graph` mailbox, is refused; so is removing that mailbox, or changing its backend to `graph`, while an audience names it. A config edited by hand into that state stops every script that loads it, naming the audience. |
 
 ```bash
-python <skill-dir>/scripts/config.py audience add vigilix-manager --set 'clients={"vigilix":"full"}'
-python <skill-dir>/scripts/config.py audience add flairstech-manager --set clients=flairstech=full,vigilix=summary
-python <skill-dir>/scripts/config.py mailbox add flairstech-mail --client flairstech --set address=ahmed.assem@flairstech.com --set backend=outlook-desktop
-python <skill-dir>/scripts/config.py audience update flairstech-manager --set draft_mailbox=flairstech-mail
+python <skill-dir>/scripts/config.py audience add woodgrove-manager --set 'clients={"woodgrove":"full"}'
+python <skill-dir>/scripts/config.py audience add fabrikam-manager --set clients=fabrikam=full,woodgrove=summary
+python <skill-dir>/scripts/config.py mailbox add fabrikam-mail --client fabrikam --set address=alex.morgan@fabrikam.com --set backend=outlook-desktop
+python <skill-dir>/scripts/config.py audience update fabrikam-manager --set draft_mailbox=fabrikam-mail
 ```
 
-The two `flairstech-manager` lines need a `flairstech` client (`client add`, as for `vigilix`), and `draft_mailbox` needs the `flairstech-mail` mailbox added before it.
+The two `fabrikam-manager` lines need a `fabrikam` client (`client add`, as for `woodgrove`), and `draft_mailbox` needs the `fabrikam-mail` mailbox added before it.
 
 ### `target`
 
@@ -153,7 +153,7 @@ Key `name`: a saved layout for `.xlsx` and `.csv` output (`render.py file --targ
 | `columns` | map of column name to template | `{}` | Each value is a template (below). |
 
 ```bash
-python <skill-dir>/scripts/config.py target add vigilix-weekly-notes --set 'sheet=Weekly Notes' --set header_row=1 --set row_per=report --set 'columns={"Week Of":"Wk of {week_monday:%b %-d}","Person":"{me.name}","Wins / Highlights":"{highlights}","Why Anything Is Off Track":"{risks}","Blockers / Help Needed":"{blockers}\n{requests}"}'
+python <skill-dir>/scripts/config.py target add woodgrove-weekly-notes --set 'sheet=Weekly Notes' --set header_row=1 --set row_per=report --set 'columns={"Week Of":"Wk of {week_monday:%b %-d}","Person":"{me.name}","Wins / Highlights":"{highlights}","Why Anything Is Off Track":"{risks}","Blockers / Help Needed":"{blockers}\n{requests}"}'
 ```
 
 Templates use `{field}` and `{field:format}`; `{{` and `}}` are literal braces. An unknown field is an error that lists the available ones. A cell that is only a number field (`{hours_total}`) stays a number so a sheet can sum it.
@@ -170,12 +170,12 @@ Key `name`. Rules place items that no reader gave a client. They are checked in 
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `match` | object | required | Non-empty. Keys, all of which must hold: `meeting_title` (case-insensitive substring of a meeting or transcript title), `email_subject` (case-insensitive substring of an email subject), `attendee` (an address, or `@domain.com` for a whole domain), `repo_path` (a glob such as `D:/Work/Vigilix/*`, matched against the item's repo path with `/` separators, ignoring case). Values are non-empty strings. |
+| `match` | object | required | Non-empty. Keys, all of which must hold: `meeting_title` (case-insensitive substring of a meeting or transcript title), `email_subject` (case-insensitive substring of an email subject), `attendee` (an address, or `@domain.com` for a whole domain), `repo_path` (a glob such as `D:/Work/Woodgrove/*`, matched against the item's repo path with `/` separators, ignoring case). Values are non-empty strings. |
 | `client` | string | required | An existing client. |
 
 ```bash
-python <skill-dir>/scripts/config.py rule add heyvigilix-sync --set 'match={"meeting_title":"HeyVigilix sync"}' --set client=vigilix
-python <skill-dir>/scripts/config.py rule add flairstech-leads --set 'match={"attendee":"@flairstech.com"}' --set client=flairstech --before heyvigilix-sync
+python <skill-dir>/scripts/config.py rule add heywoodgrove-sync --set 'match={"meeting_title":"HeyWoodgrove sync"}' --set client=woodgrove
+python <skill-dir>/scripts/config.py rule add fabrikam-leads --set 'match={"attendee":"@fabrikam.com"}' --set client=fabrikam --before heywoodgrove-sync
 ```
 
 `--before RULE` (rule `add` only) inserts the new rule ahead of an existing one.
@@ -184,13 +184,13 @@ python <skill-dir>/scripts/config.py rule add flairstech-leads --set 'match={"at
 
 ```bash
 python <skill-dir>/scripts/config.py init
-python <skill-dir>/scripts/config.py me set --set name=Ahmed
-python <skill-dir>/scripts/config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto
-python <skill-dir>/scripts/config.py author-email add ahmed.assem@vigilix.com --client vigilix
-python <skill-dir>/scripts/config.py repo add portal --client vigilix --set path=D:/Work/Vigilix/portal
-python <skill-dir>/scripts/config.py mailbox add vigilix-mail --client vigilix --set address=ahmed.assem@vigilix.com --set backend=outlook-desktop
-python <skill-dir>/scripts/config.py jira add vigilix.atlassian.net --client vigilix --set projects=VGX,PMNV
-python <skill-dir>/scripts/config.py audience add vigilix-manager --set 'clients={"vigilix":"full"}'
+python <skill-dir>/scripts/config.py me set --set name=Alex
+python <skill-dir>/scripts/config.py client add woodgrove --set domains=woodgrove.com --set timezone=America/Toronto
+python <skill-dir>/scripts/config.py author-email add alex.morgan@woodgrove.com --client woodgrove
+python <skill-dir>/scripts/config.py repo add portal --client woodgrove --set path=D:/Work/Woodgrove/portal
+python <skill-dir>/scripts/config.py mailbox add woodgrove-mail --client woodgrove --set address=alex.morgan@woodgrove.com --set backend=outlook-desktop
+python <skill-dir>/scripts/config.py jira add woodgrove.atlassian.net --client woodgrove --set projects=WGB,PMNV
+python <skill-dir>/scripts/config.py audience add woodgrove-manager --set 'clients={"woodgrove":"full"}'
 python <skill-dir>/scripts/config.py check
 ```
 
@@ -199,7 +199,7 @@ python <skill-dir>/scripts/config.py check
 ```json
 {
   "version": 1,
-  "me": { "name": "Ahmed" },
+  "me": { "name": "Alex" },
   "settings": {
     "output_dir": null,
     "default_client": null,
@@ -213,30 +213,30 @@ python <skill-dir>/scripts/config.py check
     }
   },
   "clients": {
-    "vigilix": {
-      "domains": ["vigilix.com"],
+    "woodgrove": {
+      "domains": ["woodgrove.com"],
       "timezone": "America/Toronto",
       "work_week": ["mon", "tue", "wed", "thu", "fri"],
-      "author_emails": ["ahmed.assem@vigilix.com"],
-      "repos": [{ "name": "portal", "path": "D:/Work/Vigilix/portal" }],
+      "author_emails": ["alex.morgan@woodgrove.com"],
+      "repos": [{ "name": "portal", "path": "D:/Work/Woodgrove/portal" }],
       "mailboxes": [{
-        "name": "vigilix-mail", "address": "ahmed.assem@vigilix.com", "backend": "outlook-desktop",
+        "name": "woodgrove-mail", "address": "alex.morgan@woodgrove.com", "backend": "outlook-desktop",
         "folders": ["Sent Items", "Inbox", "Inbox/*"], "client_id": null,
         "teams": true, "transcripts": false, "calendar": true
       }, {
-        "name": "vigilix-graph", "address": "ahmed.assem@vigilix.com", "backend": "graph",
+        "name": "woodgrove-graph", "address": "alex.morgan@woodgrove.com", "backend": "graph",
         "folders": ["Sent Items", "Inbox"], "client_id": null,
         "teams": true, "transcripts": true, "calendar": true
       }],
-      "jira": [{ "site": "vigilix.atlassian.net", "projects": ["VGX", "PMNV"] }],
-      "bitbucket": [{ "workspace": "vigilix", "email": "ahmed.assem@vigilix.com" }],
+      "jira": [{ "site": "woodgrove.atlassian.net", "projects": ["WGB", "PMNV"] }],
+      "bitbucket": [{ "workspace": "woodgrove", "email": "alex.morgan@woodgrove.com" }],
       "transcript_folders": []
     }
   },
-  "audiences": { "vigilix-manager": { "clients": { "vigilix": "full" }, "draft_mailbox": "vigilix-mail" } },
+  "audiences": { "woodgrove-manager": { "clients": { "woodgrove": "full" }, "draft_mailbox": "woodgrove-mail" } },
   "targets": {},
   "rules": [
-    { "name": "heyvigilix-sync", "match": { "meeting_title": "HeyVigilix sync" }, "client": "vigilix" }
+    { "name": "heywoodgrove-sync", "match": { "meeting_title": "HeyWoodgrove sync" }, "client": "woodgrove" }
   ]
 }
 ```

@@ -53,7 +53,7 @@ def test_normalize_subject_keeps_inner_text_and_handles_empty():
 def rec(id, folder, subject, minutes=0, conv=None, importance=1, flagged=False, **kw):
     return MailRecord(
         id=id, folder=folder, subject=subject, when=T0 + timedelta(minutes=minutes),
-        sender=kw.get("sender", "ahmed@vigilix.com"), to=kw.get("to", []), cc=kw.get("cc", []),
+        sender=kw.get("sender", "alex@woodgrove.com"), to=kw.get("to", []), cc=kw.get("cc", []),
         conversation_id=conv, importance=importance, flagged=flagged, link=None,
     )
 
@@ -80,11 +80,11 @@ def test_select_mail():
 
 
 def test_mail_sent_by_the_owner_and_filed_by_a_rule_counts_as_sent():
-    me = "Ahmed Assem <AHMED@vigilix.com>"
+    me = "Alex Morgan <ALEX@woodgrove.com>"
     records = [
-        rec("filed", "received", "Status of PMNV-1", 0, sender="ahmed@vigilix.com", conv="C1"),
-        rec("theirs", "received", "RE: Status of PMNV-1", 10, sender="sara@vigilix.com", conv="C1"),
-        rec("lone", "received", "Lunch", 20, sender="sara@vigilix.com"),
+        rec("filed", "received", "Status of PMNV-1", 0, sender="alex@woodgrove.com", conv="C1"),
+        rec("theirs", "received", "RE: Status of PMNV-1", 10, sender="sara@woodgrove.com", conv="C1"),
+        rec("lone", "received", "Lunch", 20, sender="sara@woodgrove.com"),
     ]
     assert select_mail(records) == []  # without the address: nothing is sent, so nothing relates
     kept = {r.id: (r.folder, kind) for r, kind, _ in select_mail(records, own_addresses=[me])}
@@ -93,10 +93,10 @@ def test_mail_sent_by_the_owner_and_filed_by_a_rule_counts_as_sent():
 
 def test_the_received_copy_of_a_mail_to_self_is_not_a_second_sent_mail():
     records = [
-        rec("sent-copy", "sent", "Note to self", 0, sender="ahmed@vigilix.com"),
-        rec("inbox-copy", "received", "Note to self", 1, sender="ahmed@vigilix.com"),
+        rec("sent-copy", "sent", "Note to self", 0, sender="alex@woodgrove.com"),
+        rec("inbox-copy", "received", "Note to self", 1, sender="alex@woodgrove.com"),
     ]
-    kept = select_mail(records, own_addresses=["ahmed@vigilix.com"])
+    kept = select_mail(records, own_addresses=["alex@woodgrove.com"])
     assert [(r.id, kind) for r, kind, _ in kept] == [("sent-copy", "email_sent"), ("inbox-copy", "email_received")]
 
 
@@ -126,7 +126,7 @@ def test_related_received_keeps_its_flags():
 def ev(**kw):
     base = dict(
         id="e1", subject="Standup", start=T0, end=T0 + timedelta(minutes=30),
-        organizer="boss@vigilix.com", attendees=["ahmed@vigilix.com"], response="accepted",
+        organizer="boss@woodgrove.com", attendees=["alex@woodgrove.com"], response="accepted",
         show_as="busy", all_day=False, canceled=False, link=None,
     )
     base.update(kw)
@@ -156,26 +156,26 @@ def test_counts_as_meeting_true(changes):
 def test_people_bare():
     record = rec(
         "m1", "sent", "Build", 0, conv="C1",
-        sender='"Ahmed Assem" <Ahmed.Assem@Vigilix.com>',
-        to=["Boss@Vigilix.com", '"Dup" <boss@vigilix.com>', "not an address", ""],
-        cc=["MAILTO:cc@flairstech.com"],
+        sender='"Alex Morgan" <Alex.Morgan@Woodgrove.com>',
+        to=["Boss@Woodgrove.com", '"Dup" <boss@woodgrove.com>', "not an address", ""],
+        cc=["MAILTO:cc@fabrikam.com"],
     )
-    item = mail_to_item(record, "email_sent", [], "vigilix", "vigilix-work")
-    assert item.people == ["ahmed.assem@vigilix.com", "boss@vigilix.com", "cc@flairstech.com"]
+    item = mail_to_item(record, "email_sent", [], "woodgrove", "woodgrove-work")
+    assert item.people == ["alex.morgan@woodgrove.com", "boss@woodgrove.com", "cc@fabrikam.com"]
     item_from_dict(item.__dict__)  # passes the schema (R8)
 
 
 def test_mail_to_item_fields():
     record = rec("E1", "received", "AW: PMNV-33 build", 15, conv="CONV", importance=2,
-                 sender="Boss@Vigilix.com", to=["ahmed@vigilix.com"])
-    item = mail_to_item(record, "email_received", ["important"], "vigilix", "vigilix-work")
-    assert item.id == "outlook:vigilix-work:E1"
-    assert (item.source, item.kind, item.client, item.project) == ("outlook-desktop", "email_received", "vigilix", None)
+                 sender="Boss@Woodgrove.com", to=["alex@woodgrove.com"])
+    item = mail_to_item(record, "email_received", ["important"], "woodgrove", "woodgrove-work")
+    assert item.id == "outlook:woodgrove-work:E1"
+    assert (item.source, item.kind, item.client, item.project) == ("outlook-desktop", "email_received", "woodgrove", None)
     assert item.start == record.when.isoformat() and item.end is None
     assert item.refs == ["PMNV-33"] and item.flags == ["important"]
     assert item.thread == "CONV"
-    assert item.detail == "from: boss@vigilix.com"
-    assert mail_to_item(record, "email_received", [], "vigilix", "m", source="graph").source == "graph"
+    assert item.detail == "from: boss@woodgrove.com"
+    assert mail_to_item(record, "email_received", [], "woodgrove", "m", source="graph").source == "graph"
 
 
 def test_thread_falls_back_to_normalized_subject():
@@ -187,13 +187,13 @@ def test_thread_falls_back_to_normalized_subject():
 
 
 def test_event_to_item():
-    event = ev(organizer="Boss@Vigilix.com", attendees=["AHMED@vigilix.com", "x@y.com", "boss@vigilix.com", "junk"])
-    item = event_to_item(event, "vigilix", "vigilix-work", upcoming=False)
-    assert item.id == "outlook:vigilix-work:e1" and item.kind == "meeting"
+    event = ev(organizer="Boss@Woodgrove.com", attendees=["ALEX@woodgrove.com", "x@y.com", "boss@woodgrove.com", "junk"])
+    item = event_to_item(event, "woodgrove", "woodgrove-work", upcoming=False)
+    assert item.id == "outlook:woodgrove-work:e1" and item.kind == "meeting"
     assert (item.start, item.end) == (event.start.isoformat(), event.end.isoformat())
-    assert item.people == ["boss@vigilix.com", "ahmed@vigilix.com", "x@y.com"]
+    assert item.people == ["boss@woodgrove.com", "alex@woodgrove.com", "x@y.com"]
     assert item.flags == [] and item.project is None
-    up = event_to_item(event, "vigilix", "vigilix-work", upcoming=True)
+    up = event_to_item(event, "woodgrove", "woodgrove-work", upcoming=True)
     assert up.flags == ["upcoming"]
     item_from_dict(up.__dict__)
 
@@ -201,8 +201,8 @@ def test_event_to_item():
 def test_event_to_item_refuses_non_meetings_and_events_to_items_filters():
     declined = ev(id="d", response="declined")
     with pytest.raises(ValueError):
-        event_to_item(declined, "vigilix", "m", False)
-    items = events_to_items([ev(id="a"), declined, ev(id="f", show_as="free")], "vigilix", "m", True)
+        event_to_item(declined, "woodgrove", "m", False)
+    items = events_to_items([ev(id="a"), declined, ev(id="f", show_as="free")], "woodgrove", "m", True)
     assert [i.id for i in items] == ["outlook:m:a"] and items[0].flags == ["upcoming"]
 
 

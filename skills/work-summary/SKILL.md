@@ -53,11 +53,11 @@ Plain words are read by you; most options exist as flags on the scripts.
 
 ```
 /work-summary
-/work-summary report last week for flairstech-manager
-/work-summary timesheet last week for vigilix to D:\out\ts.xlsx
+/work-summary report last week for fabrikam-manager
+/work-summary timesheet last week for woodgrove to D:\out\ts.xlsx
 /work-summary report --from 2026-12-01 --to 2026-12-10 --combined
-/work-summary report last week for vigilix-manager into vigilix-weekly-notes --append D:\out\tracker.xlsx
-/work-summary report last week for flairstech-manager as an email draft
+/work-summary report last week for woodgrove-manager into woodgrove-weekly-notes --append D:\out\tracker.xlsx
+/work-summary report last week for fabrikam-manager as an email draft
 /work-summary standup
 /work-summary configure
 /work-summary configure check
@@ -86,7 +86,7 @@ Decide the report type, the period, who it is for, and the output, as in "Callin
 ### 3  Collect the local sources
 
 ```bash
-python <skill-dir>/scripts/collect.py run --period last-week --clients vigilix,flairstech
+python <skill-dir>/scripts/collect.py run --period last-week --clients woodgrove,fabrikam
 ```
 
 - `--period` is one of `today`, `yesterday`, `this-week` (default), `last-week`, `this-month`, `last-month`, `standup`; `--from YYYY-MM-DD --to YYYY-MM-DD` replaces it.
@@ -94,20 +94,20 @@ python <skill-dir>/scripts/collect.py run --period last-week --clients vigilix,f
 - Use `--period standup` for a standup (since each client's last workday; "Today" sees the calendar to the end of today). Always read the notetaker connectors for a standup (step 4): the recap of the client's last standup meeting is the default source for the notes (`references/reports.md`). Items ahead (the calendar events, open pull requests, and open Jira issues nothing in the period touched) feed a report's "Action items" and "Focus". Calendar events ahead carry the `upcoming` flag and never count hours (`collect.py` sets it on every reader meeting that starts after the run began, even when `--to` reaches today or later, and `assign.py` does the same for connector items, so a meeting that has not happened is never merged with one that has).
 - `--deep` lets readers do fuller reads (full Teams transcripts, full transcript files). `--sources git,graph` limits the sources. `--run DIR` picks the run folder, which must be new or empty: a folder with anything in it is refused. Never reuse a run folder; leave `--run` out unless the owner names a place, and clean up the old one first.
 
-It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git vigilix portal 12 items`, or `skipped graph vigilix vigilix-graph - not signed in; run auth.py login vigilix-graph`. A skipped source is never an error: the run goes on, and the answer names it (an unexpected reader failure is also a skipped state, `- error: <Type>: <message>`). A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below. `--sign-in [MAILBOX,...]` signs in to Graph mailboxes that have no token cache on this machine, during the run and in memory only (no value: all of them); ask the owner first.
+It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git woodgrove portal 12 items`, or `skipped graph woodgrove woodgrove-graph - not signed in; run auth.py login woodgrove-graph`. A skipped source is never an error: the run goes on, and the answer names it (an unexpected reader failure is also a skipped state, `- error: <Type>: <message>`). A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below. `--sign-in [MAILBOX,...]` signs in to Graph mailboxes that have no token cache on this machine, during the run and in memory only (no value: all of them); ask the owner first.
 
 ### 4  Read the connectors
 
 Query the connectors the session has, for the same period, and write their results as items into `<run>/items-connector-<name>.jsonl`, only for the run's clients (those in `run.json`). Per connector, `references/connectors.md` gives the tools, the query, the mapping to item fields, and the `collect.py note` call that records the state. Every connector source the session lacks is recorded as skipped:
 
 ```bash
-python <skill-dir>/scripts/collect.py note --run <run> --source jira --client vigilix --status skipped --reason "Atlassian connector not in this session"
+python <skill-dir>/scripts/collect.py note --run <run> --source jira --client woodgrove --status skipped --reason "Atlassian connector not in this session"
 ```
 
 ### 5  Assign clients and filter
 
 ```bash
-python <skill-dir>/scripts/assign.py --run <run> --audience flairstech-manager
+python <skill-dir>/scripts/assign.py --run <run> --audience fabrikam-manager
 ```
 
 Use `--client <name>` or `--combined` instead of `--audience`. This is the privacy gate: it assigns each item without a client in this order, then keeps only the selected clients' items.
@@ -178,7 +178,7 @@ python <skill-dir>/scripts/render.py draft --run <run> --report <run>/report.jso
 Read `unassigned` in `selection.json`. For a per-client or audience run those items never appear in the report: tell the owner how many were left in Unassigned, and offer a rule that would place them, for example:
 
 ```bash
-python <skill-dir>/scripts/config.py rule add heyvigilix-sync --set 'match={"meeting_title":"HeyVigilix sync"}' --set client=vigilix
+python <skill-dir>/scripts/config.py rule add heywoodgrove-sync --set 'match={"meeting_title":"HeyWoodgrove sync"}' --set client=woodgrove
 ```
 
 In a combined run they appear as their own `Unassigned` section. After a new rule, run step 5 again.
@@ -194,7 +194,7 @@ python <skill-dir>/scripts/collect.py cleanup --run <run>
 `auth.py login <mailbox>` opens a browser window that the owner must finish. Ask first, and tell the owner to complete the sign-in there before you run it; never run it unattended.
 
 ```bash
-python <skill-dir>/scripts/auth.py login vigilix-graph
+python <skill-dir>/scripts/auth.py login woodgrove-graph
 python <skill-dir>/scripts/auth.py status
 ```
 

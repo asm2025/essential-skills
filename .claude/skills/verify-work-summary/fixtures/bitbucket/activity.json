@@ -11,7 +11,7 @@
     {
       "approval": {
         "date": "2026-12-09T09:30:00.123456+00:00",
-        "user": {"display_name": "Ahmed", "account_id": "557058:me-id"},
+        "user": {"display_name": "Alex", "account_id": "557058:me-id"},
         "pullrequest": {"id": 17}
       }
     },

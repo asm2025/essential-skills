@@ -198,12 +198,12 @@ def test_cross_zone_day():
     now = datetime(2026, 12, 7, 23, 0, tzinfo=TORONTO)
     p = resolve("today", now=now)
     commit = Item(
-        id="git:vigilix:r:1", source="git", kind="commit",
+        id="git:woodgrove:r:1", source="git", kind="commit",
         start="2026-12-08T01:30:00+02:00", end=None, title="late",
     )
     assert in_period(commit, p)
     before = Item(
-        id="git:vigilix:r:2", source="git", kind="commit",
+        id="git:woodgrove:r:2", source="git", kind="commit",
         start="2026-12-07T06:59:00+02:00", end=None, title="early",
     )
     assert not in_period(before, p)

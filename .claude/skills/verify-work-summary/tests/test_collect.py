@@ -14,7 +14,7 @@ def write_config(clients):
     home = Path(os.environ["WORK_SUMMARY_HOME"])
     home.mkdir(parents=True, exist_ok=True)
     cfg = {
-        "version": 1, "me": {"name": "Ahmed"}, "settings": {}, "audiences": {}, "targets": {},
+        "version": 1, "me": {"name": "Alex"}, "settings": {}, "audiences": {}, "targets": {},
         "rules": [], "clients": clients,
     }
     (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
@@ -52,29 +52,29 @@ def collect(run_script, *args):
 
 
 def test_run_collects_git(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)]), "flairstech": client()})
+    write_config({"woodgrove": client([("portal", portal)]), "fabrikam": client()})
     run = tmp_path / "run"
     r = collect(run_script, "--run", run)
     assert r.returncode == 0, r.stderr
     assert run_dir_of(r.stdout) == run.resolve()
     lines = r.stdout.splitlines()
-    assert "ok git vigilix portal 2 items" in lines
-    assert "skipped git flairstech - not configured" in lines
+    assert "ok git woodgrove portal 2 items" in lines
+    assert "skipped git fabrikam - not configured" in lines
     states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
-    assert {"source": "git", "client": "vigilix", "target": "portal", "status": "ok", "count": 2, "reason": None} in states
-    assert {"source": "git", "client": "flairstech", "target": "", "status": "skipped", "count": 0, "reason": "not configured"} in states
+    assert {"source": "git", "client": "woodgrove", "target": "portal", "status": "ok", "count": 2, "reason": None} in states
+    assert {"source": "git", "client": "fabrikam", "target": "", "status": "skipped", "count": 0, "reason": "not configured"} in states
     items = [json.loads(x) for x in (run / "items-git.jsonl").read_text(encoding="utf-8").splitlines()]
     assert sorted(i["title"] for i in items) == ["first PMNV-1", "second"]
-    assert all(i["client"] == "vigilix" and i["project"] == "portal" for i in items)
+    assert all(i["client"] == "woodgrove" and i["project"] == "portal" for i in items)
 
 
 def test_run_json(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run, "--upcoming-days", "5").returncode == 0
     meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
     assert set(meta) == {"created", "args", "clients"}
-    c = meta["clients"]["vigilix"]
+    c = meta["clients"]["woodgrove"]
     assert c["start"] == "2026-12-07T00:00:00-05:00"
     assert c["end"] == "2026-12-12T00:00:00-05:00"
     assert c["tz"] == "America/Toronto"
@@ -84,29 +84,29 @@ def test_run_json(run_script, portal, tmp_path):
 
 
 def test_run_records_the_ahead_window_without_a_flag(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     r = run_script("collect.py", "run", "--period", "last-month", "--sources", "git", "--run", run)
     assert r.returncode == 0, r.stderr
     meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
-    c = meta["clients"]["vigilix"]
+    c = meta["clients"]["woodgrove"]
     assert c["upcoming_end"] is not None
     assert re.match(r"^[A-Z][a-z]+ \d{4}$", c["ahead_label"])
     assert meta["args"]["upcoming_days"] is None
 
 
 def test_run_upcoming_days_overrides_the_label(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     r = collect(run_script, "--run", run, "--upcoming-days", "2")
     assert r.returncode == 0, r.stderr
     meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
-    assert meta["clients"]["vigilix"]["ahead_label"].startswith("the workdays through ")
+    assert meta["clients"]["woodgrove"]["ahead_label"].startswith("the workdays through ")
     assert meta["args"]["upcoming_days"] == 2
 
 
 def test_default_run_folder_and_clients(run_script, portal):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     r = collect(run_script)
     assert r.returncode == 0, r.stderr
     run = run_dir_of(r.stdout)
@@ -118,24 +118,24 @@ def test_default_run_folder_and_clients(run_script, portal):
 
 
 def test_clients_filter(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)]), "flairstech": client()})
-    r = collect(run_script, "--run", tmp_path / "run", "--clients", "vigilix")
+    write_config({"woodgrove": client([("portal", portal)]), "fabrikam": client()})
+    r = collect(run_script, "--run", tmp_path / "run", "--clients", "woodgrove")
     assert r.returncode == 0, r.stderr
-    assert "flairstech" not in r.stdout
+    assert "fabrikam" not in r.stdout
 
 
 def test_period_word(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     r = run_script("collect.py", "run", "--period", "last-week", "--sources", "git", "--run", tmp_path / "run")
     assert r.returncode == 0, r.stderr
-    assert "ok git vigilix portal" in r.stdout
+    assert "ok git woodgrove portal" in r.stdout
 
 
 def test_missing_repo_path_is_skipped(run_script, tmp_path):
-    write_config({"vigilix": client([("gone", tmp_path / "gone")])})
+    write_config({"woodgrove": client([("gone", tmp_path / "gone")])})
     r = collect(run_script, "--run", tmp_path / "run")
     assert r.returncode == 0, r.stderr
-    assert "skipped git vigilix gone - path not found" in r.stdout
+    assert "skipped git woodgrove gone - path not found" in r.stdout
     assert "Traceback" not in r.stderr
 
 
@@ -145,18 +145,18 @@ def test_odd_repos_never_traceback(run_script, tmp_path):
     empty = init(tmp_path / "empty")
     spaced = init(tmp_path / "my repo")
     commit(spaced, "spaced", when="2026-12-08T10:00:00+00:00")
-    write_config({"vigilix": client([("plain", plain), ("empty", empty), ("spaced", spaced)])})
+    write_config({"woodgrove": client([("plain", plain), ("empty", empty), ("spaced", spaced)])})
     r = collect(run_script, "--run", tmp_path / "run")
     assert r.returncode == 0, r.stderr
     lines = r.stdout.splitlines()
-    assert "skipped git vigilix plain - not a git repo" in lines
-    assert "ok git vigilix empty 0 items" in lines
-    assert "ok git vigilix spaced 1 items" in lines
+    assert "skipped git woodgrove plain - not a git repo" in lines
+    assert "ok git woodgrove empty 0 items" in lines
+    assert "ok git woodgrove spaced 1 items" in lines
     assert "Traceback" not in r.stderr
 
 
 def test_usage_errors(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     assert run_script("collect.py", "run", "--from", "2026-12-07", "--run", tmp_path / "a").returncode == 2
     assert run_script("collect.py", "run", "--period", "today", "--from", "2026-12-07", "--to", "2026-12-08").returncode == 2
     assert run_script("collect.py", "run", "--period", "someday").returncode == 2
@@ -174,7 +174,7 @@ def test_no_config_is_a_runtime_error(run_script):
 
 
 def test_run_refuses_a_config_with_a_next_steps_target(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     home = Path(os.environ["WORK_SUMMARY_HOME"])
     cfg = json.loads((home / "config.json").read_text(encoding="utf-8"))
     cfg["targets"]["old"] = {"sheet": None, "header_row": 1, "row_per": "item", "section": "next_steps",
@@ -188,18 +188,18 @@ def test_run_refuses_a_config_with_a_next_steps_target(run_script, portal, tmp_p
 
 
 def test_note_adds_a_state(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
-    r = run_script("collect.py", "note", "--run", run, "--source", "teams", "--client", "vigilix",
+    r = run_script("collect.py", "note", "--run", run, "--source", "teams", "--client", "woodgrove",
                    "--status", "ok", "--count", "4")
     assert r.returncode == 0, r.stderr
-    r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix",
+    r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "woodgrove",
                    "--status", "skipped", "--reason", "not connected")
     assert r.returncode == 0, r.stderr
     states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
-    assert {"source": "teams", "client": "vigilix", "target": "", "status": "ok", "count": 4, "reason": None} in states
-    assert {"source": "jira", "client": "vigilix", "target": "", "status": "skipped", "count": 0, "reason": "not connected"} in states
+    assert {"source": "teams", "client": "woodgrove", "target": "", "status": "ok", "count": 4, "reason": None} in states
+    assert {"source": "jira", "client": "woodgrove", "target": "", "status": "skipped", "count": 0, "reason": "not connected"} in states
     assert len(states) == 3
 
 
@@ -211,7 +211,7 @@ def test_note_requires_a_run_folder(run_script, tmp_path):
 
 
 def test_cleanup_deletes_a_run_folder(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
     r = run_script("collect.py", "cleanup", "--run", run)
@@ -220,7 +220,7 @@ def test_cleanup_deletes_a_run_folder(run_script, portal, tmp_path):
 
 
 def test_run_refuses_a_folder_that_is_not_empty(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     out = tmp_path / "out"
     out.mkdir()
     (out / "report.xlsx").write_text("precious", encoding="utf-8")
@@ -232,7 +232,7 @@ def test_run_refuses_a_folder_that_is_not_empty(run_script, portal, tmp_path):
 
 
 def test_run_never_reuses_a_run_folder(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
     stale = (run / "items-git.jsonl").read_text(encoding="utf-8")
@@ -244,7 +244,7 @@ def test_run_never_reuses_a_run_folder(run_script, portal, tmp_path):
 
 
 def test_run_fills_an_existing_empty_folder(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     run.mkdir()
     r = collect(run_script, "--run", run)
@@ -253,7 +253,7 @@ def test_run_fills_an_existing_empty_folder(run_script, portal, tmp_path):
 
 
 def test_cleanup_deletes_every_file_a_run_makes(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
     for name in ("items-connector-m365.jsonl", "report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl",
@@ -266,7 +266,7 @@ def test_cleanup_deletes_every_file_a_run_makes(run_script, portal, tmp_path):
 
 
 def test_cleanup_refuses_a_folder_with_a_foreign_file(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
     (run / "notes.txt").write_text("mine", encoding="utf-8")
@@ -298,24 +298,24 @@ def test_upcoming_end_reaches_the_readers_as_datetimes(monkeypatch, tmp_path):
         seen.append(ctx)
         return []
 
-    write_config({"vigilix": client(timezone="America/Toronto"), "flairstech": client(timezone="Africa/Cairo")})
+    write_config({"woodgrove": client(timezone="America/Toronto"), "fabrikam": client(timezone="Africa/Cairo")})
     monkeypatch.setitem(collect_module.READERS, "git", fake_reader)
     monkeypatch.setitem(collect_module.CONFIGURED, "git", lambda client_cfg: True)
     argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git"]
 
     assert collect_module.main(argv + ["--run", str(tmp_path / "with"), "--upcoming-days", "2"]) == 0
     ends = seen[0].upcoming_end
-    assert set(ends) == {"vigilix", "flairstech"}
+    assert set(ends) == {"woodgrove", "fabrikam"}
     assert all(isinstance(v, datetime) and v.tzinfo is not None and v > seen[0].now for v in ends.values())
     meta = json.loads((tmp_path / "with" / "run.json").read_text(encoding="utf-8"))
     for name, moment in ends.items():  # the context and run.json agree
         assert meta["clients"][name]["upcoming_end"] == moment.isoformat()
-    assert ends["vigilix"].tzinfo.key == "America/Toronto" and ends["flairstech"].tzinfo.key == "Africa/Cairo"
+    assert ends["woodgrove"].tzinfo.key == "America/Toronto" and ends["fabrikam"].tzinfo.key == "Africa/Cairo"
 
     seen.clear()  # without the flag the window still follows from the period
     assert collect_module.main(argv + ["--run", str(tmp_path / "without")]) == 0
     ends = seen[0].upcoming_end
-    assert set(ends) == {"vigilix", "flairstech"}
+    assert set(ends) == {"woodgrove", "fabrikam"}
     assert all(isinstance(v, datetime) and v.tzinfo is not None for v in ends.values())
     meta = json.loads((tmp_path / "without" / "run.json").read_text(encoding="utf-8"))
     for name, moment in ends.items():
@@ -344,14 +344,14 @@ def test_unexpected_reader_error_is_a_skipped_state(monkeypatch, tmp_path, capsy
     def fine(cfg, name, client_cfg, period, ctx):
         return [("t", [Item(id="x", source="github", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, title="t")])]
 
-    write_config({"vigilix": client()})
+    write_config({"woodgrove": client()})
     collect_module = two_readers(monkeypatch, broken, fine)
     run = tmp_path / "run"
     argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git,github", "--run", str(run)]
     assert collect_module.main(argv) == 0
     out = capsys.readouterr().out
-    assert "skipped git vigilix - error: KeyError: 'boom'" in out.splitlines()
-    assert "ok github vigilix t 1 items" in out.splitlines()
+    assert "skipped git woodgrove - error: KeyError: 'boom'" in out.splitlines()
+    assert "ok github woodgrove t 1 items" in out.splitlines()
     states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
     assert [s["status"] for s in states] == ["skipped", "ok"]
     assert (run / "items-github.jsonl").read_text(encoding="utf-8").strip()
@@ -374,16 +374,16 @@ def test_error_in_a_later_target_keeps_the_earlier_ones(monkeypatch, tmp_path, c
         yield "g1", job_ok()
         raise RuntimeError("native keyring failure")
 
-    write_config({"vigilix": client()})
+    write_config({"woodgrove": client()})
     collect_module = two_readers(monkeypatch, reader, generator)
     argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git,github", "--run", str(tmp_path / "run")]
     assert collect_module.main(argv) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "ok git vigilix one 1 items" in lines
-    assert "skipped git vigilix two - error: ValueError: odd shape" in lines
-    assert "ok git vigilix three 1 items" in lines
-    assert "ok github vigilix g1 1 items" in lines
-    assert "skipped github vigilix - error: RuntimeError: native keyring failure" in lines
+    assert "ok git woodgrove one 1 items" in lines
+    assert "skipped git woodgrove two - error: ValueError: odd shape" in lines
+    assert "ok git woodgrove three 1 items" in lines
+    assert "ok github woodgrove g1 1 items" in lines
+    assert "skipped github woodgrove - error: RuntimeError: native keyring failure" in lines
 
 
 def test_sources_json_survives_an_abort(monkeypatch, tmp_path, capsys):
@@ -393,7 +393,7 @@ def test_sources_json_survives_an_abort(monkeypatch, tmp_path, capsys):
     def interrupted(cfg, name, client_cfg, period, ctx):
         raise KeyboardInterrupt
 
-    write_config({"vigilix": client()})
+    write_config({"woodgrove": client()})
     collect_module = two_readers(monkeypatch, fine, interrupted)
     run = tmp_path / "run"
     argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git,github", "--run", str(run)]
@@ -409,8 +409,8 @@ def test_sources_json_survives_an_abort(monkeypatch, tmp_path, capsys):
 def graph_client_cfg():
     cfg = client()
     cfg["mailboxes"] = [
-        {"name": "vg", "address": "a@vigilix.com", "backend": "graph", "folders": ["Inbox"]},
-        {"name": "desk", "address": "a@vigilix.com", "backend": "outlook-desktop", "folders": ["Inbox"]},
+        {"name": "vg", "address": "a@woodgrove.com", "backend": "graph", "folders": ["Inbox"]},
+        {"name": "desk", "address": "a@woodgrove.com", "backend": "outlook-desktop", "folders": ["Inbox"]},
     ]
     return cfg
 
@@ -424,7 +424,7 @@ def sign_in_seen(monkeypatch, tmp_path, *extra):
         seen.append(ctx.sign_in)
         return []
 
-    write_config({"vigilix": graph_client_cfg()})
+    write_config({"woodgrove": graph_client_cfg()})
     monkeypatch.setitem(collect_module.READERS, "graph", fake_reader)
     argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "graph", "--run", str(tmp_path / "run"), *extra]
     return collect_module.main(argv), seen
@@ -457,34 +457,34 @@ def test_sign_in_rejects_names_that_are_not_graph_mailboxes(monkeypatch, tmp_pat
 # --------------------------------------------------------------------------- note edge cases
 
 def test_note_skipped_needs_a_reason(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
     before = (run / "sources.json").read_bytes()
     for extra in ([], ["--reason", "  "]):
-        r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix",
+        r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "woodgrove",
                        "--status", "skipped", *extra)
         assert r.returncode == 2 and "--reason" in r.stderr and "- None" not in r.stdout
     assert (run / "sources.json").read_bytes() == before
 
 
 def test_note_rejects_a_sources_file_that_is_not_a_list(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
     for text in ('{"a": 1}', "[1, 2]", "not json"):
         (run / "sources.json").write_text(text, encoding="utf-8")
-        r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix", "--status", "ok")
+        r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "woodgrove", "--status", "ok")
         assert r.returncode == 1 and r.stderr.startswith("ERROR:") and "Traceback" not in r.stderr
         assert (run / "sources.json").read_text(encoding="utf-8") == text
 
 
 def test_note_default_count_is_zero(run_script, portal, tmp_path):
-    write_config({"vigilix": client([("portal", portal)])})
+    write_config({"woodgrove": client([("portal", portal)])})
     run = tmp_path / "run"
     assert collect(run_script, "--run", run).returncode == 0
-    r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix", "--status", "ok")
-    assert r.returncode == 0 and r.stdout.strip() == "ok jira vigilix 0 items"
+    r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "woodgrove", "--status", "ok")
+    assert r.returncode == 0 and r.stdout.strip() == "ok jira woodgrove 0 items"
     states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
     assert states[-1]["count"] == 0
 
@@ -495,16 +495,16 @@ def test_upcoming_days_zero_is_the_end_of_today(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setitem(collect_module.READERS, "git", lambda cfg, name, client_cfg, period, ctx: seen.append(ctx) or [])
     monkeypatch.setitem(collect_module.CONFIGURED, "git", lambda client_cfg: True)
-    write_config({"vigilix": client(timezone="America/Toronto")})
+    write_config({"woodgrove": client(timezone="America/Toronto")})
     run = tmp_path / "run"
     assert collect_module.main(["run", "--period", "today", "--sources", "git", "--run", str(run), "--upcoming-days", "0"]) == 0
-    end = seen[0].upcoming_end["vigilix"]
+    end = seen[0].upcoming_end["woodgrove"]
     now = seen[0].now
     local = end.astimezone(end.tzinfo)
     assert (local.hour, local.minute, local.second) == (0, 0, 0) and end > now
     assert (end - now).total_seconds() <= 24 * 3600 + 3600
     meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
-    assert meta["clients"]["vigilix"]["upcoming_end"] == end.isoformat()
+    assert meta["clients"]["woodgrove"]["upcoming_end"] == end.isoformat()
 
 
 # --------------------------------------------------------------------------- the upcoming flag
@@ -527,7 +527,7 @@ def test_meetings_after_now_get_the_upcoming_flag_whatever_the_reader_did(monkey
                  end=None, title="mail"),
         ])]
 
-    write_config({"vigilix": client()})
+    write_config({"woodgrove": client()})
     monkeypatch.setitem(collect_module.READERS, "git", reader)
     monkeypatch.setitem(collect_module.CONFIGURED, "git", lambda client_cfg: True)
     run = tmp_path / "run"

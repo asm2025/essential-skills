@@ -16,7 +16,7 @@ from ws.items import (
 
 def sample(n=1, **over):
     base = dict(
-        id=f"git:vigilix:portal:{n}", source="git", kind="commit",
+        id=f"git:woodgrove:portal:{n}", source="git", kind="commit",
         start="2026-12-08T10:05:00-05:00", end=None, title=f"Fix thing {n}",
     )
     base.update(over)
@@ -32,7 +32,7 @@ def test_defaults_are_independent():
 
 def test_roundtrip(tmp_path):
     items = [
-        sample(1, client="vigilix", people=["ahmed.assem@vigilix.com"], refs=["PMNV-33"],
+        sample(1, client="woodgrove", people=["alex.morgan@woodgrove.com"], refs=["PMNV-33"],
                detail="3 files, +42 -7", project="portal"),
         sample(2, kind="meeting", end="2026-12-08T11:00:00-05:00", flags=["important"],
                title="Standup \u0627\u062c\u062a\u0645\u0627\u0639", thread="t1", sources=["a", "b"]),
@@ -143,8 +143,8 @@ def test_rejects_wrong_types():
 
 def test_people_are_normalized_and_validated():
     d = dict(sample().__dict__)
-    got = item_from_dict({**d, "people": ['"Ahmed" <Ahmed.Assem@Vigilix.com>', "B@C.D"]})
-    assert got.people == ["ahmed.assem@vigilix.com", "b@c.d"]
+    got = item_from_dict({**d, "people": ['"Alex" <Alex.Morgan@Woodgrove.com>', "B@C.D"]})
+    assert got.people == ["alex.morgan@woodgrove.com", "b@c.d"]
     with pytest.raises(ItemError, match="people"):
         item_from_dict({**d, "people": ["/O=EXCHANGELABS/OU=X/CN=Y"]})
 
@@ -156,21 +156,21 @@ def test_missing_end_is_null():
 
 
 def test_extract_refs():
-    assert extract_refs("Fix PMNV-33 and VGX-2", "branch feature/PMNV-33") == ["PMNV-33", "VGX-2"]
+    assert extract_refs("Fix PMNV-33 and WGB-2", "branch feature/PMNV-33") == ["PMNV-33", "WGB-2"]
     assert extract_refs("utf-8") == []
     assert extract_refs("", "no refs here") == []
     assert extract_refs("A1-7 x") == ["A1-7"]
 
 
 def test_bare_address():
-    assert bare_address('"Ahmed" <Ahmed.Assem@Vigilix.com>') == "ahmed.assem@vigilix.com"
+    assert bare_address('"Alex" <Alex.Morgan@Woodgrove.com>') == "alex.morgan@woodgrove.com"
     assert bare_address("/O=EXCHANGELABS/OU=...") is None
-    assert bare_address("Ahmed.Assem@Vigilix.com") == "ahmed.assem@vigilix.com"
-    assert bare_address("Assem, Ahmed <a@b.c>") == "a@b.c"
+    assert bare_address("Alex.Morgan@Woodgrove.com") == "alex.morgan@woodgrove.com"
+    assert bare_address("Morgan, Alex <a@b.c>") == "a@b.c"
     assert bare_address("  <A@B.C>  ") == "a@b.c"
     assert bare_address("mailto:A@B.C") == "a@b.c"
     assert bare_address("") is None
-    assert bare_address("Ahmed Assem") is None
+    assert bare_address("Alex Morgan") is None
 
 
 # Fathom connector items in the shape the live connector gives (list_meetings has the date only and

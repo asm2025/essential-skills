@@ -53,7 +53,7 @@ def recipient(entry, kind=1):
     return Fake(AddressEntry=entry, Type=kind, Address=entry.Address)
 
 
-def mail(entry_id="E1", subject="Build", sent=None, received=None, sender="a@vigilix.com",
+def mail(entry_id="E1", subject="Build", sent=None, received=None, sender="a@woodgrove.com",
          recipients=(), conv="C1", importance=1, flag=0, sender_entry=None):
     when = sent or received or datetime(2026, 12, 8, 10, 0)
     return Fake(
@@ -70,7 +70,7 @@ def appointment(entry_id="A1", subject="Standup", start=None, end=None, response
         EntryID=entry_id, Subject=subject, Start=start, End=end or start + timedelta(minutes=30),
         AllDayEvent=all_day, ResponseStatus=response, BusyStatus=busy, MeetingStatus=status,
         Recipients=list(recipients), IsRecurring=recurring,
-        GetOrganizer=lambda: organizer if organizer is not None else Entry("boss@vigilix.com"),
+        GetOrganizer=lambda: organizer if organizer is not None else Entry("boss@woodgrove.com"),
     )
 
 
@@ -113,14 +113,14 @@ def test_mail_fields():
 
 
 def test_exchange_sender_resolved():
-    sender = exchange_entry(smtp="a@vigilix.com")
+    sender = exchange_entry(smtp="a@woodgrove.com")
     obj = mail(sender="/O=EXCHANGELABS/OU=X/CN=RECIPIENTS/CN=abc", sender_entry=sender)
-    assert outlook_com.com_mail_to_record(obj, "received", CAIRO).sender == "a@vigilix.com"
+    assert outlook_com.com_mail_to_record(obj, "received", CAIRO).sender == "a@woodgrove.com"
 
 
 def test_exchange_sender_via_property_and_unresolvable():
-    via_property = mail(sender_entry=exchange_entry(prop="B@Flairstech.com"))
-    assert outlook_com.com_mail_to_record(via_property, "received", CAIRO).sender == "b@flairstech.com"
+    via_property = mail(sender_entry=exchange_entry(prop="B@Fabrikam.com"))
+    assert outlook_com.com_mail_to_record(via_property, "received", CAIRO).sender == "b@fabrikam.com"
     nothing = mail(sender="/O=EXCHANGELABS/CN=gone", sender_entry=exchange_entry())
     assert outlook_com.com_mail_to_record(nothing, "received", CAIRO).sender == ""
 
@@ -132,22 +132,22 @@ def test_smtp_sender_without_entry_uses_sender_email_address():
 
 
 def test_exchange_recipients_and_attendees_resolved():
-    to = recipient(exchange_entry(smtp="to@vigilix.com"), 1)
-    cc = recipient(exchange_entry(prop="cc@vigilix.com"), 2)  # GetExchangeUser() is None
+    to = recipient(exchange_entry(smtp="to@woodgrove.com"), 1)
+    cc = recipient(exchange_entry(prop="cc@woodgrove.com"), 2)  # GetExchangeUser() is None
     lost = recipient(exchange_entry(), 1)  # resolves to nothing: dropped (R8)
     record = outlook_com.com_mail_to_record(mail(recipients=[to, cc, lost]), "sent", CAIRO)
-    assert (record.to, record.cc) == (["to@vigilix.com"], ["cc@vigilix.com"])
+    assert (record.to, record.cc) == (["to@woodgrove.com"], ["cc@woodgrove.com"])
 
-    organizer = exchange_entry(smtp="boss@vigilix.com")
+    organizer = exchange_entry(smtp="boss@woodgrove.com")
     attendees = [
-        recipient(exchange_entry(smtp="one@vigilix.com"), 1),
-        recipient(exchange_entry(prop="two@vigilix.com"), 2),
-        recipient(Entry("room@vigilix.com"), 3),
+        recipient(exchange_entry(smtp="one@woodgrove.com"), 1),
+        recipient(exchange_entry(prop="two@woodgrove.com"), 2),
+        recipient(Entry("room@woodgrove.com"), 3),
         recipient(exchange_entry(), 1),
     ]
     event = outlook_com.com_event_to_record(appointment(organizer=organizer, recipients=attendees), CAIRO)
-    assert event.organizer == "boss@vigilix.com"
-    assert event.attendees == ["one@vigilix.com", "two@vigilix.com"]
+    assert event.organizer == "boss@woodgrove.com"
+    assert event.attendees == ["one@woodgrove.com", "two@woodgrove.com"]
 
 
 def test_recipient_without_address_entry_falls_back_to_its_address():
@@ -158,15 +158,15 @@ def test_recipient_without_address_entry_falls_back_to_its_address():
 
 def test_smtp_address_cases():
     assert outlook_com.smtp_address(None) is None
-    assert outlook_com.smtp_address(Entry("Ahmed.Assem@Vigilix.com")) == "ahmed.assem@vigilix.com"
+    assert outlook_com.smtp_address(Entry("Alex.Morgan@Woodgrove.com")) == "alex.morgan@woodgrove.com"
     assert outlook_com.smtp_address(exchange_entry(smtp="x@y.com", prop="other@y.com")) == "x@y.com"
 
 
 def test_organizer_falls_back_to_the_organizer_recipient():
-    obj = appointment(recipients=[recipient(Entry("org@vigilix.com"), 0), recipient(Entry("me@vigilix.com"), 1)])
+    obj = appointment(recipients=[recipient(Entry("org@woodgrove.com"), 0), recipient(Entry("me@woodgrove.com"), 1)])
     obj.GetOrganizer = lambda: None
     event = outlook_com.com_event_to_record(obj, CAIRO)
-    assert event.organizer == "org@vigilix.com" and event.attendees == ["me@vigilix.com"]
+    assert event.organizer == "org@woodgrove.com" and event.attendees == ["me@woodgrove.com"]
 
 
 def test_non_meeting_appointment_counts():
@@ -282,7 +282,7 @@ def mailbox(name, address, **kw):
             "folders": ["Sent Items", "Inbox", "Inbox/*"], "teams": True, "calendar": True, **kw}
 
 
-def run(monkeypatch, namespace, mailboxes, client="vigilix", context=None):
+def run(monkeypatch, namespace, mailboxes, client="woodgrove", context=None):
     monkeypatch.setattr(outlook_com, "open_namespace", lambda: namespace)
     monkeypatch.setattr(outlook_com, "_local_zone", lambda: CAIRO)
     client_cfg = {"mailboxes": mailboxes}
@@ -293,34 +293,34 @@ def run(monkeypatch, namespace, mailboxes, client="vigilix", context=None):
 
 
 def two_account_namespace():
-    vigilix = Store(
-        Folder("Sent Items", [sent_mail("v-s1", "Vigilix build", 10, "CV1")]),
-        Folder("Inbox", [inbox_mail("v-r1", "RE: Vigilix build", 11, "CV1")]),
-        Folder("Calendar", [appointment("v-a1", "Vigilix standup")]),
+    woodgrove = Store(
+        Folder("Sent Items", [sent_mail("v-s1", "Woodgrove build", 10, "CV1")]),
+        Folder("Inbox", [inbox_mail("v-r1", "RE: Woodgrove build", 11, "CV1")]),
+        Folder("Calendar", [appointment("v-a1", "Woodgrove standup")]),
     )
-    flairstech = Store(
-        Folder("Sent Items", [sent_mail("f-s1", "Flairs build", 10, "CF1")]),
-        Folder("Inbox", [inbox_mail("f-r1", "Re: Flairs build", 11, "CF1"), inbox_mail("f-r2", "Lunch", 12)]),
-        Folder("Calendar", [appointment("f-a1", "Flairs standup")]),
+    fabrikam = Store(
+        Folder("Sent Items", [sent_mail("f-s1", "Fabrikam build", 10, "CF1")]),
+        Folder("Inbox", [inbox_mail("f-r1", "Re: Fabrikam build", 11, "CF1"), inbox_mail("f-r2", "Lunch", 12)]),
+        Folder("Calendar", [appointment("f-a1", "Fabrikam standup")]),
     )
-    return Namespace([account("ahmed@vigilix.com", vigilix), account("Ahmed@Flairstech.com", flairstech)]), vigilix, flairstech
+    return Namespace([account("alex@woodgrove.com", woodgrove), account("Alex@Fabrikam.com", fabrikam)]), woodgrove, fabrikam
 
 
 def test_account_store_used(monkeypatch):
-    namespace, vigilix, flairstech = two_account_namespace()
-    states, items = run(monkeypatch, namespace, [mailbox("flairs", "ahmed@flairstech.com")], client="flairstech")
-    assert [(s.target, s.status, s.count) for s in states] == [("flairs", "ok", 3)]
-    assert {i.id for i in items} == {"outlook:flairs:f-s1", "outlook:flairs:f-r1", "outlook:flairs:f-a1"}
-    assert all(i.client == "flairstech" and i.source == "outlook-desktop" for i in items)
-    assert vigilix.defaults[5].Items.queries == [] and vigilix.defaults[6].Items.queries == []
-    assert vigilix.defaults[9].Items.queries == []
-    states, items = run(monkeypatch, namespace, [mailbox("work", "ahmed@vigilix.com")])
+    namespace, woodgrove, fabrikam = two_account_namespace()
+    states, items = run(monkeypatch, namespace, [mailbox("fabrikam", "alex@fabrikam.com")], client="fabrikam")
+    assert [(s.target, s.status, s.count) for s in states] == [("fabrikam", "ok", 3)]
+    assert {i.id for i in items} == {"outlook:fabrikam:f-s1", "outlook:fabrikam:f-r1", "outlook:fabrikam:f-a1"}
+    assert all(i.client == "fabrikam" and i.source == "outlook-desktop" for i in items)
+    assert woodgrove.defaults[5].Items.queries == [] and woodgrove.defaults[6].Items.queries == []
+    assert woodgrove.defaults[9].Items.queries == []
+    states, items = run(monkeypatch, namespace, [mailbox("work", "alex@woodgrove.com")])
     assert {i.id for i in items} == {"outlook:work:v-s1", "outlook:work:v-r1", "outlook:work:v-a1"}
 
 
 def test_account_not_in_outlook_is_skipped_per_target(monkeypatch):
     namespace, _, _ = two_account_namespace()
-    states, items = run(monkeypatch, namespace, [mailbox("gone", "nobody@x.com"), mailbox("work", "ahmed@vigilix.com")])
+    states, items = run(monkeypatch, namespace, [mailbox("gone", "nobody@x.com"), mailbox("work", "alex@woodgrove.com")])
     assert [(s.target, s.status, s.reason) for s in states] == [
         ("gone", "skipped", "account nobody@x.com not in Outlook"),
         ("work", "ok", None),
@@ -330,7 +330,7 @@ def test_account_not_in_outlook_is_skipped_per_target(monkeypatch):
 
 def test_only_outlook_desktop_mailboxes_are_read(monkeypatch):
     namespace, _, _ = two_account_namespace()
-    graph = {**mailbox("g", "ahmed@vigilix.com"), "backend": "graph"}
+    graph = {**mailbox("g", "alex@woodgrove.com"), "backend": "graph"}
     states, items = run(monkeypatch, namespace, [graph])
     assert states == [] and items == []
     assert outlook_com.configured({"mailboxes": [graph]}) is False
@@ -382,7 +382,7 @@ def test_upcoming_events_are_read_ahead_and_flagged(monkeypatch):
     ])
     store = Store(Folder("Sent Items"), Folder("Inbox"), calendar)
     namespace = Namespace([account("a@x.com", store)])
-    states, items = run(monkeypatch, namespace, [mailbox("m", "a@x.com")], context=ctx({"vigilix": end}))
+    states, items = run(monkeypatch, namespace, [mailbox("m", "a@x.com")], context=ctx({"woodgrove": end}))
     assert {i.title: i.flags for i in items} == {"Past": [], "Ahead": ["upcoming"]}
     assert len(calendar.Items.queries) == 2
     # a context with no window for the client reads only the period (one query)
@@ -401,8 +401,8 @@ def test_upcoming_does_not_repeat_an_event_the_period_has(monkeypatch):
     monkeypatch.setattr(outlook_com, "open_namespace", lambda: Namespace([account("a@x.com", store)]))
     monkeypatch.setattr(outlook_com, "_local_zone", lambda: CAIRO)
     states, items = collect.run_reader(
-        outlook_com.collect_outlook_desktop, "outlook-desktop", {}, "vigilix",
-        {"mailboxes": [mailbox("m", "a@x.com")]}, period, ctx({"vigilix": NOW + timedelta(days=2)}),
+        outlook_com.collect_outlook_desktop, "outlook-desktop", {}, "woodgrove",
+        {"mailboxes": [mailbox("m", "a@x.com")]}, period, ctx({"woodgrove": NOW + timedelta(days=2)}),
     )
     assert [(i.title, i.flags) for i in items] == [("Straddle", [])]
 
@@ -531,12 +531,12 @@ def test_items_pass_the_schema_with_bare_people(monkeypatch):
     from ws.items import item_from_dict
     from dataclasses import asdict
 
-    sender = exchange_entry(smtp="Boss@Vigilix.com")
+    sender = exchange_entry(smtp="Boss@Woodgrove.com")
     inbox = Folder("Inbox", [mail("r", "Please PMNV-5", received=day(10), conv="C", importance=2,
                                   sender_entry=sender, recipients=[recipient(exchange_entry())])])
     store = Store(Folder("Sent Items"), inbox, Folder("Calendar"))
     states, items = run(monkeypatch, Namespace([account("a@x.com", store)]), [mailbox("m", "a@x.com")])
-    assert items[0].people == ["boss@vigilix.com"] and items[0].refs == ["PMNV-5"]
+    assert items[0].people == ["boss@woodgrove.com"] and items[0].refs == ["PMNV-5"]
     assert item_from_dict(asdict(items[0])) == items[0]
 
 
@@ -558,7 +558,7 @@ def test_folder_paths(monkeypatch):
 def reader_state(**client_cfg):
     cfg = client_cfg or {"mailboxes": [mailbox("m", "a@x.com")]}
     return collect.run_reader(
-        outlook_com.collect_outlook_desktop, "outlook-desktop", {}, "vigilix", cfg, PERIOD, ctx()
+        outlook_com.collect_outlook_desktop, "outlook-desktop", {}, "woodgrove", cfg, PERIOD, ctx()
     )[0]
 
 
@@ -595,8 +595,8 @@ def test_dispatch_success_reads_through_the_namespace(monkeypatch):
     monkeypatch.setitem(sys.modules, "win32com.client", fake_client)
     monkeypatch.setattr(outlook_com, "_local_zone", lambda: CAIRO)
     states, items = collect.run_reader(
-        outlook_com.collect_outlook_desktop, "outlook-desktop", {}, "vigilix",
-        {"mailboxes": [mailbox("work", "ahmed@vigilix.com")]}, PERIOD, ctx(),
+        outlook_com.collect_outlook_desktop, "outlook-desktop", {}, "woodgrove",
+        {"mailboxes": [mailbox("work", "alex@woodgrove.com")]}, PERIOD, ctx(),
     )
     assert states[0].status == "ok" and len(items) == 3
 

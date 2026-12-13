@@ -12,7 +12,7 @@ from ws import graph_auth
 from ws.cli import run_main
 
 MAILBOX = {
-    "name": "ahmed", "address": "Ahmed.Assem@Flairstech.com", "backend": "graph",
+    "name": "alex", "address": "Alex.Morgan@Fabrikam.com", "backend": "graph",
     "folders": ["Sent Items", "Inbox"], "client_id": None, "teams": True, "calendar": True,
     "transcripts": False,
 }
@@ -23,9 +23,9 @@ def write_config(mailboxes, settings=None):
     home = Path(os.environ["WORK_SUMMARY_HOME"])
     home.mkdir(parents=True, exist_ok=True)
     cfg = {
-        "version": 1, "me": {"name": "Ahmed"}, "settings": settings or {}, "audiences": {}, "targets": {},
+        "version": 1, "me": {"name": "Alex"}, "settings": settings or {}, "audiences": {}, "targets": {},
         "rules": [],
-        "clients": {"flairstech": {
+        "clients": {"fabrikam": {
             "domains": [], "timezone": "America/Toronto", "work_week": ["mon", "tue", "wed", "thu", "fri"],
             "author_emails": [], "repos": [], "mailboxes": mailboxes,
         }},
@@ -100,7 +100,7 @@ def test_scopes_for():
 
 
 def test_authority_for():
-    assert graph_auth.authority_for("Ahmed@Flairstech.com") == "https://login.microsoftonline.com/flairstech.com"
+    assert graph_auth.authority_for("Alex@Fabrikam.com") == "https://login.microsoftonline.com/fabrikam.com"
     assert "common" not in graph_auth.authority_for("a@b.co")
     with pytest.raises(graph_auth.GraphAuthError):
         graph_auth.authority_for("not-an-address")
@@ -133,8 +133,8 @@ def test_classify_auth_error(result, expected):
 
 
 def test_classify_names_the_tenant():
-    text = graph_auth.classify_auth_error({"error_description": "AADSTS50105: blocked"}, "flairstech.com")
-    assert text == "this app is blocked for your account in flairstech.com; set a client_id"
+    text = graph_auth.classify_auth_error({"error_description": "AADSTS50105: blocked"}, "fabrikam.com")
+    assert text == "this app is blocked for your account in fabrikam.com; set a client_id"
 
 
 def test_no_plaintext_without_optin(monkeypatch):
@@ -163,7 +163,7 @@ def test_unreachable_store_counts_as_unavailable(monkeypatch):
 def test_build_app_uses_tenant_and_client_id(fake_app):
     app, kind = graph_auth.build_app(MAILBOX, False)
     assert kind == "encrypted"
-    assert app.authority == "https://login.microsoftonline.com/flairstech.com"
+    assert app.authority == "https://login.microsoftonline.com/fabrikam.com"
     assert app.client_id == graph_auth.DEFAULT_CLIENT_ID
     app, _ = graph_auth.build_app({**MAILBOX, "client_id": "my-app-id"}, False)
     assert app.client_id == "my-app-id"
@@ -171,7 +171,7 @@ def test_build_app_uses_tenant_and_client_id(fake_app):
 
 def test_cache_path_is_per_mailbox(tmp_path):
     path = graph_auth.cache_path(MAILBOX)
-    assert path == Path(os.environ["WORK_SUMMARY_HOME"]) / "tokens" / "ahmed.bin"
+    assert path == Path(os.environ["WORK_SUMMARY_HOME"]) / "tokens" / "alex.bin"
     assert graph_auth.cache_path({"name": "a/b:c"}).name == "a_b_c.bin"
 
 
@@ -252,13 +252,13 @@ def test_token_store_kind(monkeypatch, file_cache):
 
 def test_session_sign_in_keeps_the_token_in_memory_only(monkeypatch, fake_app, tmp_path):
     broken_store(monkeypatch)
-    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]  # msal caches it
+    fake_app.accounts = [{"username": "alex.morgan@fabrikam.com", "home_account_id": "1"}]  # msal caches it
     announced = []
     token = graph_auth.sign_in_for_session(MAILBOX, announce=announced.append)
     assert token == SECRET
     app = fake_app.instances[-1]
     assert isinstance(app.token_cache, msal.TokenCache)  # a plain in-memory cache, no persistence
-    assert app.authority == "https://login.microsoftonline.com/flairstech.com"
+    assert app.authority == "https://login.microsoftonline.com/fabrikam.com"
     assert [c[0] for c in app.calls] == ["interactive"]
     assert any("browser" in line for line in announced) and SECRET not in "".join(announced)
     # nothing reaches the disk: no token file anywhere under the home, no secret in any file
@@ -271,7 +271,7 @@ def test_session_sign_in_keeps_the_token_in_memory_only(monkeypatch, fake_app, t
 
 
 def test_a_session_token_is_refreshed_through_the_in_memory_app_when_it_expires(fake_app):
-    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    fake_app.accounts = [{"username": "alex.morgan@fabrikam.com", "home_account_id": "1"}]
     assert graph_auth.sign_in_for_session(MAILBOX, announce=lambda line: None) == SECRET
     app = fake_app.instances[-1]
     fake_app.silent = {"access_token": "FRESH-TOKEN"}  # the first token has expired; msal refreshes it
@@ -285,7 +285,7 @@ def test_a_session_token_is_refreshed_through_the_in_memory_app_when_it_expires(
 
 
 def test_a_session_whose_refresh_fails_says_so(fake_app):
-    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    fake_app.accounts = [{"username": "alex.morgan@fabrikam.com", "home_account_id": "1"}]
     graph_auth.sign_in_for_session(MAILBOX, announce=lambda line: None)
     fake_app.silent = {"error": "invalid_grant", "error_description": "AADSTS70043: token expired"}
     with pytest.raises(graph_auth.GraphAuthError, match="AADSTS70043"):
@@ -321,7 +321,7 @@ def test_silent_token_opens_the_cache_once(fake_app, monkeypatch):
 
     monkeypatch.setattr(graph_auth, "_open_cache", counting)
     monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
-    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    fake_app.accounts = [{"username": "alex.morgan@fabrikam.com", "home_account_id": "1"}]
     assert graph_auth.silent_token(MAILBOX, False) == SECRET
     assert len(opened) == 1 and fake_app.instances[-1].token_cache is not None
 
@@ -345,7 +345,7 @@ def test_login_creates_the_tokens_folder(fake_app):
 
 def test_is_signed_in_reports_a_broken_cache_instead_of_not_signed_in(monkeypatch):
     def broken(*args, **kwargs):
-        raise graph_auth.GraphAuthError("cannot read the token cache of ahmed (OSError)")
+        raise graph_auth.GraphAuthError("cannot read the token cache of alex (OSError)")
 
     monkeypatch.setattr(graph_auth, "_open_cache", broken)
     with pytest.raises(graph_auth.GraphAuthError, match="cannot read the token cache"):
@@ -356,18 +356,18 @@ def test_status_shows_a_broken_cache_as_an_error(monkeypatch, capsys):
     write_config([MAILBOX])
 
     def broken(*args, **kwargs):
-        raise graph_auth.GraphAuthError("cannot read the token cache of ahmed (OSError)")
+        raise graph_auth.GraphAuthError("cannot read the token cache of alex (OSError)")
 
     monkeypatch.setattr(graph_auth, "_open_cache", broken)
     assert run(["status"]) == 0
-    assert capsys.readouterr().out == "ahmed: error: cannot read the token cache of ahmed (OSError)\n"
+    assert capsys.readouterr().out == "alex: error: cannot read the token cache of alex (OSError)\n"
 
 
 def test_a_probe_surfaces_a_broken_cache_as_an_error_state(monkeypatch):
     from ws.sources import graph as graph_source
 
     def broken(*args, **kwargs):
-        raise graph_auth.GraphAuthError("cannot read the token cache of ahmed (OSError)")
+        raise graph_auth.GraphAuthError("cannot read the token cache of alex (OSError)")
 
     monkeypatch.setattr(graph_auth, "_open_cache", broken)
     (state,) = graph_source.probe({"settings": {}}, "c", {"mailboxes": [MAILBOX]})
@@ -375,7 +375,7 @@ def test_a_probe_surfaces_a_broken_cache_as_an_error_state(monkeypatch):
 
 
 def test_precreate_private_file_is_owner_only(tmp_path):
-    path = tmp_path / "tokens" / "ahmed.bin"
+    path = tmp_path / "tokens" / "alex.bin"
     graph_auth._precreate_private(path)
     assert path.is_file() and path.read_bytes() == b""
     if os.name != "nt":
@@ -402,7 +402,7 @@ def test_settings_and_mailbox_helpers():
     assert graph_auth.client_graph_mailboxes({"mailboxes": [MAILBOX, desk]}) == [MAILBOX]
     assert graph_auth.client_graph_mailboxes({}) == []
     cfg = {"clients": {"a": {"mailboxes": [MAILBOX, desk]}, "b": {"mailboxes": [other]}, "c": {}}}
-    assert [m["name"] for m in graph_auth.graph_mailboxes(cfg)] == ["ahmed", "other"]
+    assert [m["name"] for m in graph_auth.graph_mailboxes(cfg)] == ["alex", "other"]
 
 
 def test_login_device_code_flag_skips_the_browser(fake_app):
@@ -425,7 +425,7 @@ def test_login_device_code_blocked(fake_app):
 
 def test_login_blocked_app_names_the_tenant(fake_app):
     fake_app.interactive = {"error_description": "AADSTS50105: blocked"}
-    with pytest.raises(graph_auth.GraphAuthError, match="in flairstech.com; set a client_id"):
+    with pytest.raises(graph_auth.GraphAuthError, match="in fabrikam.com; set a client_id"):
         graph_auth.login(MAILBOX, False, False, announce=lambda line: None)
 
 
@@ -445,7 +445,7 @@ def test_silent_token_without_an_account_makes_no_network_call(fake_app, monkeyp
 
 def test_silent_token_from_the_cache(fake_app, monkeypatch):
     monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
-    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    fake_app.accounts = [{"username": "alex.morgan@fabrikam.com", "home_account_id": "1"}]
     assert graph_auth.silent_token(MAILBOX, False) == SECRET
     call = fake_app.instances[-1].calls[-1]
     assert call[0] == "silent" and call[2] == fake_app.accounts[0]
@@ -455,7 +455,7 @@ def test_silent_token_from_the_cache(fake_app, monkeypatch):
 
 def test_silent_token_with_an_alias_account_and_two_accounts(fake_app, monkeypatch):
     monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
-    fake_app.accounts = [{"username": "ahmed@flairstech.onmicrosoft.com"}]
+    fake_app.accounts = [{"username": "alex@fabrikam.onmicrosoft.com"}]
     assert graph_auth.silent_token(MAILBOX, False) == SECRET  # one account: the sign-in name may differ
     fake_app.accounts = [{"username": "a@x.com"}, {"username": "b@x.com"}]
     assert graph_auth.silent_token(MAILBOX, False) is None  # ambiguous
@@ -490,21 +490,21 @@ def test_cli_login_and_logout(monkeypatch, capsys, file_cache):
         return "encrypted"
 
     monkeypatch.setattr(graph_auth, "login", fake_login)
-    assert run(["login", "ahmed"]) == 0
-    assert capsys.readouterr().out == "signed in to Ahmed.Assem@Flairstech.com (token cache: encrypted)\n"
-    assert seen == {"mailbox": "ahmed", "plaintext": False, "device": False}
-    assert run(["login", "ahmed", "--device-code"]) == 0
+    assert run(["login", "alex"]) == 0
+    assert capsys.readouterr().out == "signed in to Alex.Morgan@Fabrikam.com (token cache: encrypted)\n"
+    assert seen == {"mailbox": "alex", "plaintext": False, "device": False}
+    assert run(["login", "alex", "--device-code"]) == 0
     assert seen["device"] is True
     capsys.readouterr()
-    assert run(["logout", "ahmed"]) == 0
-    assert capsys.readouterr().out.strip() == "no stored sign-in for ahmed"
+    assert run(["logout", "alex"]) == 0
+    assert capsys.readouterr().out.strip() == "no stored sign-in for alex"
 
 
 def test_cli_login_passes_the_plaintext_setting(monkeypatch, capsys):
     write_config([MAILBOX], {"allow_plaintext_token_cache": True})
     seen = {}
     monkeypatch.setattr(graph_auth, "login", lambda mb, plain, device, **kw: seen.setdefault("plain", plain) and "plaintext")
-    assert run(["login", "ahmed"]) == 0
+    assert run(["login", "alex"]) == 0
     assert seen["plain"] is True
     assert "(token cache: plaintext)" in capsys.readouterr().out
 
@@ -516,7 +516,7 @@ def test_cli_login_failure_exits_1(monkeypatch, capsys):
         raise graph_auth.GraphAuthError("admin consent required (see references/admin-consent-request.md)")
 
     monkeypatch.setattr(graph_auth, "login", failing)
-    assert run(["login", "ahmed"]) == 1
+    assert run(["login", "alex"]) == 1
     captured = capsys.readouterr()
     assert captured.err == "ERROR: admin consent required (see references/admin-consent-request.md)\n"
     assert captured.out == ""
@@ -534,7 +534,7 @@ def test_cli_login_unknown_or_wrong_backend_is_a_usage_error(capsys):
 def test_status_lists_mailboxes(monkeypatch, capsys, file_cache):
     write_config([MAILBOX, {**MAILBOX, "name": "desk", "backend": "outlook-desktop"}])
     assert run(["status"]) == 0
-    assert capsys.readouterr().out.splitlines() == ["ahmed: not signed in"]  # the outlook-desktop mailbox is not listed
+    assert capsys.readouterr().out.splitlines() == ["alex: not signed in"]  # the outlook-desktop mailbox is not listed
 
 
 def test_status_says_how_to_sign_in_without_a_token_cache(monkeypatch, capsys):
@@ -542,7 +542,7 @@ def test_status_says_how_to_sign_in_without_a_token_cache(monkeypatch, capsys):
     broken_store(monkeypatch)
     assert run(["status"]) == 0
     line = capsys.readouterr().out.strip()
-    assert line == f"ahmed: not signed in ({graph_auth.NO_CACHE_HELP})"
+    assert line == f"alex: not signed in ({graph_auth.NO_CACHE_HELP})"
     assert "--sign-in" in line and "allow_plaintext_token_cache" in line
 
 
@@ -550,17 +550,17 @@ def test_status_keeps_the_bitbucket_lines(run_script):
     write_config([MAILBOX])
     cfg_path = Path(os.environ["WORK_SUMMARY_HOME"]) / "config.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    cfg["clients"]["flairstech"]["bitbucket"] = [{"workspace": "acme", "email": "me@acme.com"}]
+    cfg["clients"]["fabrikam"]["bitbucket"] = [{"workspace": "acme", "email": "me@acme.com"}]
     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
     lines = run_script("auth.py", "status").stdout.splitlines()
-    assert lines[0] == "acme: no token" and lines[1].startswith("ahmed: not signed in") and len(lines) == 2
+    assert lines[0] == "acme: no token" and lines[1].startswith("alex: not signed in") and len(lines) == 2
 
 
 def test_status_says_signed_in_when_the_cache_has_an_account(run_script, monkeypatch, capsys):
     write_config([MAILBOX])
     monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
     assert run(["status"]) == 0
-    assert capsys.readouterr().out == "ahmed: signed in\n"
+    assert capsys.readouterr().out == "alex: signed in\n"
 
 
 def test_a_real_msal_cache_file_is_read_and_removed(file_cache):
@@ -568,7 +568,7 @@ def test_a_real_msal_cache_file_is_read_and_removed(file_cache):
     path.parent.mkdir(parents=True)
     account = {
         "home_account_id": "1.2", "environment": "login.microsoftonline.com", "realm": "t",
-        "local_account_id": "1", "username": "ahmed.assem@flairstech.com", "authority_type": "MSSTS",
+        "local_account_id": "1", "username": "alex.morgan@fabrikam.com", "authority_type": "MSSTS",
     }
     path.write_text(json.dumps({"Account": {"1.2-login.microsoftonline.com-t": account}}), encoding="utf-8")
     assert graph_auth.is_signed_in(MAILBOX, False) is True

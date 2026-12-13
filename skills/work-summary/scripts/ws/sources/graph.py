@@ -305,7 +305,7 @@ def _resolve_folders(client: GraphClient, entries: list[str], where: str) -> lis
 
 
 def folder_paths(client: GraphClient) -> list[str]:
-    """The mailbox's folders as paths from the top (`Inbox`, `Inbox/Clients/Vigilix`, `Sent Items`).
+    """The mailbox's folders as paths from the top (`Inbox`, `Inbox/Clients/Woodgrove`, `Sent Items`).
 
     This is the list a `folders` entry is chosen from; the top-level folders come first, each
     followed by its subfolders.

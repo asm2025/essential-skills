@@ -72,15 +72,15 @@ JSON, written to `<run>/report.json` (or anywhere; `--report` takes the path):
   "period": { "start": "2026-12-01", "end": "2026-12-07", "label": "Dec 1 - Dec 7, 2026" },
   "clients": [
     {
-      "client": "vigilix",
+      "client": "woodgrove",
       "level": "full",
       "hours_total": 31.5,
       "sections": {
         "highlights": [
-          { "text": "Fixed the agent name in the patch report (PMNV-33).", "items": ["git:vigilix:portal:3f2a9c1d4e5b", "jira:PMNV-33"], "link": null }
+          { "text": "Fixed the agent name in the patch report (PMNV-33).", "items": ["git:woodgrove:portal:3f2a9c1d4e5b", "jira:PMNV-33"], "link": null }
         ],
         "blockers_and_risks": [
-          { "text": "Waiting on the staging credentials from IT.", "items": ["outlook:vigilix-mail:AAMk1"], "tag": "blocker" }
+          { "text": "Waiting on the staging credentials from IT.", "items": ["outlook:woodgrove-mail:AAMk1"], "tag": "blocker" }
         ]
       }
     }
@@ -97,7 +97,7 @@ JSON, written to `<run>/report.json` (or anywhere; `--report` takes the path):
 - An item with the `multi_client` flag involves more than one client's people (for example a notetaker recording merged into one client's meeting). Under a client, write only what concerns that client, and never name the other client, its people, or its issue keys. The notetaker summary may mention them: leave those parts out.
 - The chat answer is `Sources:` (every skipped source is named), then a heading with the type and the period label, a `##` heading per client, a `###` heading per section, and one bullet per entry (a blocker or risk starts with its tag, a link follows in parentheses). An `hours` client shows `Hours: <total>`. `Unassigned` comes last in a combined report.
 
-A timesheet report file is `{"version": 1, "type": "timesheet", "period": {...}, "clients": [{"client": "vigilix", "level": "full", "sections": {}}]}`. Its rows are not in the file: `render.py` reads `timesheet.json`.
+A timesheet report file is `{"version": 1, "type": "timesheet", "period": {...}, "clients": [{"client": "woodgrove", "level": "full", "sections": {}}]}`. Its rows are not in the file: `render.py` reads `timesheet.json`.
 
 ### Hours in a report
 

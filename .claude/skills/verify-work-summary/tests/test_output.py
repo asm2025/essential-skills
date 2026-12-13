@@ -12,7 +12,7 @@ NOW = datetime(2026, 12, 12, 14, 30, 5)
 def resolve(out, tmp_path, **kw):
     kw.setdefault("output_dir", tmp_path / "default")
     kw.setdefault("report_type", "timesheet")
-    kw.setdefault("who", "vigilix")
+    kw.setdefault("who", "woodgrove")
     kw.setdefault("now", NOW)
     kw.setdefault("append", False)
     kw.setdefault("overwrite", False)
@@ -28,7 +28,7 @@ def test_relative_path_gets_timestamp(tmp_path):
 
 
 def test_bare_type(tmp_path):
-    assert resolve("xlsx", tmp_path) == tmp_path / "default" / "20261212143005-timesheet-vigilix.xlsx"
+    assert resolve("xlsx", tmp_path) == tmp_path / "default" / "20261212143005-timesheet-woodgrove.xlsx"
     assert resolve("md", tmp_path, report_type="standup", who="combined").name == "20261212143005-standup-combined.md"
     assert resolve("CSV", tmp_path).suffix == ".csv"
 

@@ -60,7 +60,7 @@ def key(folder):
     return hashlib.sha1(Path(folder).resolve().as_posix().encode("utf-8")).hexdigest()[:8]
 
 
-def collect(folders, period=PERIOD, deep=False, client="vigilix", client_cfg=None):
+def collect(folders, period=PERIOD, deep=False, client="woodgrove", client_cfg=None):
     cfg = client_cfg or {"transcript_folders": [str(f) for f in folders], "timezone": "America/Toronto"}
     return list(collect_transcripts({}, client, cfg, period, ctx(deep)))
 
@@ -184,7 +184,7 @@ def test_arabic_filename(tmp_path):
     assert record.title == "مراجعة"
     (_, items), = collect([tmp_path])
     assert items[0].title == "مراجعة" and items[0].detail == "نص الاجتماع"
-    assert items[0].id == f"transcripts:vigilix:{key(tmp_path)}:2026-12-08 مراجعة.txt"
+    assert items[0].id == f"transcripts:woodgrove:{key(tmp_path)}:2026-12-08 مراجعة.txt"
 
 
 def test_no_msal_import():
@@ -201,8 +201,8 @@ def test_item_shape(tmp_path):
     path = write(tmp_path, "2026-12-08 1430 PMNV-33 Sprint review.vtt", VTT)
     (_, items), = collect([tmp_path])
     item = items[0]
-    assert item.id == f"transcripts:vigilix:{key(tmp_path)}:2026-12-08 1430 PMNV-33 Sprint review.vtt"
-    assert (item.source, item.kind, item.client) == ("transcripts", "transcript", "vigilix")
+    assert item.id == f"transcripts:woodgrove:{key(tmp_path)}:2026-12-08 1430 PMNV-33 Sprint review.vtt"
+    assert (item.source, item.kind, item.client) == ("transcripts", "transcript", "woodgrove")
     assert item.title == "PMNV-33 Sprint review"
     assert item.refs == ["PMNV-33"]
     assert item.link == path.resolve().as_uri() and item.link.startswith("file:")
@@ -237,7 +237,7 @@ def test_missing_folder_is_skipped_others_continue(tmp_path):
     good = tmp_path / "good"
     write(good, "2026-12-08 1000 Ok.txt", "ok")
     reader = collect_transcripts(
-        {}, "vigilix",
+        {}, "woodgrove",
         {"transcript_folders": [str(tmp_path / "nope"), str(good)], "timezone": "America/Toronto"},
         PERIOD, ctx(),
     )
@@ -260,7 +260,7 @@ def test_unparsable_file_skipped_and_counted(tmp_path):
     (tmp_path / "2026-12-08 1100 Broken.docx").write_bytes(b"not a zip")
     with pytest.raises(TranscriptError):
         parse_transcript_file(tmp_path / "2026-12-08 1100 Broken.docx", TORONTO)
-    result = read_folder("vigilix", str(tmp_path), PERIOD, TORONTO, False)
+    result = read_folder("woodgrove", str(tmp_path), PERIOD, TORONTO, False)
     assert [i.title for i in result.items] == ["Good"] and result.skipped == 1
     assert result.docx_missing is False
     (_, via_reader), = collect([tmp_path])
@@ -303,13 +303,13 @@ def test_missing_python_docx_skips_only_docx(tmp_path, capsys, monkeypatch):
 def test_file_far_outside_period_by_name_is_not_parsed(tmp_path):
     (tmp_path / "2026-06-01 1000 Old.docx").write_bytes(b"not a zip")  # parsing it would count as skipped
     (tmp_path / "2027-01-20 1000 Later.docx").write_bytes(b"not a zip")
-    result = read_folder("vigilix", str(tmp_path), PERIOD, TORONTO, False)
+    result = read_folder("woodgrove", str(tmp_path), PERIOD, TORONTO, False)
     assert result.items == [] and result.skipped == 0
 
 
 def test_file_near_period_edge_by_name_is_still_parsed(tmp_path):
     (tmp_path / "2026-12-06 2300 Edge.docx").write_bytes(b"not a zip")  # within a day of the start
-    result = read_folder("vigilix", str(tmp_path), PERIOD, TORONTO, False)
+    result = read_folder("woodgrove", str(tmp_path), PERIOD, TORONTO, False)
     assert result.skipped == 1
 
 
@@ -320,8 +320,8 @@ def test_same_file_name_in_two_folders_gets_distinct_ids(tmp_path):
     results = collect([one, two])
     ids = [item.id for _, items in results for item in items]
     assert len(ids) == 2 and len(set(ids)) == 2
-    assert ids[0] == f"transcripts:vigilix:{key(one)}:2026-12-08 1000 Standup.txt"
-    assert ids[1] == f"transcripts:vigilix:{key(two)}:2026-12-08 1000 Standup.txt"
+    assert ids[0] == f"transcripts:woodgrove:{key(one)}:2026-12-08 1000 Standup.txt"
+    assert ids[1] == f"transcripts:woodgrove:{key(two)}:2026-12-08 1000 Standup.txt"
 
 
 @pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be"])

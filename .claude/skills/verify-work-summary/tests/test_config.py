@@ -28,10 +28,10 @@ def read(cfg_file):
 
 def two_clients(cfg):
     assert cfg("init").returncode == 0
-    assert cfg("client", "add", "vigilix", "--set", "timezone=America/Toronto",
-               "--set", "domains=vigilix.com").returncode == 0
-    assert cfg("client", "add", "flairstech", "--set", "timezone=Africa/Cairo",
-               "--set", "domains=flairstech.com").returncode == 0
+    assert cfg("client", "add", "woodgrove", "--set", "timezone=America/Toronto",
+               "--set", "domains=woodgrove.com").returncode == 0
+    assert cfg("client", "add", "fabrikam", "--set", "timezone=Africa/Cairo",
+               "--set", "domains=fabrikam.com").returncode == 0
 
 
 def test_init_creates_default(cfg, cfg_file):
@@ -45,23 +45,23 @@ def test_init_creates_default(cfg, cfg_file):
 
 def test_client_crud(cfg, cfg_file):
     assert cfg("init").returncode == 0
-    r = cfg("client", "add", "vigilix", "--set", "timezone=America/Toronto",
-            "--set", "domains=vigilix.com")
+    r = cfg("client", "add", "woodgrove", "--set", "timezone=America/Toronto",
+            "--set", "domains=woodgrove.com")
     assert r.returncode == 0, r.stderr
     r = cfg("client", "list")
-    assert r.returncode == 0 and "vigilix" in r.stdout.split()
-    r = cfg("client", "update", "vigilix", "--set", "work_week=sun,mon,tue,wed,thu")
+    assert r.returncode == 0 and "woodgrove" in r.stdout.split()
+    r = cfg("client", "update", "woodgrove", "--set", "work_week=sun,mon,tue,wed,thu")
     assert r.returncode == 0, r.stderr
-    r = cfg("client", "show", "vigilix")
+    r = cfg("client", "show", "woodgrove")
     assert r.returncode == 0
     shown = json.loads(r.stdout)
     assert shown["work_week"] == ["sun", "mon", "tue", "wed", "thu"]
-    assert shown["domains"] == ["vigilix.com"]
+    assert shown["domains"] == ["woodgrove.com"]
     assert shown["timezone"] == "America/Toronto"
-    r = cfg("client", "remove", "vigilix")
+    r = cfg("client", "remove", "woodgrove")
     assert r.returncode == 0, r.stderr
     assert read(cfg_file)["clients"] == {}
-    assert "vigilix" not in cfg("client", "list").stdout
+    assert "woodgrove" not in cfg("client", "list").stdout
 
 
 def test_scoped_requires_client(cfg):
@@ -73,50 +73,50 @@ def test_scoped_requires_client(cfg):
 
 def test_scoped_entities_live_in_the_client(cfg, cfg_file):
     two_clients(cfg)
-    assert cfg("repo", "add", "portal", "--client", "vigilix", "--set", "path=D:/Work/portal").returncode == 0
-    assert cfg("author-email", "add", "ahmed.assem@vigilix.com", "--client", "vigilix").returncode == 0
-    assert cfg("domain", "add", "vigilix.io", "--client", "vigilix").returncode == 0
-    assert cfg("transcript-folder", "add", "D:/Notes/Meetings", "--client", "vigilix").returncode == 0
-    assert cfg("jira", "add", "vigilix.atlassian.net", "--client", "vigilix",
-               "--set", "projects=VGX,PMNV").returncode == 0
-    assert cfg("bitbucket", "add", "vigilix", "--client", "vigilix",
-               "--set", "email=ahmed.assem@vigilix.com").returncode == 0
-    assert cfg("mailbox", "add", "vigilix-mail", "--client", "vigilix",
-               "--set", "address=ahmed.assem@vigilix.com", "--set", "backend=outlook-desktop").returncode == 0
-    c = read(cfg_file)["clients"]["vigilix"]
+    assert cfg("repo", "add", "portal", "--client", "woodgrove", "--set", "path=D:/Work/portal").returncode == 0
+    assert cfg("author-email", "add", "alex.morgan@woodgrove.com", "--client", "woodgrove").returncode == 0
+    assert cfg("domain", "add", "woodgrove.io", "--client", "woodgrove").returncode == 0
+    assert cfg("transcript-folder", "add", "D:/Notes/Meetings", "--client", "woodgrove").returncode == 0
+    assert cfg("jira", "add", "woodgrove.atlassian.net", "--client", "woodgrove",
+               "--set", "projects=WGB,PMNV").returncode == 0
+    assert cfg("bitbucket", "add", "woodgrove", "--client", "woodgrove",
+               "--set", "email=alex.morgan@woodgrove.com").returncode == 0
+    assert cfg("mailbox", "add", "woodgrove-mail", "--client", "woodgrove",
+               "--set", "address=alex.morgan@woodgrove.com", "--set", "backend=outlook-desktop").returncode == 0
+    c = read(cfg_file)["clients"]["woodgrove"]
     assert c["repos"] == [{"name": "portal", "path": "D:/Work/portal"}]
-    assert c["author_emails"] == ["ahmed.assem@vigilix.com"]
-    assert c["domains"] == ["vigilix.com", "vigilix.io"]
+    assert c["author_emails"] == ["alex.morgan@woodgrove.com"]
+    assert c["domains"] == ["woodgrove.com", "woodgrove.io"]
     assert c["transcript_folders"] == ["D:/Notes/Meetings"]
-    assert c["jira"] == [{"site": "vigilix.atlassian.net", "projects": ["VGX", "PMNV"]}]
-    assert c["bitbucket"] == [{"workspace": "vigilix", "email": "ahmed.assem@vigilix.com"}]
+    assert c["jira"] == [{"site": "woodgrove.atlassian.net", "projects": ["WGB", "PMNV"]}]
+    assert c["bitbucket"] == [{"workspace": "woodgrove", "email": "alex.morgan@woodgrove.com"}]
     mb = c["mailboxes"][0]
     assert mb["folders"] == ["Sent Items", "Inbox", "Inbox/*"]
     assert (mb["teams"], mb["calendar"], mb["transcripts"], mb["client_id"]) == (True, True, False, None)
     # Other clients stay untouched.
-    assert read(cfg_file)["clients"]["flairstech"]["repos"] == []
+    assert read(cfg_file)["clients"]["fabrikam"]["repos"] == []
     # list and remove work on plain-string entries.
-    assert cfg("transcript-folder", "list", "--client", "vigilix").stdout.split() == ["D:/Notes/Meetings"]
-    assert cfg("domain", "remove", "vigilix.io", "--client", "vigilix").returncode == 0
-    assert read(cfg_file)["clients"]["vigilix"]["domains"] == ["vigilix.com"]
+    assert cfg("transcript-folder", "list", "--client", "woodgrove").stdout.split() == ["D:/Notes/Meetings"]
+    assert cfg("domain", "remove", "woodgrove.io", "--client", "woodgrove").returncode == 0
+    assert read(cfg_file)["clients"]["woodgrove"]["domains"] == ["woodgrove.com"]
 
 
 def test_duplicate_and_unknown_are_usage_errors(cfg):
     two_clients(cfg)
-    assert cfg("client", "add", "vigilix").returncode == 2
+    assert cfg("client", "add", "woodgrove").returncode == 2
     assert cfg("client", "show", "nope").returncode == 2
-    assert cfg("client", "update", "vigilix", "--set", "bogus=1").returncode == 2
+    assert cfg("client", "update", "woodgrove", "--set", "bogus=1").returncode == 2
     assert cfg("repo", "add", "p", "--client", "ghost", "--set", "path=X").returncode == 2
 
 
 def validation_cases():
-    mailbox = ["mailbox", "add", "m1", "--client", "vigilix", "--set", "address=a@vigilix.com"]
+    mailbox = ["mailbox", "add", "m1", "--client", "woodgrove", "--set", "address=a@woodgrove.com"]
     return {
         "unknown-timezone": ["client", "add", "acme", "--set", "timezone=Mars/Base"],
-        "bad-work-week-day": ["client", "update", "vigilix", "--set", "work_week=mon,funday"],
+        "bad-work-week-day": ["client", "update", "woodgrove", "--set", "work_week=mon,funday"],
         "bad-backend": [*mailbox, "--set", "backend=imap"],
         "audience-unknown-client": ["audience", "add", "boss", "--set", 'clients={"ghost":"full"}'],
-        "audience-bad-level": ["audience", "add", "boss", "--set", 'clients={"vigilix":"partial"}'],
+        "audience-bad-level": ["audience", "add", "boss", "--set", 'clients={"woodgrove":"partial"}'],
         "rule-unknown-client": ["rule", "add", "r1", "--set", 'match={"meeting_title":"sync"}',
                                 "--set", "client=ghost"],
         "transcripts-on-outlook-desktop": [*mailbox, "--set", "backend=outlook-desktop",
@@ -130,7 +130,7 @@ VALIDATION_MESSAGES = {
     "bad-work-week-day": "unknown work_week day(s) 'funday'",
     "bad-backend": "backend must be one of outlook-desktop, graph, got 'imap'",
     "audience-unknown-client": "audience 'boss': unknown client 'ghost'",
-    "audience-bad-level": "level for 'vigilix' must be one of full, summary, hours, got 'partial'",
+    "audience-bad-level": "level for 'woodgrove' must be one of full, summary, hours, got 'partial'",
     "rule-unknown-client": "rule 'r1': unknown client 'ghost'",
     "transcripts-on-outlook-desktop": "transcripts needs the graph backend, not 'outlook-desktop'",
     "bad-hours-value": "settings.hours.email_minutes must be a positive number, got 'lots'",
@@ -185,9 +185,9 @@ def test_a_target_using_action_items_and_focus_is_valid(cfg_file):
 def test_duplicate_mailbox_name_across_clients_rejected(cfg, cfg_file):
     two_clients(cfg)
     args = ["--set", "address=a@x.com", "--set", "backend=outlook-desktop"]
-    assert cfg("mailbox", "add", "mail", "--client", "vigilix", *args).returncode == 0
+    assert cfg("mailbox", "add", "mail", "--client", "woodgrove", *args).returncode == 0
     before = cfg_file.read_bytes()
-    r = cfg("mailbox", "add", "mail", "--client", "flairstech", *args)
+    r = cfg("mailbox", "add", "mail", "--client", "fabrikam", *args)
     assert r.returncode == 1
     assert "mail" in r.stderr and "duplicate" in r.stderr.lower()
     assert cfg_file.read_bytes() == before
@@ -195,18 +195,18 @@ def test_duplicate_mailbox_name_across_clients_rejected(cfg, cfg_file):
 
 def test_transcripts_allowed_on_graph_only(cfg, cfg_file):
     two_clients(cfg)
-    r = cfg("mailbox", "add", "m", "--client", "vigilix", "--set", "address=a@vigilix.com",
+    r = cfg("mailbox", "add", "m", "--client", "woodgrove", "--set", "address=a@woodgrove.com",
             "--set", "backend=graph", "--set", "transcripts=true")
     assert r.returncode == 0, r.stderr
-    assert read(cfg_file)["clients"]["vigilix"]["mailboxes"][0]["transcripts"] is True
+    assert read(cfg_file)["clients"]["woodgrove"]["mailboxes"][0]["transcripts"] is True
     # Switching that mailbox to another backend is rejected while transcripts stay on.
-    r = cfg("mailbox", "update", "m", "--client", "vigilix", "--set", "backend=outlook-desktop")
+    r = cfg("mailbox", "update", "m", "--client", "woodgrove", "--set", "backend=outlook-desktop")
     assert r.returncode == 1
 
 
 def test_all_errors_listed(cfg):
     two_clients(cfg)
-    r = cfg("client", "update", "vigilix", "--set", "timezone=Mars/Base", "--set", "work_week=funday")
+    r = cfg("client", "update", "woodgrove", "--set", "timezone=Mars/Base", "--set", "work_week=funday")
     assert r.returncode == 1
     assert "Mars/Base" in r.stderr and "funday" in r.stderr
 
@@ -214,23 +214,23 @@ def test_all_errors_listed(cfg):
 def test_rule_order(cfg, cfg_file):
     two_clients(cfg)
     for name in ("a", "b"):
-        r = cfg("rule", "add", name, "--set", f'match={{"meeting_title":"{name}"}}', "--set", "client=vigilix")
+        r = cfg("rule", "add", name, "--set", f'match={{"meeting_title":"{name}"}}', "--set", "client=woodgrove")
         assert r.returncode == 0, r.stderr
     r = cfg("rule", "add", "c", "--before", "a", "--set", 'match={"meeting_title":"c"}',
-            "--set", "client=vigilix")
+            "--set", "client=woodgrove")
     assert r.returncode == 0, r.stderr
     assert [x["name"] for x in read(cfg_file)["rules"]] == ["c", "a", "b"]
     assert cfg("rule", "list").stdout.split() == ["c", "a", "b"]
     assert cfg("rule", "add", "d", "--before", "zzz", "--set", 'match={"meeting_title":"d"}',
-               "--set", "client=vigilix").returncode == 2
+               "--set", "client=woodgrove").returncode == 2
 
 
 def test_audience_and_target(cfg, cfg_file):
     two_clients(cfg)
-    r = cfg("audience", "add", "flairstech-manager", "--set", 'clients={"flairstech":"full","vigilix":"summary"}')
+    r = cfg("audience", "add", "fabrikam-manager", "--set", 'clients={"fabrikam":"full","woodgrove":"summary"}')
     assert r.returncode == 0, r.stderr
-    assert read(cfg_file)["audiences"]["flairstech-manager"] == {
-        "clients": {"flairstech": "full", "vigilix": "summary"}, "draft_mailbox": None}
+    assert read(cfg_file)["audiences"]["fabrikam-manager"] == {
+        "clients": {"fabrikam": "full", "woodgrove": "summary"}, "draft_mailbox": None}
     r = cfg("target", "add", "weekly", "--set", "sheet=Weekly Notes", "--set", "row_per=report",
             "--set", 'columns={"Person":"{me.name}"}')
     assert r.returncode == 0, r.stderr
@@ -242,10 +242,10 @@ def test_audience_and_target(cfg, cfg_file):
 
 def test_me_and_settings(cfg, cfg_file):
     assert cfg("init").returncode == 0
-    assert cfg("me", "set", "--set", "name=Ahmed Assem").returncode == 0
+    assert cfg("me", "set", "--set", "name=Alex Morgan").returncode == 0
     assert cfg("settings", "set", "--set", "hours.email_minutes=10", "--set", "default_client=null").returncode == 0
     c = read(cfg_file)
-    assert c["me"]["name"] == "Ahmed Assem"
+    assert c["me"]["name"] == "Alex Morgan"
     assert c["settings"]["hours"]["email_minutes"] == 10
     assert c["settings"]["hours"]["session_gap_minutes"] == 120
     assert cfg("settings", "set", "--set", "hours.nope=1").returncode == 2
@@ -314,7 +314,7 @@ def test_client_and_mailbox_names_are_file_safe(cfg, cfg_file, name):
     before = cfg_file.read_bytes()
     r = cfg("client", "add", name)
     assert r.returncode == 1 and "letters, digits" in r.stderr
-    r = cfg("mailbox", "add", name, "--client", "vigilix", "--set", "address=a@vigilix.com", "--set", "backend=graph")
+    r = cfg("mailbox", "add", name, "--client", "woodgrove", "--set", "address=a@woodgrove.com", "--set", "backend=graph")
     assert r.returncode == 1 and "letters, digits" in r.stderr
     assert cfg_file.read_bytes() == before
 
@@ -322,36 +322,36 @@ def test_client_and_mailbox_names_are_file_safe(cfg, cfg_file, name):
 def test_file_safe_names_are_accepted(cfg):
     two_clients(cfg)
     assert cfg("client", "add", "Acme_Corp-2.0").returncode == 0
-    assert cfg("mailbox", "add", "work.mail-1", "--client", "vigilix", "--set", "address=a@vigilix.com",
+    assert cfg("mailbox", "add", "work.mail-1", "--client", "woodgrove", "--set", "address=a@woodgrove.com",
                "--set", "backend=graph").returncode == 0
 
 
 def test_names_that_differ_only_by_case_are_duplicates(cfg, cfg_file):
     two_clients(cfg)
     before = cfg_file.read_bytes()
-    r = cfg("client", "add", "Vigilix")
+    r = cfg("client", "add", "Woodgrove")
     assert r.returncode == 1 and "differ only by case" in r.stderr
     assert cfg_file.read_bytes() == before
     args = ["--set", "address=a@x.com", "--set", "backend=graph"]
-    assert cfg("mailbox", "add", "mail", "--client", "vigilix", *args).returncode == 0
-    r = cfg("mailbox", "add", "MAIL", "--client", "flairstech", *args)
+    assert cfg("mailbox", "add", "mail", "--client", "woodgrove", *args).returncode == 0
+    r = cfg("mailbox", "add", "MAIL", "--client", "fabrikam", *args)
     assert r.returncode == 1 and "duplicate mailbox name" in r.stderr
 
 
 def test_a_domain_belongs_to_one_client_but_an_author_email_may_be_shared(cfg, cfg_file):
     two_clients(cfg)
-    assert cfg("author-email", "add", "Me@Example.com", "--client", "vigilix").returncode == 0
+    assert cfg("author-email", "add", "Me@Example.com", "--client", "woodgrove").returncode == 0
     before = cfg_file.read_bytes()
-    r = cfg("domain", "add", "VIGILIX.com", "--client", "flairstech")
-    assert r.returncode == 1 and "domain 'VIGILIX.com' is listed in clients 'vigilix' and 'flairstech'" in r.stderr
-    r = cfg("domain", "add", "@Vigilix.com", "--client", "flairstech")
+    r = cfg("domain", "add", "WOODGROVE.com", "--client", "fabrikam")
+    assert r.returncode == 1 and "domain 'WOODGROVE.com' is listed in clients 'woodgrove' and 'fabrikam'" in r.stderr
+    r = cfg("domain", "add", "@Woodgrove.com", "--client", "fabrikam")
     assert r.returncode == 1 and "each belongs to one client" in r.stderr
     assert cfg_file.read_bytes() == before
     # one personal git address is the owner's on several clients
-    assert cfg("author-email", "add", "me@example.COM", "--client", "flairstech").returncode == 0
+    assert cfg("author-email", "add", "me@example.COM", "--client", "fabrikam").returncode == 0
     # but the same address twice in one client is still a mistake
-    r = cfg("author-email", "add", "ME@example.com", "--client", "vigilix")
-    assert r.returncode == 1 and "author email 'ME@example.com' is listed twice in 'vigilix'" in r.stderr
+    r = cfg("author-email", "add", "ME@example.com", "--client", "woodgrove")
+    assert r.returncode == 1 and "author email 'ME@example.com' is listed twice in 'woodgrove'" in r.stderr
     assert "each belongs to one client" not in r.stderr
 
 
@@ -435,7 +435,7 @@ def test_scripts_load_the_config_through_the_validating_loader():
 
 def test_rule_cannot_go_before_itself(cfg):
     two_clients(cfg)
-    r = cfg("rule", "add", "a", "--before", "a", "--set", 'match={"meeting_title":"a"}', "--set", "client=vigilix")
+    r = cfg("rule", "add", "a", "--before", "a", "--set", 'match={"meeting_title":"a"}', "--set", "client=woodgrove")
     assert r.returncode == 2 and "cannot be placed before itself" in r.stderr
 
 
@@ -477,76 +477,76 @@ def _problems(clients):
     return wsconfig.validate_config(data)
 
 
-@pytest.mark.parametrize("address", ['"Ahmed" <ahmed@vigilix.com>', "ahmed@vigilix.com>", "ahmed vigilix@x.com",
-                                     "ahmed@vigilix", "@vigilix.com", "a@b@vigilix.com", "a@b.com\n"])
+@pytest.mark.parametrize("address", ['"Alex" <alex@woodgrove.com>', "alex@woodgrove.com>", "alex woodgrove@x.com",
+                                     "alex@woodgrove", "@woodgrove.com", "a@b@woodgrove.com", "a@b.com\n"])
 def test_mailbox_address_must_be_bare(address):
-    problems = _problems({"vigilix": _client(_mailbox("m", address), domain="vigilix.com")})
+    problems = _problems({"woodgrove": _client(_mailbox("m", address), domain="woodgrove.com")})
     assert any("mailbox 'm': address must be a bare email address such as name@example.com" in p
                for p in problems), problems
 
 
 def test_a_bare_mailbox_address_is_valid():
-    assert _problems({"vigilix": _client(_mailbox("m", "ahmed.assem@vigilix.com"), domain="vigilix.com")}) == []
+    assert _problems({"woodgrove": _client(_mailbox("m", "alex.morgan@woodgrove.com"), domain="woodgrove.com")}) == []
 
 
 def test_mailbox_address_unique_across_clients():
     problems = _problems({
-        "vigilix": _client(_mailbox("a", "Ahmed@Vigilix.com"), domain="vigilix.com"),
-        "flairstech": _client(_mailbox("b", "ahmed@vigilix.com"), domain="flairstech.com"),
+        "woodgrove": _client(_mailbox("a", "Alex@Woodgrove.com"), domain="woodgrove.com"),
+        "fabrikam": _client(_mailbox("b", "alex@woodgrove.com"), domain="fabrikam.com"),
     })
-    assert ["duplicate mailbox address 'ahmed@vigilix.com' (in clients 'vigilix' and 'flairstech')"] == [
+    assert ["duplicate mailbox address 'alex@woodgrove.com' (in clients 'woodgrove' and 'fabrikam')"] == [
         p for p in problems if "duplicate mailbox address" in p
     ]
 
 
 def test_two_mailboxes_of_one_client_may_share_an_address():
-    # vigilix-mail (outlook-desktop) and vigilix-graph (graph), one address, as in config.md
-    client = _client(_mailbox("vigilix-mail", "ahmed.assem@vigilix.com", "outlook-desktop"),
-                     _mailbox("vigilix-graph", "ahmed.assem@vigilix.com"), domain="vigilix.com")
-    assert _problems({"vigilix": client}) == []
+    # woodgrove-mail (outlook-desktop) and woodgrove-graph (graph), one address, as in config.md
+    client = _client(_mailbox("woodgrove-mail", "alex.morgan@woodgrove.com", "outlook-desktop"),
+                     _mailbox("woodgrove-graph", "alex.morgan@woodgrove.com"), domain="woodgrove.com")
+    assert _problems({"woodgrove": client}) == []
 
 
 def draft_mailbox_config(cfg):
-    """flairstech has an outlook-desktop and a graph mailbox; vigilix has none; the audience covers vigilix only."""
+    """fabrikam has an outlook-desktop and a graph mailbox; woodgrove has none; the audience covers woodgrove only."""
     two_clients(cfg)
-    desktop = ["--set", "address=me@flairstech.com", "--set", "backend=outlook-desktop"]
-    assert cfg("mailbox", "add", "flairstech-mail", "--client", "flairstech", *desktop).returncode == 0
-    graph = ["--set", "address=me@flairstech.com", "--set", "backend=graph"]
-    assert cfg("mailbox", "add", "flairstech-graph", "--client", "flairstech", *graph).returncode == 0
-    r = cfg("audience", "add", "vigilix-only", "--set", 'clients={"vigilix":"full"}')
+    desktop = ["--set", "address=me@fabrikam.com", "--set", "backend=outlook-desktop"]
+    assert cfg("mailbox", "add", "fabrikam-mail", "--client", "fabrikam", *desktop).returncode == 0
+    graph = ["--set", "address=me@fabrikam.com", "--set", "backend=graph"]
+    assert cfg("mailbox", "add", "fabrikam-graph", "--client", "fabrikam", *graph).returncode == 0
+    r = cfg("audience", "add", "woodgrove-only", "--set", 'clients={"woodgrove":"full"}')
     assert r.returncode == 0, r.stderr
 
 
 def test_draft_mailbox_any_client(cfg, cfg_file):
     draft_mailbox_config(cfg)
-    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] is None
-    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-mail")
+    assert read(cfg_file)["audiences"]["woodgrove-only"]["draft_mailbox"] is None
+    r = cfg("audience", "update", "woodgrove-only", "--set", "draft_mailbox=fabrikam-mail")
     assert r.returncode == 0, r.stderr
-    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] == "flairstech-mail"
+    assert read(cfg_file)["audiences"]["woodgrove-only"]["draft_mailbox"] == "fabrikam-mail"
 
 
 def test_draft_mailbox_unknown_or_graph_refused(cfg, cfg_file):
     draft_mailbox_config(cfg)
     before = cfg_file.read_bytes()
-    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=nope")
+    r = cfg("audience", "update", "woodgrove-only", "--set", "draft_mailbox=nope")
     assert r.returncode != 0
-    assert "audience 'vigilix-only': draft_mailbox 'nope' is not a mailbox in the config" in r.stderr
-    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-graph")
+    assert "audience 'woodgrove-only': draft_mailbox 'nope' is not a mailbox in the config" in r.stderr
+    r = cfg("audience", "update", "woodgrove-only", "--set", "draft_mailbox=fabrikam-graph")
     assert r.returncode != 0
-    assert ("audience 'vigilix-only': draft_mailbox 'flairstech-graph' needs the outlook-desktop backend, "
+    assert ("audience 'woodgrove-only': draft_mailbox 'fabrikam-graph' needs the outlook-desktop backend, "
             "not 'graph'") in r.stderr
     assert cfg_file.read_bytes() == before
 
 
 def test_removing_a_draft_mailbox_is_refused(cfg, cfg_file):
     draft_mailbox_config(cfg)
-    assert cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-mail").returncode == 0
+    assert cfg("audience", "update", "woodgrove-only", "--set", "draft_mailbox=fabrikam-mail").returncode == 0
     before = cfg_file.read_bytes()
-    r = cfg("mailbox", "remove", "flairstech-mail", "--client", "flairstech")
-    assert r.returncode != 0 and "vigilix-only" in r.stderr and "is not a mailbox in the config" in r.stderr
+    r = cfg("mailbox", "remove", "fabrikam-mail", "--client", "fabrikam")
+    assert r.returncode != 0 and "woodgrove-only" in r.stderr and "is not a mailbox in the config" in r.stderr
     assert cfg_file.read_bytes() == before
-    r = cfg("mailbox", "update", "flairstech-mail", "--client", "flairstech", "--set", "backend=graph")
-    assert r.returncode != 0 and "vigilix-only" in r.stderr and "needs the outlook-desktop backend" in r.stderr
+    r = cfg("mailbox", "update", "fabrikam-mail", "--client", "fabrikam", "--set", "backend=graph")
+    assert r.returncode != 0 and "woodgrove-only" in r.stderr and "needs the outlook-desktop backend" in r.stderr
     assert cfg_file.read_bytes() == before
 
 
@@ -569,8 +569,8 @@ def test_draft_mailbox_without_a_backend_reports_the_mailbox_not_a_backend_messa
 
 def test_a_draft_mailbox_can_be_set_and_cleared(cfg, cfg_file):
     draft_mailbox_config(cfg)
-    assert cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-mail").returncode == 0
-    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] == "flairstech-mail"
-    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=null")
+    assert cfg("audience", "update", "woodgrove-only", "--set", "draft_mailbox=fabrikam-mail").returncode == 0
+    assert read(cfg_file)["audiences"]["woodgrove-only"]["draft_mailbox"] == "fabrikam-mail"
+    r = cfg("audience", "update", "woodgrove-only", "--set", "draft_mailbox=null")
     assert r.returncode == 0, r.stderr
-    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] is None
+    assert read(cfg_file)["audiences"]["woodgrove-only"]["draft_mailbox"] is None

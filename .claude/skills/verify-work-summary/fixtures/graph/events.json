@@ -14,14 +14,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }
@@ -52,14 +52,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }
@@ -90,14 +90,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }
@@ -126,14 +126,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }
@@ -162,14 +162,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }
@@ -197,8 +197,8 @@
       },
       "organizer": {
         "emailAddress": {
-          "name": "ahmed.assem",
-          "address": "ahmed.assem@vigilix.com"
+          "name": "alex.morgan",
+          "address": "alex.morgan@woodgrove.com"
         }
       },
       "attendees": [],
@@ -226,14 +226,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }
@@ -262,14 +262,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }
@@ -297,15 +297,15 @@
       },
       "organizer": {
         "emailAddress": {
-          "name": "ahmed.assem",
-          "address": "ahmed.assem@vigilix.com"
+          "name": "alex.morgan",
+          "address": "alex.morgan@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
             "name": "sara",
-            "address": "sara@vigilix.com"
+            "address": "sara@woodgrove.com"
           },
           "type": "required"
         }
@@ -334,14 +334,14 @@
       "organizer": {
         "emailAddress": {
           "name": "sara",
-          "address": "sara@vigilix.com"
+          "address": "sara@woodgrove.com"
         }
       },
       "attendees": [
         {
           "emailAddress": {
-            "name": "ahmed.assem",
-            "address": "ahmed.assem@vigilix.com"
+            "name": "alex.morgan",
+            "address": "alex.morgan@woodgrove.com"
           },
           "type": "required"
         }

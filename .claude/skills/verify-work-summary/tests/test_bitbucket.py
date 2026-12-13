@@ -34,19 +34,19 @@ def activity(name="activity.json"):
 
 
 def test_items_from_activity():
-    items = bb_pr_to_items(load("pr.json"), activity(), ME, "portal", "vigilix")
+    items = bb_pr_to_items(load("pr.json"), activity(), ME, "portal", "woodgrove")
     by_kind = sorted(i.kind for i in items)
     assert by_kind == ["pull_request", "review"]
     pr = next(i for i in items if i.kind == "pull_request")
-    assert pr.id == "bitbucket:vigilix:portal:pr:17"
+    assert pr.id == "bitbucket:woodgrove:portal:pr:17"
     assert pr.title == "Add audit log for PMNV-90"
     assert pr.refs == ["PMNV-90"]
     assert pr.link == "https://bitbucket.org/acme/portal/pull-requests/17"
-    assert pr.project == "portal" and pr.client == "vigilix" and pr.source == "bitbucket"
+    assert pr.project == "portal" and pr.client == "woodgrove" and pr.source == "bitbucket"
     assert pr.start == "2026-12-08T13:00:12.345678+00:00"
     assert pr.detail == "state: open"
     review = next(i for i in items if i.kind == "review")
-    assert review.id == "bitbucket:vigilix:portal:pr:17:approval"
+    assert review.id == "bitbucket:woodgrove:portal:pr:17:approval"
     assert review.title == "Approved PR #17: Add audit log for PMNV-90"
     assert review.detail == "approved"
     assert review.start == "2026-12-09T09:30:00.123456+00:00"
@@ -59,16 +59,16 @@ def test_items_from_activity():
 def test_pull_request_item_only_for_my_own_prs():
     pr = load("pr.json")
     pr["author"] = {"account_id": "557058:other-id"}
-    items = bb_pr_to_items(pr, activity(), ME, "portal", "vigilix")
+    items = bb_pr_to_items(pr, activity(), ME, "portal", "woodgrove")
     assert [i.kind for i in items] == ["review"]
 
 
 def test_my_comments_in_period_only():
     items = bb_pr_to_items(
-        load("pr.json"), activity("activity_comments.json"), ME, "portal", "vigilix", period=PERIOD
+        load("pr.json"), activity("activity_comments.json"), ME, "portal", "woodgrove", period=PERIOD
     )
     comments = [i for i in items if i.kind == "review"]
-    assert [i.id for i in comments] == ["bitbucket:vigilix:portal:pr:17:comment:302"]  # not deleted, not old
+    assert [i.id for i in comments] == ["bitbucket:woodgrove:portal:pr:17:comment:302"]  # not deleted, not old
     assert comments[0].detail.startswith("comment: src/audit.py: Because audits need retention")
     assert comments[0].refs == ["PMNV-90"]
     assert comments[0].link.endswith("#comment-302")
@@ -77,7 +77,7 @@ def test_my_comments_in_period_only():
 
 def test_period_filters_the_pull_request_itself():
     pr = dict(load("pr.json"), created_on="2026-11-01T10:00:00.000000+00:00")
-    items = bb_pr_to_items(pr, activity(), ME, "portal", "vigilix", period=PERIOD)
+    items = bb_pr_to_items(pr, activity(), ME, "portal", "woodgrove", period=PERIOD)
     assert [i.kind for i in items] == ["review"]
 
 
@@ -168,7 +168,7 @@ def test_comment_detail_keeps_the_text_intact():
         "id": 9, "created_on": "2026-12-09T11:00:00.000000+00:00", "deleted": False,
         "content": {"raw": "is this right: "}, "user": {"account_id": ME},
     }}]
-    (item,) = [i for i in bb_pr_to_items(load("pr.json"), activity, ME, "portal", "vigilix") if i.kind == "review"]
+    (item,) = [i for i in bb_pr_to_items(load("pr.json"), activity, ME, "portal", "woodgrove") if i.kind == "review"]
     assert item.detail == "comment: is this right:"  # whitespace collapsed; the colon is the author's
 
 
@@ -204,7 +204,7 @@ def test_missing_token_skips(tmp_path):
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
     # the fake keyring holds no bitbucket:acme entry
     assert keyring.get_password("work-summary", "bitbucket:acme") is None
-    iterator = bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx)
+    iterator = bitbucket.collect_bitbucket({}, "woodgrove", client_cfg([("portal", repo)]), PERIOD, ctx)
     with pytest.raises(TargetUnavailable) as err:
         next(iterator)
     assert err.value.target == "portal"
@@ -215,8 +215,8 @@ def write_config(repo):
     home = Path(__import__("os").environ["WORK_SUMMARY_HOME"])
     home.mkdir(parents=True, exist_ok=True)
     cfg = {
-        "version": 1, "me": {"name": "Ahmed"}, "settings": {}, "audiences": {}, "targets": {}, "rules": [],
-        "clients": {"vigilix": dict(
+        "version": 1, "me": {"name": "Alex"}, "settings": {}, "audiences": {}, "targets": {}, "rules": [],
+        "clients": {"woodgrove": dict(
             client_cfg([("portal", repo)]), domains=[], timezone="America/Toronto",
             work_week=["mon", "tue", "wed", "thu", "fri"], author_emails=[],
         )},
@@ -230,7 +230,7 @@ def test_missing_token_state_line(tmp_path, run_script):
     result = run_script("collect.py", "run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "bitbucket")
     assert result.returncode == 0, result.stderr
     assert (
-        "skipped bitbucket vigilix portal - no Bitbucket token for acme; run auth.py bitbucket set-token acme"
+        "skipped bitbucket woodgrove portal - no Bitbucket token for acme; run auth.py bitbucket set-token acme"
         in result.stdout.splitlines()
     )
 
@@ -242,7 +242,7 @@ def test_unavailable_keychain_is_a_skipped_state_not_a_crash(tmp_path, monkeypat
     result = run_script("collect.py", "run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "bitbucket")
     assert result.returncode == 0, result.stderr
     (line,) = [ln for ln in result.stdout.splitlines() if ln.startswith("skipped bitbucket")]
-    assert line.startswith("skipped bitbucket vigilix portal - the OS keychain is not available (")
+    assert line.startswith("skipped bitbucket woodgrove portal - the OS keychain is not available (")
     run_dir = Path(result.stdout.splitlines()[0][4:])
     states = json.loads((run_dir / "sources.json").read_text(encoding="utf-8"))
     assert [(s["source"], s["status"]) for s in states] == [("bitbucket", "skipped")]
@@ -253,7 +253,7 @@ def test_no_matching_origin_is_ok_with_no_items(tmp_path):
     other_ws = make_repo(tmp_path / "other", "git@bitbucket.org:elsewhere/portal.git")
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
     cfg = client_cfg([("gh", github_repo), ("other", other_ws)])
-    assert list(bitbucket.collect_bitbucket({}, "vigilix", cfg, PERIOD, ctx)) == [("", [])]
+    assert list(bitbucket.collect_bitbucket({}, "woodgrove", cfg, PERIOD, ctx)) == [("", [])]
 
 
 def test_reader_with_fake_session(tmp_path, monkeypatch):
@@ -268,11 +268,11 @@ def test_reader_with_fake_session(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bitbucket, "make_session", fake_make_session)
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
-    results = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx))
+    results = list(bitbucket.collect_bitbucket({}, "woodgrove", client_cfg([("portal", repo)]), PERIOD, ctx))
     assert made == [("me@acme.com", "tok")]
     assert [t for t, _ in results] == ["portal"]
     ids = sorted(i.id for i in results[0][1])
-    assert ids == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    assert ids == ["bitbucket:woodgrove:portal:pr:17", "bitbucket:woodgrove:portal:pr:17:approval"]
     pr_call = next(c for c in session.calls if c[0].endswith("/portal/pullrequests"))
     params = pr_call[1]
     assert params["q"] == "updated_on >= 2026-12-07T05:00:00.000000+00:00"
@@ -296,7 +296,7 @@ def test_ssh_alias_origin_is_read_as_bitbucket(tmp_path, monkeypatch):
     remotes.clear_origin_cache()
     assert remotes.resolve_remote("git@bb-work:acme/portal.git") == ("bitbucket.org", "acme", "portal")
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
-    results = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx))
+    results = list(bitbucket.collect_bitbucket({}, "woodgrove", client_cfg([("portal", repo)]), PERIOD, ctx))
     assert [t for t, _ in results] == ["portal"]
     assert len(results[0][1]) == 2
 
@@ -308,7 +308,7 @@ def test_two_config_repos_with_one_origin_are_read_once(tmp_path, monkeypatch):
     session = FakeSession()
     monkeypatch.setattr(bitbucket, "make_session", lambda email, token: session)
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
-    results = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", first), ("copy", twin)]), PERIOD, ctx))
+    results = list(bitbucket.collect_bitbucket({}, "woodgrove", client_cfg([("portal", first), ("copy", twin)]), PERIOD, ctx))
     assert [t for t, _ in results] == ["portal"]
     assert len(results[0][1]) == 2  # the items are not doubled
 
@@ -321,7 +321,7 @@ def test_rejected_token_is_a_target_problem(tmp_path, monkeypatch):
     keyring.set_password("work-summary", "bitbucket:acme", SECRET)
     monkeypatch.setattr(bitbucket, "make_session", lambda email, token: FakeSession(status=401))
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
-    iterator = bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx)
+    iterator = bitbucket.collect_bitbucket({}, "woodgrove", client_cfg([("portal", repo)]), PERIOD, ctx)
     with pytest.raises(TargetUnavailable) as err:
         next(iterator)
     assert "401" in err.value.reason and "token" in err.value.reason
@@ -330,7 +330,7 @@ def test_rejected_token_is_a_target_problem(tmp_path, monkeypatch):
 
 
 def read_with(session, **kw):
-    return bitbucket.read_repo("portal", "acme", "portal", "vigilix", session, ME, PERIOD, now=NOW, **kw)
+    return bitbucket.read_repo("portal", "acme", "portal", "woodgrove", session, ME, PERIOD, now=NOW, **kw)
 
 
 def ahead_rows(items):
@@ -341,14 +341,14 @@ def test_review_requested_pr_ahead():
     session = FakeSession(review=[load("pr_review_requested.json")])
     items = read_with(session)
     (item,) = ahead_rows(items).values()
-    assert item.id == "bitbucket:vigilix:portal:pr:21:review-requested"
+    assert item.id == "bitbucket:woodgrove:portal:pr:21:review-requested"
     assert item.kind == "pull_request" and item.source == "bitbucket"
     assert item.title == "Review requested: PR #21: Rework retention job PMNV-95"
     assert item.detail == "state: open; review requested"
     assert item.start == NOW.isoformat() and item.end is None
     assert item.flags == ["upcoming"]
     assert item.link == "https://bitbucket.org/acme/portal/pull-requests/21"
-    assert item.project == "portal" and item.client == "vigilix"
+    assert item.project == "portal" and item.client == "woodgrove"
     assert item.refs == ["PMNV-95"]
     item_from_dict(json.loads(json.dumps(item.__dict__)))
 
@@ -370,7 +370,7 @@ def test_review_row_without_participants_reads_the_pull_request_whole():
     whole = load("pr_review_requested.json")
     row = {k: v for k, v in whole.items() if k != "participants"}
     session = FakeSession(review=[row], full=[whole])
-    assert list(ahead_rows(read_with(session))) == ["bitbucket:vigilix:portal:pr:21:review-requested"]
+    assert list(ahead_rows(read_with(session))) == ["bitbucket:woodgrove:portal:pr:21:review-requested"]
     approved = json.loads(json.dumps(whole))
     approved["participants"][0].update(approved=True, state="approved")
     assert ahead_rows(read_with(FakeSession(review=[row], full=[approved]))) == {}
@@ -381,13 +381,13 @@ def test_open_authored_pr_ahead_keeps_a_period_item():
     session = FakeSession(authored=[authored, load("pr.json")])  # 17 is also in the period read
     items = read_with(session)
     by_id = {i.id: i for i in items}
-    ahead = by_id["bitbucket:vigilix:portal:pr:30"]
+    ahead = by_id["bitbucket:woodgrove:portal:pr:30"]
     assert ahead.flags == ["upcoming"] and ahead.start == NOW.isoformat()
     assert ahead.detail == "state: open" and ahead.title == "Add export endpoint PMNV-99"
     assert ahead.link == "https://bitbucket.org/acme/portal/pull-requests/30"
-    period = by_id["bitbucket:vigilix:portal:pr:17"]  # the period item wins: real start, no flag, one item
+    period = by_id["bitbucket:woodgrove:portal:pr:17"]  # the period item wins: real start, no flag, one item
     assert period.flags == [] and period.start == "2026-12-08T13:00:12.345678+00:00"
-    assert [i.id for i in items].count("bitbucket:vigilix:portal:pr:17") == 1
+    assert [i.id for i in items].count("bitbucket:woodgrove:portal:pr:17") == 1
 
 
 def test_ahead_queries_use_the_account_id():
@@ -404,7 +404,7 @@ def test_ahead_queries_use_the_account_id():
 
 def test_without_now_nothing_is_read_ahead():
     session = FakeSession(review=[load("pr_review_requested.json")])
-    items = bitbucket.read_repo("portal", "acme", "portal", "vigilix", session, ME, PERIOD)
+    items = bitbucket.read_repo("portal", "acme", "portal", "woodgrove", session, ME, PERIOD)
     assert ahead_rows(items) == {} and session.ahead_queries() == []
 
 
@@ -416,7 +416,7 @@ def test_without_now_nothing_is_read_ahead():
 def test_failed_ahead_listing_keeps_the_period_items(status, reason, capsys):
     session = FakeSession(ahead_status=status, review=[load("pr_review_requested.json")])
     items = read_with(session)
-    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    assert sorted(i.id for i in items) == ["bitbucket:woodgrove:portal:pr:17", "bitbucket:woodgrove:portal:pr:17:approval"]
     err = capsys.readouterr().err
     assert f"WARNING: bitbucket could not read the open pull requests in portal: {reason}" in err
 
@@ -440,7 +440,7 @@ def test_malformed_ahead_row_keeps_the_period_items(which, capsys):
     bad = {"title": "no id", "state": "OPEN"}
     session = FakeSession(**{which: [load("pr_review_requested.json"), bad]})
     items = read_with(session)  # does not raise
-    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    assert sorted(i.id for i in items) == ["bitbucket:woodgrove:portal:pr:17", "bitbucket:woodgrove:portal:pr:17:approval"]
     assert "WARNING: bitbucket could not read the open pull requests in portal" in capsys.readouterr().err
 
 
@@ -449,7 +449,7 @@ def test_malformed_ahead_row_keeps_the_period_items(which, capsys):
 def test_ahead_row_with_a_title_that_is_not_text_keeps_the_period_items(which, title, capsys):
     session = FakeSession(**{which: [dict(load("pr_review_requested.json"), title=title)]})
     items = read_with(session)  # does not raise
-    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    assert sorted(i.id for i in items) == ["bitbucket:woodgrove:portal:pr:17", "bitbucket:woodgrove:portal:pr:17:approval"]
     assert "WARNING: bitbucket could not read the open pull requests in portal: " in capsys.readouterr().err
 
 
@@ -472,7 +472,7 @@ def test_failed_by_id_fallback_keeps_the_period_items(capsys):
             return super().get(url, params, timeout)
 
     items = read_with(NoWhole(review=[row]))
-    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    assert sorted(i.id for i in items) == ["bitbucket:woodgrove:portal:pr:17", "bitbucket:woodgrove:portal:pr:17:approval"]
     err = capsys.readouterr().err
     assert "WARNING: bitbucket could not read the open pull requests in portal: PR #21: Bitbucket answered HTTP 500" in err
 
@@ -488,6 +488,6 @@ def test_collect_passes_the_run_time_to_the_ahead_read(tmp_path, monkeypatch):
     session = FakeSession(review=[load("pr_review_requested.json")])
     monkeypatch.setattr(bitbucket, "make_session", lambda email, token: session)
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
-    ((_, items),) = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx))
+    ((_, items),) = list(bitbucket.collect_bitbucket({}, "woodgrove", client_cfg([("portal", repo)]), PERIOD, ctx))
     (ahead,) = ahead_rows(items).values()
     assert ahead.id.endswith(":pr:21:review-requested") and ahead.start == NOW.isoformat()

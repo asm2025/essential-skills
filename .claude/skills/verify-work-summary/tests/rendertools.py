@@ -7,19 +7,19 @@ from ws import config as wsconfig
 from ws.items import Item, write_items
 from ws.sources import outlook_com
 
-ITEM = Item(id="git:vigilix:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
+ITEM = Item(id="git:woodgrove:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="woodgrove",
             source="git", title="Add login")
 
 
-def make_run(tmp_path, report, mode="client", name="vigilix", levels=None, timesheet=None, items=None, states=None):
+def make_run(tmp_path, report, mode="client", name="woodgrove", levels=None, timesheet=None, items=None, states=None):
     run = tmp_path / "run"
     run.mkdir()
     write_items(run / "report-items.jsonl", [ITEM] if items is None else items)
-    selection = {"mode": mode, "name": name, "levels": levels or {"vigilix": "full"}, "counts": {},
+    selection = {"mode": mode, "name": name, "levels": levels or {"woodgrove": "full"}, "counts": {},
                  "unassigned": 0, "dropped_other_clients": 0, "duplicate_ids": []}
     (run / "selection.json").write_text(json.dumps(selection), encoding="utf-8")
     if states is None:
-        states = [{"source": "git", "client": "vigilix", "target": "", "status": "ok", "count": 1, "reason": None}]
+        states = [{"source": "git", "client": "woodgrove", "target": "", "status": "ok", "count": 1, "reason": None}]
     (run / "sources.json").write_text(json.dumps(states), encoding="utf-8")
     if timesheet is not None:
         (run / "timesheet.json").write_text(json.dumps(timesheet), encoding="utf-8")
@@ -28,12 +28,12 @@ def make_run(tmp_path, report, mode="client", name="vigilix", levels=None, times
     return run, path
 
 
-def good_report(items=("git:vigilix:portal:3f2a9c1",), type="report", sections=None):
+def good_report(items=("git:woodgrove:portal:3f2a9c1",), type="report", sections=None):
     sections = {"highlights": [{"text": "Shipped login — إطلاق", "items": list(items), "tag": None, "link": None}]} \
         if sections is None else sections
     return {"version": 1, "type": type, "language": "English",
             "period": {"start": "2026-12-07", "end": "2026-12-11", "label": "Week of Dec 7, 2026"},
-            "clients": [{"client": "vigilix", "level": "full", "hours_total": 3.0, "sections": sections}]}
+            "clients": [{"client": "woodgrove", "level": "full", "hours_total": 3.0, "sections": sections}]}
 
 
 def classic_mailbox(name, address):
@@ -42,10 +42,10 @@ def classic_mailbox(name, address):
 
 def save_draft_config(audience_mailbox=None, two_clients=False):
     cfg = wsconfig.default_config()
-    cfg["clients"]["vigilix"] = {"mailboxes": [classic_mailbox("vigilix-mail", "ahmed@vigilix.com")]}
+    cfg["clients"]["woodgrove"] = {"mailboxes": [classic_mailbox("woodgrove-mail", "alex@woodgrove.com")]}
     if two_clients:
-        cfg["clients"]["flairstech"] = {"mailboxes": [classic_mailbox("flairstech-mail", "ahmed@flairstech.com")]}
-    cfg["audiences"]["team"] = {"clients": {"vigilix": "full", **({"flairstech": "full"} if two_clients else {})},
+        cfg["clients"]["fabrikam"] = {"mailboxes": [classic_mailbox("fabrikam-mail", "alex@fabrikam.com")]}
+    cfg["audiences"]["team"] = {"clients": {"woodgrove": "full", **({"fabrikam": "full"} if two_clients else {})},
                                 "draft_mailbox": audience_mailbox}
     wsconfig.save_config(cfg)
 
@@ -71,7 +71,7 @@ def run_draft(capsys, *args):
     return code, captured.out, captured.err
 
 
-def fake_outlook(monkeypatch, address="ahmed@vigilix.com"):
+def fake_outlook(monkeypatch, address="alex@woodgrove.com"):
     from fakeoutlook import FakeStore, account, use
 
     store = FakeStore()

@@ -7,7 +7,7 @@ from ws import targets
 from ws.cli import RuntimeFailure, UsageError
 from ws.items import Item
 
-CFG = {"me": {"name": "Ahmed"}}
+CFG = {"me": {"name": "Alex"}}
 
 WEEKLY_NOTES = {
     "sheet": "Weekly Notes", "header_row": 1, "row_per": "report", "section": None,
@@ -21,9 +21,9 @@ WEEKLY_NOTES = {
 }
 
 ITEMS = {i.id: i for i in [
-    Item(id="a", kind="commit", start="2026-12-09T10:00:00+00:00", end=None, client="vigilix", source="git",
+    Item(id="a", kind="commit", start="2026-12-09T10:00:00+00:00", end=None, client="woodgrove", source="git",
          title="t"),
-    Item(id="b", kind="email_sent", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
+    Item(id="b", kind="email_sent", start="2026-12-08T10:00:00+00:00", end=None, client="woodgrove",
          source="graph", title="t", sources=["graph", "outlook-desktop"]),
 ]}
 
@@ -40,8 +40,8 @@ def report(clients, type="report", start="2026-12-09", end="2026-12-11"):
     return {"version": 1, "type": type, "period": {"start": start, "end": end, "label": "W"}, "clients": clients}
 
 
-def vigilix_report():
-    return report([client("vigilix", {
+def woodgrove_report():
+    return report([client("woodgrove", {
         "highlights": [entry("win", ["a"])],
         "blockers_and_risks": [entry("risk x", tag="risk"), entry("blocker y", tag="blocker")],
         "requests": [entry("request z")],
@@ -50,13 +50,13 @@ def vigilix_report():
 
 
 def test_weekly_notes_row():
-    headers, rows = targets.target_rows(WEEKLY_NOTES, vigilix_report(), CFG, ITEMS)
+    headers, rows = targets.target_rows(WEEKLY_NOTES, woodgrove_report(), CFG, ITEMS)
     assert headers == list(WEEKLY_NOTES["columns"])
-    assert rows == [["Wk of Dec 7", "Ahmed", "- win", "- risk x", "- blocker y\n- request z"]]
+    assert rows == [["Wk of Dec 7", "Alex", "- win", "- risk x", "- blocker y\n- request z"]]
 
 
 def test_empty_sections_do_not_leave_stray_newlines():
-    rep = report([client("vigilix", {"requests": [entry("only request")]})])
+    rep = report([client("woodgrove", {"requests": [entry("only request")]})])
     _, rows = targets.target_rows(WEEKLY_NOTES, rep, CFG, ITEMS)
     assert rows[0][4] == "- only request" and rows[0][2] == ""
 
@@ -92,8 +92,8 @@ def test_english_names_from_fixed_tables():
 
 
 def test_template_fields_literals_and_braces():
-    fields = {"name": "x", "me.name": "Ahmed", "hours_total": 3.5, "client": "Vigilix"}
-    assert targets.format_template("{me.name}: {name} {{ok}} {hours_total:.2f}", fields) == "Ahmed: x {ok} 3.50"
+    fields = {"name": "x", "me.name": "Alex", "hours_total": 3.5, "client": "Woodgrove"}
+    assert targets.format_template("{me.name}: {name} {{ok}} {hours_total:.2f}", fields) == "Alex: x {ok} 3.50"
 
 
 def test_unknown_field_error():
@@ -104,7 +104,7 @@ def test_unknown_field_error():
         targets.target_rows(bad, report([]), CFG, ITEMS)
     risks_in_standup = {**WEEKLY_NOTES, "columns": {"X": "{risks}"}}
     with pytest.raises(UsageError, match="risks"):
-        targets.target_rows(risks_in_standup, report([client("vigilix")], type="standup"), CFG, ITEMS)
+        targets.target_rows(risks_in_standup, report([client("woodgrove")], type="standup"), CFG, ITEMS)
 
 
 def test_bad_format_spec_is_a_usage_error():
@@ -115,84 +115,84 @@ def test_bad_format_spec_is_a_usage_error():
 
 
 def test_row_per_report_merges_several_clients():
-    rep = report([client("vigilix", {"highlights": [entry("V win")]}, hours_total=2),
-                  client("flairstech", {"highlights": [entry("F win")]}, hours_total=1.5)])
+    rep = report([client("woodgrove", {"highlights": [entry("V win")]}, hours_total=2),
+                  client("fabrikam", {"highlights": [entry("F win")]}, hours_total=1.5)])
     target = {"row_per": "report", "columns": {"Clients": "{client}", "Wins": "{highlights}", "Hours": "{hours_total}",
                                                 "Period": "{period_start:%Y-%m-%d}..{period_end:%-d}"}}
     _, rows = targets.target_rows(target, rep, CFG, ITEMS)
-    assert rows == [["Vigilix, Flairstech", "- [Vigilix] V win\n- [Flairstech] F win", 3.5, "2026-12-09..11"]]
+    assert rows == [["Woodgrove, Fabrikam", "- [Woodgrove] V win\n- [Fabrikam] F win", 3.5, "2026-12-09..11"]]
 
 
 def test_row_per_client():
-    rep = report([client("vigilix", {"highlights": [entry("V win")]}, hours_total=2),
-                  client("flairstech", {"highlights": [entry("F win")]}, hours_total=1.5)])
+    rep = report([client("woodgrove", {"highlights": [entry("V win")]}, hours_total=2),
+                  client("fabrikam", {"highlights": [entry("F win")]}, hours_total=1.5)])
     target = {"row_per": "client", "columns": {"Client": "{client}", "Wins": "{highlights}", "Hours": "{hours_total}"}}
     headers, rows = targets.target_rows(target, rep, CFG, ITEMS)
     assert headers == ["Client", "Wins", "Hours"]
-    assert rows == [["Vigilix", "- V win", 2], ["Flairstech", "- F win", 1.5]]
+    assert rows == [["Woodgrove", "- V win", 2], ["Fabrikam", "- F win", 1.5]]
 
 
 def test_row_per_item_todos():
     target = {"row_per": "item", "section": "action_items",
               "columns": {"Task": "{text}", "Link": "{link}", "Client": "{client}", "Date": "{date}",
                           "Source": "{source}", "Tag": "{tag}", "Who": "{me.name}"}}
-    headers, rows = targets.target_rows(target, vigilix_report(), CFG, ITEMS)
+    headers, rows = targets.target_rows(target, woodgrove_report(), CFG, ITEMS)
     assert headers == list(target["columns"])
-    assert rows == [["Ship it", "https://x/1", "Vigilix", "2026-12-08", "git, graph, outlook-desktop", "", "Ahmed"],
-                    ["Test it", "", "Vigilix", "2026-12-08", "graph, outlook-desktop", "", "Ahmed"]]
+    assert rows == [["Ship it", "https://x/1", "Woodgrove", "2026-12-08", "git, graph, outlook-desktop", "", "Alex"],
+                    ["Test it", "", "Woodgrove", "2026-12-08", "graph, outlook-desktop", "", "Alex"]]
 
 
 def test_row_per_item_blockers_by_tag_and_unknown_section():
     target = {"row_per": "item", "section": "risks", "columns": {"T": "{text}", "Tag": "{tag}"}}
-    _, rows = targets.target_rows(target, vigilix_report(), CFG, ITEMS)
+    _, rows = targets.target_rows(target, woodgrove_report(), CFG, ITEMS)
     assert rows == [["risk x", "risk"]]
     bad = {"row_per": "item", "section": "bogus", "columns": {"T": "{text}"}}
     with pytest.raises(UsageError, match="bogus"):
-        targets.target_rows(bad, vigilix_report(), CFG, ITEMS)
+        targets.target_rows(bad, woodgrove_report(), CFG, ITEMS)
 
 
 def test_next_steps_field_names_the_replacement():
     target = {"row_per": "report", "section": None, "columns": {"Next": "{next_steps}"}}
     with pytest.raises(UsageError, match="next_steps was replaced by action_items and focus"):
-        targets.target_rows(target, vigilix_report(), CFG, ITEMS)
+        targets.target_rows(target, woodgrove_report(), CFG, ITEMS)
 
 
 def test_next_steps_section_names_the_replacement():
     target = {"row_per": "item", "section": "next_steps", "columns": {"T": "{text}"}}
     with pytest.raises(UsageError, match="next_steps was replaced by action_items and focus"):
-        targets.target_rows(target, vigilix_report(), CFG, ITEMS)
+        targets.target_rows(target, woodgrove_report(), CFG, ITEMS)
 
 
 def test_focus_and_action_items_fields():
-    rep = report([client("vigilix", {"action_items": [entry("Ship it")], "focus": [entry("Land the release")]}),
-                  client("flairstech", {"action_items": [entry("Call them")], "focus": [entry("Plan Q1")]})])
+    rep = report([client("woodgrove", {"action_items": [entry("Ship it")], "focus": [entry("Land the release")]}),
+                  client("fabrikam", {"action_items": [entry("Call them")], "focus": [entry("Plan Q1")]})])
     target = {"row_per": "client", "section": None,
               "columns": {"C": "{client}", "A": "{action_items}", "F": "{focus}"}}
     _, rows = targets.target_rows(target, rep, CFG, ITEMS)
-    assert rows == [["Vigilix", "- Ship it", "- Land the release"], ["Flairstech", "- Call them", "- Plan Q1"]]
+    assert rows == [["Woodgrove", "- Ship it", "- Land the release"], ["Fabrikam", "- Call them", "- Plan Q1"]]
 
 
 def test_row_per_item_skips_a_client_whose_level_excludes_the_section():
-    rep = report([client("vigilix", {"action_items": [entry("Ship it")]}),
-                  client("flairstech", {"highlights": [entry("F")]}, level="summary")])
+    rep = report([client("woodgrove", {"action_items": [entry("Ship it")]}),
+                  client("fabrikam", {"highlights": [entry("F")]}, level="summary")])
     rep["clients"][1]["sections"]["action_items"] = [entry("Should not show")]
     target = {"row_per": "item", "section": "action_items", "columns": {"T": "{text}", "C": "{client}"}}
     _, rows = targets.target_rows(target, rep, CFG, ITEMS)
-    assert rows == [["Ship it", "Vigilix"]]
+    assert rows == [["Ship it", "Woodgrove"]]
 
 
 TS_ROWS = [
-    {"date": "2026-12-07", "client": "vigilix", "project": "Portal", "task": "Login", "final_hours": 2.5,
+    {"date": "2026-12-07", "client": "woodgrove", "project": "Portal", "task": "Login", "final_hours": 2.5,
      "proposed_hours": 2, "basis": "meeting 45m"},
-    {"date": "2026-12-08", "client": "vigilix", "project": "Portal", "task": "Fix", "final_hours": 1.0,
+    {"date": "2026-12-08", "client": "woodgrove", "project": "Portal", "task": "Fix", "final_hours": 1.0,
      "proposed_hours": 1, "basis": "commits"},
-    {"date": "2026-12-08", "client": "flairstech", "project": "", "task": "Total", "final_hours": 3.0,
+    {"date": "2026-12-08", "client": "fabrikam", "project": "", "task": "Total", "final_hours": 3.0,
      "proposed_hours": 3, "basis": ""},
 ]
 
 
 def ts_report():
-    return report([client("vigilix"), client("flairstech", level="summary")], type="timesheet",
+    return report([client("woodgrove"), client("fabrikam", level="summary")], type="timesheet",
                   start="2026-12-07", end="2026-12-11")
 
 
@@ -201,17 +201,17 @@ def test_timesheet_item_rows():
               "columns": {"Date": "{date}", "Client": "{client}", "Project": "{project}", "Task": "{task}",
                           "Hours": "{hours}", "Basis": "{basis}", "Week": "{week_monday:%-m/%-d}"}}
     _, rows = targets.target_rows(target, ts_report(), CFG, ITEMS, timesheet_rows=TS_ROWS)
-    assert rows[0] == ["2026-12-07", "Vigilix", "Portal", "Login", 2.5, "meeting 45m", "12/7"]
+    assert rows[0] == ["2026-12-07", "Woodgrove", "Portal", "Login", 2.5, "meeting 45m", "12/7"]
     assert len(rows) == 3 and rows[2][3] == "Total" and rows[2][4] == 3.0
 
 
 def test_timesheet_report_and_client_rows_are_totals():
     target = {"row_per": "report", "columns": {"Clients": "{client}", "Hours": "{hours_total}"}}
     _, rows = targets.target_rows(target, ts_report(), CFG, ITEMS, timesheet_rows=TS_ROWS)
-    assert rows == [["Vigilix, Flairstech", 6.5]]
+    assert rows == [["Woodgrove, Fabrikam", 6.5]]
     per_client = {"row_per": "client", "columns": {"Client": "{client}", "Hours": "{hours_total}"}}
     _, rows = targets.target_rows(per_client, ts_report(), CFG, ITEMS, timesheet_rows=TS_ROWS)
-    assert rows == [["Vigilix", 3.5], ["Flairstech", 3.0]]
+    assert rows == [["Woodgrove", 3.5], ["Fabrikam", 3.0]]
 
 
 def test_timesheet_target_needs_rows():
@@ -222,10 +222,10 @@ def test_timesheet_target_needs_rows():
 
 def test_row_per_item_date_follows_the_client_zone():
     from zoneinfo import ZoneInfo
-    late = {"late": Item(id="late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="vigilix",
+    late = {"late": Item(id="late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="woodgrove",
                          source="git", title="t")}
-    rep = report([client("vigilix", {"action_items": [entry("Ship it", ["late"])]})])
+    rep = report([client("woodgrove", {"action_items": [entry("Ship it", ["late"])]})])
     target = {"row_per": "item", "section": "action_items", "columns": {"D": "{date}"}}
     assert targets.target_rows(target, rep, CFG, late)[1] == [["2026-12-08"]]
-    zones = {"vigilix": ZoneInfo("Africa/Cairo")}
+    zones = {"woodgrove": ZoneInfo("Africa/Cairo")}
     assert targets.target_rows(target, rep, CFG, late, zones=zones)[1] == [["2026-12-09"]]

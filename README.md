@@ -38,8 +38,8 @@ Agent skills. Each folder under `skills/` is self-contained: a `SKILL.md` the ag
 - **Review as an email, then a draft in Outlook.** The `.html` output is the report as an email body, with inline styles, for you to review in a browser. When you approve it, the skill saves it as a draft in classic Outlook on Windows, from the account you set for that audience (or the one you pick when it is not clear), with your signature below the report and the recipients you give. It is only saved and opened on screen: nothing is ever sent.
 
 ```
-/work-summary report last week for flairstech-manager
-/work-summary timesheet last week for vigilix to D:\out\ts.xlsx
+/work-summary report last week for fabrikam-manager
+/work-summary timesheet last week for woodgrove to D:\out\ts.xlsx
 /work-summary standup
 /work-summary configure
 ```

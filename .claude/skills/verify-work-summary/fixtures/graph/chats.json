@@ -10,13 +10,13 @@
       "members": [
         {
           "userId": "u-me",
-          "displayName": "Ahmed Assem",
-          "email": "ahmed.assem@vigilix.com"
+          "displayName": "Alex Morgan",
+          "email": "alex.morgan@woodgrove.com"
         },
         {
           "userId": "u-sara",
           "displayName": "Sara Lee",
-          "email": "Sara@Vigilix.com"
+          "email": "Sara@Woodgrove.com"
         }
       ]
     },
@@ -30,13 +30,13 @@
       "members": [
         {
           "userId": "u-me",
-          "displayName": "Ahmed Assem",
-          "email": "ahmed.assem@vigilix.com"
+          "displayName": "Alex Morgan",
+          "email": "alex.morgan@woodgrove.com"
         },
         {
           "userId": "u-sara",
           "displayName": "Sara Lee",
-          "email": "sara@vigilix.com"
+          "email": "sara@woodgrove.com"
         }
       ]
     }

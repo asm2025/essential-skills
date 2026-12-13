@@ -3,8 +3,8 @@
 config.py - manage the work-summary config (clients, repos, mailboxes, audiences, targets, rules).
 
     config.py init | show | path | check
-    config.py me set --set name=Ahmed
-    config.py settings set --set hours.email_minutes=10 [--set default_client=vigilix]
+    config.py me set --set name=Alex
+    config.py settings set --set hours.email_minutes=10 [--set default_client=woodgrove]
     config.py <entity> add KEY [--client C] [--set field=value ...] [--before RULE]
     config.py <entity> list [--client C]
     config.py <entity> show KEY [--client C]
