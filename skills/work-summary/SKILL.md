@@ -22,7 +22,7 @@ References, loaded only when a step points at them:
 Before the first run of a session, check the packages:
 
 ```bash
-python -c "import openpyxl, msal, msal_extensions, keyring, docx, tzlocal"
+python -c "import openpyxl, msal, msal_extensions, keyring, docx, tzlocal, markdown_it, mdit_py_plugins, linkify_it"
 ```
 
 On Windows also run `python -c "import win32com.client, tzdata"`. If an import fails, tell the owner which package is missing and ask before installing it, with the same interpreter that runs the scripts:
@@ -41,6 +41,7 @@ If pip refuses with `externally-managed-environment`, ask whether to install wit
 | `keyring` | Bitbucket API tokens in the OS keychain |
 | `python-docx` | `.docx` transcript files |
 | `tzlocal` | The machine's IANA time zone |
+| `markdown-it-py`, `mdit-py-plugins`, `linkify-it-py` | Email HTML (`.html` output and Outlook drafts) |
 | `tzdata` (Windows) | IANA zone names on Windows |
 | `pywin32` (Windows) | Classic Outlook over COM |
 | `git` | Required: reads commits |

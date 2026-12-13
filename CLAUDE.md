@@ -37,7 +37,7 @@ Pipeline: Playwright MCP screenshots, then `annotate.py` draws markers on them, 
 
 ## md2clip skill
 
-One script, `scripts/md2clip.py`: Markdown (file, stdin, or `--clip`) to inline-styled HTML on the clipboard, or to a file with `-o`. Design: `docs/specs/2. Md2clip.md`.
+`scripts/md2clip.py` (Markdown from a file, stdin, or `--clip` to inline-styled HTML on the clipboard, or to a file with `-o`) and `scripts/mdhtml.py`, the conversion code (styling, rendering, image handling). work-summary carries a byte-identical copy of `mdhtml.py` at `skills/work-summary/scripts/ws/mdhtml.py`: edit the md2clip copy, then copy it over the work-summary one (the md2clip `doctor` and work-summary's `test_mdhtml.py` both check the two match). Design: `docs/specs/2. Md2clip.md`.
 
 - The clipboard goes through `ctypes` on Windows (CF_HTML plus the Markdown as text), `osascript`/`pbpaste` on macOS, and `wl-copy`/`xclip` on Linux. Keep it free of compiled dependencies (no `pywin32`).
 - Flags, exit codes, and image rules are documented in `skills/md2clip/SKILL.md`; keep the two in sync.

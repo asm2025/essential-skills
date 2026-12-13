@@ -3,6 +3,9 @@ msal
 msal-extensions
 keyring
 python-docx
+markdown-it-py
+mdit-py-plugins
+linkify-it-py
 tzlocal
 tzdata; sys_platform == "win32"
 pywin32; sys_platform == "win32"

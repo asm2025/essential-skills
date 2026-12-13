@@ -28,6 +28,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 SKILL = REPO / "skills" / "md2clip"
 SCRIPT = SKILL / "scripts" / "md2clip.py"
+MDHTML = SKILL / "scripts" / "mdhtml.py"
+MDHTML_COPY = REPO / "skills" / "work-summary" / "scripts" / "ws" / "mdhtml.py"
 FIXTURES = HERE.parent / "fixtures"
 EXTRA_DEPS = ["Pillow"]  # fixture images only; the skill itself never needs Pillow
 
@@ -85,6 +87,8 @@ def cmd_doctor(a):
     check(run.is_dir() and (run / "evidence").is_dir(), f"run dir {posix(run)}")
     check(REPO not in run.parents, "run dir is outside the repo")
     check(SCRIPT.is_file(), f"script {posix(SCRIPT)}")
+    same = MDHTML.is_file() and MDHTML_COPY.is_file() and MDHTML.read_bytes() == MDHTML_COPY.read_bytes()
+    check(same, "shared mdhtml.py" if same else "shared mdhtml.py copies differ")
     try:
         head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
                               capture_output=True, text=True).stdout.strip()
