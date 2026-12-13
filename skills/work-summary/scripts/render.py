@@ -4,8 +4,9 @@ render.py - turn a report file into the chat answer or a file.
 
     render.py chat --run DIR --report FILE
     render.py file --run DIR --report FILE --out OUT [--append | --overwrite] [--target NAME]
+    render.py draft --run DIR --report FILE --html FILE [--mailbox NAME] [--to ADDRS] [--cc ADDRS] [--subject TEXT]
 
-The report file is the JSON the agent writes. Both commands read
+The report file is the JSON the agent writes. Every command reads
 selection.json, report-items.jsonl, and sources.json from DIR (a timesheet report also reads
 timesheet.json) and validate the report first: a report that cites an item id outside
 report-items.jsonl, names a client outside the selection, or carries a section beyond its client's
@@ -38,7 +39,20 @@ WARNING goes to stderr when it holds charts, images, pivot tables, or tables tha
 file open in Excel or read-only is an error (exit 1) that leaves it untouched. --target NAME gives the
 saved layout from the config (`config.py target ...`) instead of the flat rows; for an `.xlsx` it uses the
 target's `sheet` and `header_row` (a `.csv` target needs header_row 1).
-Exit: 0 success, 1 runtime error (including an invalid report), 2 usage error.
+draft saves the report as a draft email in classic Outlook (Windows) and prints
+`OK: saved a draft in <address> Drafts: <subject>`. It never sends: the draft stays open for the owner to
+review and send. --html is the `.html` the owner reviewed (`file --out ... .html`); the draft is made only
+when it still matches the report file (line endings, a leading BOM, and whitespace at the end of the file
+may differ, as an editor leaves them), else it exits 1 with `the report changed since <html> was written;
+render the .html again and review it`. The draft goes in the Drafts folder of one Outlook account, chosen
+in this order: --mailbox (a mailbox name from the config, any client), the audience's `draft_mailbox`, the
+one classic Outlook mailbox address of the single client the report covers, else exit 2 with the
+candidates listed. A combined report gets no draft (exit 2). --to and --cc take addresses separated by
+commas or semicolons; --subject replaces `<Weekly report | Monthly report | Report | Standup | Timesheet>:
+<clients> \u2014 <period label>`. Outlook puts its signature for that account below the report. It needs the
+packages `.html` needs.
+Exit: 0 success, 1 runtime error (including an invalid report, a changed report, and an Outlook that is
+missing or refuses), 2 usage error.
 """
 
 import importlib
@@ -53,6 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
+from ws.draft import save_draft  # noqa: E402
 from ws.fsutil import replace_via_temp  # noqa: E402
 from ws.items import read_items  # noqa: E402
 from ws.output import is_bare_type, output_format, resolve_output  # noqa: E402
@@ -84,6 +99,14 @@ def build_parser() -> ArgParser:
     mode.add_argument("--append", action="store_true", help="add to the existing file at --out")
     mode.add_argument("--overwrite", action="store_true", help="replace the file at --out")
     file.add_argument("--target", help="a saved layout from the config")
+    draft = sub.add_parser("draft", help="save the report as a draft email in classic Outlook")
+    draft.add_argument("--run", required=True, help="the run folder")
+    draft.add_argument("--report", required=True, help="the report file")
+    draft.add_argument("--html", required=True, help="the .html file the owner reviewed (render.py file --out)")
+    draft.add_argument("--mailbox", help="the mailbox (config name) to create the draft in")
+    draft.add_argument("--to", help="recipients, separated by commas or semicolons")
+    draft.add_argument("--cc", help="cc recipients, separated by commas or semicolons")
+    draft.add_argument("--subject", help="the subject (default: kind, clients, and period)")
     return ap
 
 
@@ -334,9 +357,43 @@ def cmd_file(a) -> int:
     return 0
 
 
+def normalized_html(text: str) -> str:
+    """What an editor may change without changing the email: line endings and whitespace at the end."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip()
+
+
+def read_reviewed_html(path: Path) -> str:
+    """The text of the reviewed `.html`, without a leading UTF-8 BOM."""
+    try:
+        return path.read_bytes().decode("utf-8-sig")
+    except OSError as exc:
+        raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
+    except UnicodeDecodeError:
+        raise RuntimeFailure(f"{path} is not UTF-8; render the .html again and review it") from None
+
+
+def cmd_draft(a) -> int:
+    email = load_email()
+    to, cc = email.parse_addresses(a.to), email.parse_addresses(a.cc)
+    loaded = load_and_validate(a)
+    html = Path(a.html)
+    reviewed = normalized_html(read_reviewed_html(html))
+    if reviewed != normalized_html(email.email_document(loaded.email_markdown)):
+        raise RuntimeFailure(f"the report changed since {html} was written; render the .html again and review it")
+    cfg = wsconfig.load_valid_config()
+    sender = email.choose_sender(cfg, loaded.report, loaded.selection, a.mailbox)
+    subject = a.subject or email.default_subject(loaded.report)
+    save_draft(sender.address, subject, to, cc, email.email_fragment(loaded.email_markdown))
+    print(f"OK: saved a draft in {sender.address} Drafts: {subject}")
+    return 0
+
+
+COMMANDS = {"chat": cmd_chat, "file": cmd_file, "draft": cmd_draft}
+
+
 def main(argv) -> int:
     a = build_parser().parse_args(argv)
-    return cmd_chat(a) if a.command == "chat" else cmd_file(a)
+    return COMMANDS[a.command](a)
 
 
 if __name__ == "__main__":

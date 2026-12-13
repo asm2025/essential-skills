@@ -1,11 +1,13 @@
 import json
 import re
 import sys
+from pathlib import Path
 
 import pytest
 
 from ws import config as wsconfig
 from ws.items import Item, write_items
+from ws.sources import outlook_com
 
 ITEM = Item(id="git:vigilix:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
             source="git", title="Add login")
@@ -491,3 +493,240 @@ def test_file_html_for_a_timesheet_report(tmp_path, run_script):
     text = written.read_bytes().decode("utf-8")
     assert text.startswith("<!DOCTYPE html>") and "Sources:" not in text
     assert "Portal" in text and "2.5" in text
+
+
+# --------------------------------------------------------------------------- draft
+
+SUBJECT = "Weekly report: Vigilix — Week of Dec 7, 2026"
+
+
+def classic_mailbox(name, address):
+    return {"name": name, "address": address, "backend": "outlook-desktop"}
+
+
+def save_draft_config(audience_mailbox=None, two_clients=False):
+    cfg = wsconfig.default_config()
+    cfg["clients"]["vigilix"] = {"mailboxes": [classic_mailbox("vigilix-mail", "ahmed@vigilix.com")]}
+    if two_clients:
+        cfg["clients"]["flairstech"] = {"mailboxes": [classic_mailbox("flairstech-mail", "ahmed@flairstech.com")]}
+    cfg["audiences"]["team"] = {"clients": {"vigilix": "full", **({"flairstech": "full"} if two_clients else {})},
+                                "draft_mailbox": audience_mailbox}
+    wsconfig.save_config(cfg)
+
+
+def rendered_html(run_script, run, report_path, tmp_path) -> Path:
+    out = tmp_path / "html-out"
+    result = run_script("render.py", "file", "--run", run, "--report", report_path, "--out", out / "r.html")
+    assert result.returncode == 0, result.stderr
+    (written,) = out.iterdir()
+    return written
+
+
+def draft_args(run, report_path, html, *extra):
+    return ["draft", "--run", str(run), "--report", str(report_path), "--html", str(html), *extra]
+
+
+def run_draft(capsys, *args):
+    import render
+    from ws.cli import run_main
+
+    code = run_main(render.main, list(args))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def fake_outlook(monkeypatch, address="ahmed@vigilix.com"):
+    from fakeoutlook import FakeStore, account, use
+
+    store = FakeStore()
+    use(monkeypatch, account(address, store))
+    return store
+
+
+def no_com_call(monkeypatch):
+    def refuse():
+        raise AssertionError("Outlook must not be opened")
+
+    monkeypatch.setattr(outlook_com, "_open_namespace", refuse)
+
+
+def report_fragment(run, report_path):
+    import render
+    from ws.email import email_fragment
+
+    loaded = render.load_and_validate(render.build_parser().parse_args(
+        ["chat", "--run", str(run), "--report", str(report_path)]))
+    return email_fragment(loaded.email_markdown)
+
+
+def test_draft_matches_the_reviewed_html(tmp_path, run_script, monkeypatch, capsys):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    html = rendered_html(run_script, run, path, tmp_path)
+    store = fake_outlook(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html, "--to", "m@v.com"))
+    assert code == 0, err
+    assert out == f"OK: saved a draft in ahmed@vigilix.com Drafts: {SUBJECT}\n"
+    mail = store.items.mail
+    assert store.items.added == [0]
+    assert (mail.Subject, mail.To, mail.CC) == (SUBJECT, "m@v.com", "")
+    assert report_fragment(run, path) in mail.HTMLBody
+    assert "Shipped login" in mail.HTMLBody and "Sources:" not in mail.HTMLBody
+
+
+def test_draft_uses_subject_cc_and_mailbox_options(tmp_path, run_script, monkeypatch, capsys):
+    save_draft_config(two_clients=True)
+    run, path = make_run(tmp_path, good_report())
+    html = rendered_html(run_script, run, path, tmp_path)
+    store = fake_outlook(monkeypatch, "ahmed@flairstech.com")
+    code, out, err = run_draft(capsys, *draft_args(run, path, html, "--mailbox", "flairstech-mail",
+                                                   "--to", "a@x.com; B@x.com", "--cc", "c@x.com", "--subject", "Hi"))
+    assert code == 0, err
+    assert out == "OK: saved a draft in ahmed@flairstech.com Drafts: Hi\n"
+    mail = store.items.mail
+    assert (mail.Subject, mail.To, mail.CC) == ("Hi", "a@x.com; b@x.com", "c@x.com")
+
+
+def resaved(text: str, how: str) -> bytes:
+    variants = {
+        "crlf": text.replace("\n", "\r\n"),
+        "bom": "﻿" + text,
+        "extra-newline": text + "\n",
+        "no-final-newline": text.rstrip(),
+    }
+    return variants[how].encode("utf-8")
+
+
+@pytest.mark.parametrize("how", ["crlf", "bom", "extra-newline", "no-final-newline"])
+def test_draft_accepts_an_editor_resave(tmp_path, run_script, monkeypatch, capsys, how):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    html = rendered_html(run_script, run, path, tmp_path)
+    original = html.read_bytes().decode("utf-8")
+    assert original.endswith("\n") and resaved(original, how) != original.encode("utf-8")
+    html.write_bytes(resaved(original, how))
+    store = fake_outlook(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html, "--to", "m@v.com"))
+    assert code == 0, err
+    assert out.startswith("OK: saved a draft in ahmed@vigilix.com Drafts:")
+    assert store.items.added == [0]
+
+
+def changed_message(html) -> str:
+    return f"the report changed since {html} was written; render the .html again and review it"
+
+
+def test_draft_refuses_an_edited_html(tmp_path, run_script, monkeypatch, capsys):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    html = rendered_html(run_script, run, path, tmp_path)
+    original = html.read_bytes().decode("utf-8")
+    assert "Shipped login" in original
+    html.write_bytes(original.replace("Shipped login", "Shipped Login", 1).encode("utf-8"))
+    store = fake_outlook(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html, "--to", "m@v.com"))
+    assert code == 1 and out == ""
+    assert err.strip() == f"ERROR: {changed_message(html)}"
+    assert store.items.added == []
+
+
+def test_draft_refuses_a_changed_report(tmp_path, run_script, monkeypatch, capsys):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    html = rendered_html(run_script, run, path, tmp_path)
+    changed = good_report()
+    changed["clients"][0]["sections"]["highlights"][0]["text"] = "Shipped something else"
+    path.write_text(json.dumps(changed, ensure_ascii=False), encoding="utf-8")
+    store = fake_outlook(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html, "--to", "m@v.com"))
+    assert code == 1 and out == ""
+    assert err.strip() == f"ERROR: {changed_message(html)}"
+    assert store.items.added == []
+
+
+def test_draft_refuses_an_unreadable_html(tmp_path, monkeypatch, capsys):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    no_com_call(monkeypatch)
+    missing = tmp_path / "missing.html"
+    code, _, err = run_draft(capsys, *draft_args(run, path, missing))
+    assert code == 1 and err.startswith(f"ERROR: cannot read {missing}")
+    not_utf8 = tmp_path / "latin.html"
+    not_utf8.write_bytes(b"\xff\xfe\x00bad")
+    code, _, err = run_draft(capsys, *draft_args(run, path, not_utf8))
+    assert code == 1 and "not UTF-8" in err and "\n" not in err.strip()
+
+
+def test_draft_validates_the_report(tmp_path, monkeypatch, capsys):
+    save_draft_config()
+    other = Item(id="git:flairstech:app:aaaaaaa", kind="commit", start="2026-12-08T10:00:00+00:00", end=None,
+                 client="flairstech", source="git", title="Other client work")
+    run, path = make_run(tmp_path, good_report(items=("git:flairstech:app:aaaaaaa",)), items=[ITEM, other])
+    no_com_call(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, tmp_path / "r.html"))
+    assert code == 1 and out == ""
+    assert "the report is invalid" in err
+
+
+def test_draft_refuses_combined(tmp_path, run_script, monkeypatch, capsys):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report(), mode="combined", name=None)
+    html = rendered_html(run_script, run, path, tmp_path)
+    no_com_call(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html, "--mailbox", "vigilix-mail"))
+    assert code == 2 and out == ""
+    assert "a combined report is the owner's alone" in err
+
+
+def test_draft_lists_candidates(tmp_path, run_script, monkeypatch, capsys):
+    save_draft_config(two_clients=True)
+    second = Item(id="git:flairstech:app:aaaaaaa", kind="commit", start="2026-12-08T11:00:00+00:00", end=None,
+                  client="flairstech", source="git", title="Other client work")
+    report = good_report()
+    report["clients"].append({"client": "flairstech", "level": "full", "hours_total": None, "sections": {
+        "highlights": [{"text": "Fixed app", "items": [second.id], "tag": None, "link": None}]}})
+    run, path = make_run(tmp_path, report, mode="audience", name="team",
+                         levels={"vigilix": "full", "flairstech": "full"}, items=[ITEM, second])
+    html = rendered_html(run_script, run, path, tmp_path)
+    no_com_call(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html))
+    assert code == 2 and out == ""
+    assert "choose the mailbox for this draft with --mailbox:" in err
+    assert "vigilix-mail  ahmed@vigilix.com  (vigilix)" in err
+    assert "flairstech-mail  ahmed@flairstech.com  (flairstech)" in err
+
+
+def test_draft_bad_address(tmp_path, monkeypatch, capsys):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    no_com_call(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, tmp_path / "r.html", "--to", "nope"))
+    assert code == 2 and out == ""
+    assert "'nope' is not an email address" in err
+    code, _, err = run_draft(capsys, *draft_args(run, path, tmp_path / "r.html", "--to", "a@x.com", "--cc", "bad"))
+    assert code == 2 and "'bad' is not an email address" in err
+
+
+def test_draft_names_a_missing_package(tmp_path, monkeypatch, capsys):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    no_com_call(monkeypatch)
+    monkeypatch.setitem(sys.modules, "markdown_it", None)
+    monkeypatch.delitem(sys.modules, "ws.email", raising=False)
+    monkeypatch.delitem(sys.modules, "ws.mdhtml", raising=False)
+    code, out, err = run_draft(capsys, *draft_args(run, path, tmp_path / "r.html"))
+    assert code == 1 and "markdown-it-py is not installed" in err
+
+
+def test_other_clients_items_never_reach_the_body(tmp_path, run_script, monkeypatch, capsys):
+    save_draft_config()
+    secret = Item(id="git:flairstech:app:aaaaaaa", kind="commit", start="2026-12-08T11:00:00+00:00", end=None,
+                  client="flairstech", source="git", title="Confidential flairstech roadmap")
+    run, path = make_run(tmp_path, good_report(), mode="audience", name="team", items=[ITEM, secret])
+    html = rendered_html(run_script, run, path, tmp_path)
+    store = fake_outlook(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html))
+    assert code == 0, err
+    body = store.items.mail.HTMLBody
+    assert "Shipped login" in body
+    assert "Confidential" not in body and "flairstech" not in body.lower()
