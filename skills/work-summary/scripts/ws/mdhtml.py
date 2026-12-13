@@ -67,7 +67,10 @@ def _merge_style(attrs: str, style: str) -> str:
     attrs = attrs or ""
     for m in _ATTR.finditer(attrs):
         if m.group(1).lower() == "style":
-            existing = (m.group(2) or "").strip("\"'").strip()
+            existing = m.group(2) or ""
+            if existing[:1] in ("\"", "'") and existing[-1:] == existing[:1] and len(existing) >= 2:
+                existing = existing[1:-1]  # only the one outer pair of quotes, not a quoted font name's
+            existing = existing.strip()
             existing = existing.replace('"', "'")  # it moves into a double-quoted value
             if existing and not existing.endswith(";"):
                 existing += ";"

@@ -177,3 +177,14 @@ def test_trusted_mode_links_are_unchanged(tmp_path):
         image_mode="embed", img_width=720)
     assert 'href="C:/x.png"' in fragment and 'href="a/b"' in fragment
     assert 'href="file:///C:/x.png"' in fragment
+
+
+@pytest.mark.parametrize("raw", ['<p style="font-family: \'Arial\'">x</p>\n',
+                                 "<p style='font-family: \"Arial\"'>x</p>\n"])
+def test_a_merged_style_keeps_quotes_inside_its_value(tmp_path, raw):
+    from ws.mdhtml import markdown_to_fragment
+
+    fragment, _ = markdown_to_fragment(
+        raw, breaks=False, base_dir=tmp_path, image_mode="embed", img_width=720)
+    ((_, attrs),) = [t for t in parsed_tags(fragment) if t[0] == "p"]
+    assert attrs["style"].endswith("font-family: 'Arial';")
