@@ -121,7 +121,7 @@ Show the numbered table the script prints (proposed hours, basis, and the `new` 
 python <skill-dir>/scripts/timesheet.py confirm --run <run>
 ```
 
-This replaces each selected client's period in the ledger with the confirmed rows and writes `timesheet.json` without the rows set to 0. Nothing is final, and no file is produced, before it. `estimate` and `adjust` delete an earlier `timesheet.json`, so confirm again before rendering.
+This replaces each selected client's period in the ledger with the confirmed rows and writes `timesheet.json` without the rows set to 0. Nothing is final, and no file is produced, before it. `estimate` and `adjust` delete an earlier `timesheet.json`, so confirm again before rendering. `confirm` needs the `selection.json` that `assign.py` wrote and exits 1 without it, or when a client with rows has no valid period in `run.json`.
 Show the owner any `removed <n> ledger rows` line it prints: a source skipped in this run (Outlook closed, an expired sign-in) drops its rows, so when the count is unexpected, run `collect.py` and `assign.py` again before confirming.
 
 For an `hours` client in a report or standup, and for a report that compares hours with last week, take the totals from `timesheet.py estimate` (the rows of that client) or `timesheet.py ledger show --client <c> --month YYYY-MM` (confirmed hours), and put the number in the client's `hours_total` in the report file. `timesheet.py ledger list` shows which months hold confirmed hours.
