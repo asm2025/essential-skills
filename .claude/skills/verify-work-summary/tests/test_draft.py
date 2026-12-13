@@ -57,13 +57,13 @@ def test_outlook_unavailable(monkeypatch):
     def unavailable():
         raise SourceUnavailable("not Windows")
 
-    monkeypatch.setattr(outlook_com, "_open_namespace", unavailable)
+    monkeypatch.setattr(outlook_com, "open_namespace", unavailable)
     with pytest.raises(RuntimeFailure, match="drafts need classic Outlook on Windows: not Windows"):
         draft.save_draft("ahmed@x.com", "S", [], [], "<div>R</div>")
 
 
 def test_com_error_is_one_line(monkeypatch):
-    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    monkeypatch.setattr(outlook_com, "com_errors", lambda: (FakeComError,))
     save_fails = FakeStore(FakeMail(save_error=FakeComError("refused")))
     use(monkeypatch, account("a@x.com", save_fails))
     with pytest.raises(RuntimeFailure) as info:
@@ -81,8 +81,8 @@ def test_com_error_while_listing_accounts_is_one_line(monkeypatch):
         def __iter__(self):
             raise FakeComError("accounts unavailable")
 
-    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
-    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: FakeNamespace(Broken()))
+    monkeypatch.setattr(outlook_com, "com_errors", lambda: (FakeComError,))
+    monkeypatch.setattr(outlook_com, "open_namespace", lambda: FakeNamespace(Broken()))
     with pytest.raises(RuntimeFailure, match="^Outlook error: accounts unavailable$"):
         draft.save_draft("a@x.com", "S", [], [], "<div>R</div>")
 

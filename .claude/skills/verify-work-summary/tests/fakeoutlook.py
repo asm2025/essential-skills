@@ -76,4 +76,4 @@ def account(address, store):
 
 
 def use(monkeypatch, *accounts):
-    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: FakeNamespace(list(accounts)))
+    monkeypatch.setattr(outlook_com, "open_namespace", lambda: FakeNamespace(list(accounts)))

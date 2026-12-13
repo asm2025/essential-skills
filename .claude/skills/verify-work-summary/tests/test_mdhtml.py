@@ -1,6 +1,5 @@
 """The Markdown-to-HTML module shared with md2clip (the canonical copy lives under skills/md2clip)."""
 from html.parser import HTMLParser
-from pathlib import Path
 
 import pytest
 
@@ -37,7 +36,7 @@ def test_untrusted_mode_escapes_html_and_images(tmp_path):
 
     fragment, warnings = markdown_to_fragment(
         HOSTILE, breaks=False, base_dir=tmp_path, image_mode="embed", img_width=720,
-        raw_html=False, images=False)
+        raw_html=False, images=False, web_links_only=True)
     assert "&lt;script&gt;" in fragment
     assert "&lt;img" in fragment
     assert "<script" not in fragment
@@ -78,6 +77,13 @@ def test_each_untrusted_flag_works_alone(tmp_path):
     assert "<img" not in no_images
     assert "<img" in render("![x](https://t.example/p.gif)\n")
 
+    # images=False alone leaves the link rule alone; web_links_only alone limits it.
+    links = "[a](a/b) [b](https://x.example/b)\n"
+    assert 'href="a/b"' in render(links, images=False)
+    web_only = render(links, web_links_only=True)
+    assert 'href="a/b"' not in web_only and 'href="https://x.example/b"' in web_only
+    assert "<img" in render("![x](https://t.example/p.gif)\n", web_links_only=True)
+
 
 def test_untrusted_mode_links_are_not_hrefs(tmp_path):
     from ws.mdhtml import markdown_to_fragment
@@ -85,7 +91,7 @@ def test_untrusted_mode_links_are_not_hrefs(tmp_path):
     md = "[a](file:///C:/secret.png) [b](javascript:alert(1))\n"
     fragment, _ = markdown_to_fragment(
         md, breaks=False, base_dir=tmp_path, image_mode="embed", img_width=720,
-        raw_html=False, images=False)
+        raw_html=False, images=False, web_links_only=True)
     assert "href" not in fragment
     assert "file:///C:/secret.png" in fragment  # shown as text only
 
@@ -113,7 +119,7 @@ def parsed_tags(fragment):
     return parser.tags
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"raw_html": False, "images": False}])
+@pytest.mark.parametrize("kwargs", [{}, {"raw_html": False, "images": False, "web_links_only": True}])
 def test_a_link_title_cannot_inject_attributes(tmp_path, kwargs):
     from ws.mdhtml import markdown_to_fragment
 
@@ -155,7 +161,7 @@ def test_untrusted_mode_links_only_http_https_and_mailto(tmp_path, url, linked):
 
     fragment, _ = markdown_to_fragment(
         f"[x]({url})\n", breaks=False, base_dir=tmp_path, image_mode="embed", img_width=720,
-        raw_html=False, images=False)
+        raw_html=False, images=False, web_links_only=True)
     assert ("href=" in fragment) is linked, fragment
 
 
@@ -164,7 +170,7 @@ def test_untrusted_mode_still_autolinks_web_addresses(tmp_path):
 
     fragment, _ = markdown_to_fragment(
         "see https://x.example/a and <mailto:sam@x.example>\n", breaks=False, base_dir=tmp_path,
-        image_mode="embed", img_width=720, raw_html=False, images=False)
+        image_mode="embed", img_width=720, raw_html=False, images=False, web_links_only=True)
     assert 'href="https://x.example/a"' in fragment
     assert 'href="mailto:sam@x.example"' in fragment
 

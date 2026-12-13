@@ -42,21 +42,21 @@ The tests build real git repositories through `tests/gitrepo.py`, and `conftest.
 
 | Changed | Run |
 |---|---|
-| `scripts/config.py`, `ws/config.py` | `test_config.py`, `test_check.py`, `test_docs.py` |
+| `scripts/config.py`, `ws/config.py` | `test_config.py`, `test_check.py`, `test_docs.py`, `test_report_email.py` (`iter_mailboxes`) |
 | `scripts/collect.py`, `ws/runfolder.py` (run-folder file names) | `test_collect.py`, `test_assign.py`, `test_timesheet_cli.py`, `test_period.py`, `test_e2e.py` |
 | `ws/period.py` (periods, time zones, daylight saving) | `test_period.py`, `test_collect.py` |
 | `ws/items.py` (the item schema) | `test_items.py`, `test_docs.py`, then every reader file below |
 | `ws/sources/git.py` | `test_git.py` |
 | GitHub reader (`ws/remotes.py`, `ws/sources/github.py`) | `test_github.py`, `test_bitbucket.py` |
 | Bitbucket reader | `test_bitbucket.py`, `test_auth_tokens.py` |
-| Outlook COM reader, `ws/mail.py` | `test_outlook_com.py`, `test_mail.py`, `test_graph.py` |
+| Outlook COM reader, `ws/mail.py` | `test_outlook_com.py`, `test_mail.py`, `test_graph.py`, `test_check.py`, `test_draft.py` (drafts use its `open_namespace`, `find_account`, and `com_errors`) |
 | Graph reader, `ws/graph_auth.py`, `ws/graph_client.py`, `scripts/auth.py` | `test_graph.py`, `test_graph_auth.py`, `test_auth_tokens.py` |
 | Transcript reader, `ws/transcript_text.py` | `test_transcripts.py`, `test_graph.py` |
 | `ws/upcoming.py` (items ahead of the run) | `test_collect.py`, `test_assign.py`, `test_hours.py` |
 | `scripts/assign.py`, `ws/assign.py` (client assignment, rules, audience filter) | `test_assign.py`, `test_e2e.py` |
 | `scripts/timesheet.py`, `ws/hours.py`, `ws/ledger.py` | `test_hours.py`, `test_ledger.py`, `test_timesheet_cli.py` |
 | `scripts/render.py`, `ws/report.py`, `ws/render_md.py`, `ws/entries.py` | `test_report.py`, `test_render_cli.py`, `test_render_md.py`, `test_config.py`, `test_targets.py`, `test_e2e.py` |
-| `ws/email.py`, `ws/draft.py`, `ws/mdhtml.py` (the `.html` output and Outlook drafts) | `test_email.py`, `test_draft.py`, `test_mdhtml.py`, `test_render_cli.py` |
+| `ws/report_email.py`, `ws/draft.py`, `ws/mdhtml.py` (the `.html` output and Outlook drafts) | `test_report_email.py`, `test_draft.py`, `test_mdhtml.py`, `test_render_cli.py`, `test_report.py` (no other client's item reaches the `.html` or the draft; helpers in `rendertools.py`) |
 | `ws/fsutil.py` (atomic writes) | `test_fsutil.py`, `test_config.py`, `test_items.py`, `test_ledger.py`, `test_timesheet_cli.py`, `test_render_cli.py`, `test_render_table.py`, `test_assign.py` |
 | Output files, targets, backups (`ws/output.py`, `ws/render_table.py`, `ws/targets.py`, `ws/entries.py`) | `test_output.py`, `test_targets.py`, `test_render_table.py`, `test_fsutil.py` |
 | `ws/templates.py` (the template tokenizer shared by targets and config) | `test_targets.py`, `test_config.py` |

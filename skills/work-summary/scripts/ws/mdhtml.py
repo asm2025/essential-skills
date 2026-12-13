@@ -4,8 +4,9 @@ The canonical copy is skills/md2clip/scripts/mdhtml.py. work-summary carries a
 byte-identical copy at skills/work-summary/scripts/ws/mdhtml.py: edit the md2clip
 copy and copy it over (the verify skills check that the two match).
 
-Standard library plus markdown-it-py, mdit-py-plugins, and linkify-it-py only; an
-ImportError propagates to the caller, which words the message.
+Standard library plus markdown-it-py, mdit-py-plugins, and linkify-it-py only. When one
+of them is missing, the ImportError carries its pip name in `package` (see PACKAGES); the
+caller words the message.
 """
 
 from __future__ import annotations
@@ -19,9 +20,16 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
-import linkify_it  # noqa: F401  (markdown-it-py's linkify option needs it at render time)
-from markdown_it import MarkdownIt
-from mdit_py_plugins.tasklists import tasklists_plugin
+# Import name to pip package, for the third-party packages this module needs.
+PACKAGES = {"markdown_it": "markdown-it-py", "mdit_py_plugins": "mdit-py-plugins", "linkify_it": "linkify-it-py"}
+
+try:
+    import linkify_it  # noqa: F401  (markdown-it-py's linkify option needs it at render time)
+    from markdown_it import MarkdownIt
+    from mdit_py_plugins.tasklists import tasklists_plugin
+except ImportError as _exc:
+    _exc.package = PACKAGES.get((_exc.name or "").split(".")[0])
+    raise
 
 # ---------------------------------------------------------------------------
 # Styling (all inline: Outlook's Word rendering engine ignores most <style> CSS)
@@ -113,12 +121,13 @@ def style_html(html: str) -> str:
     return _OPEN_TAG.sub(repl, html)
 
 
-def render_markdown(md_text: str, breaks: bool, *, raw_html: bool = True, images: bool = True) -> str:
+def render_markdown(md_text: str, breaks: bool, *, raw_html: bool = True, images: bool = True,
+                    web_links_only: bool = False) -> str:
     """Render Markdown to unstyled HTML (CommonMark plus tables, strikethrough, links, task lists).
 
     raw_html=False escapes raw HTML in the Markdown as text. images=False turns the image
-    syntax into plain text and links only http, https, and mailto addresses. Both are for text
-    other people wrote.
+    syntax into plain text. web_links_only=True links only http, https, and mailto addresses.
+    All three are for text other people wrote.
     """
     md_text = md_text.replace("\0", "").replace("\r\n", "\n").replace("\r", "\n")
     md = (MarkdownIt("commonmark", {"breaks": breaks, "linkify": True, "html": raw_html})
@@ -129,14 +138,14 @@ def render_markdown(md_text: str, breaks: bool, *, raw_html: bool = True, images
     # Link only text with a scheme (https://, mailto:): fuzzy matching would turn
     # file names such as SKILL.md or setup.py into web links (.md and .py are TLDs).
     md.linkify.set({"fuzzy_link": False})
-    if images:
-        default_validate = md.validateLink
-        # markdown-it rejects file: URLs by default; local image links use them.
-        md.validateLink = lambda url: url.strip().lower().startswith("file:") or default_validate(url)
-    else:
+    if web_links_only:
         # Text other people wrote links only to the web or a mail address: a drive path, a `//host/share`
         # (which Outlook would open over SMB), and a relative path are shown as text.
         md.validateLink = lambda url: _WEB_LINK.match(url.strip()) is not None
+    elif images:
+        default_validate = md.validateLink
+        # markdown-it rejects file: URLs by default; local image links use them.
+        md.validateLink = lambda url: url.strip().lower().startswith("file:") or default_validate(url)
     return md.render(md_text)
 
 
@@ -279,13 +288,14 @@ def rewrite_images(html: str, base_dir: Path, mode: str, img_width: int) -> tupl
 
 
 def markdown_to_fragment(md_text: str, *, breaks: bool, base_dir: Path, image_mode: str,
-                         img_width: int, raw_html: bool = True,
-                         images: bool = True) -> tuple[str, list[str]]:
+                         img_width: int, raw_html: bool = True, images: bool = True,
+                         web_links_only: bool = False) -> tuple[str, list[str]]:
     """Convert Markdown to a styled HTML fragment. Returns (fragment, warnings).
 
     images=False leaves local files alone, so the fragment does not depend on base_dir.
     """
-    html = style_html(render_markdown(md_text, breaks, raw_html=raw_html, images=images))
+    html = style_html(render_markdown(md_text, breaks, raw_html=raw_html, images=images,
+                                      web_links_only=web_links_only))
     warnings: list[str] = []
     if images:
         html, warnings = rewrite_images(html, base_dir, image_mode, img_width)

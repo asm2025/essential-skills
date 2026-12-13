@@ -104,7 +104,7 @@ def test_check_never_calls_probe_when_not_configured(tmp_path, capsys, monkeypat
         raise AssertionError("a probe ran for a source that is not configured")
 
     monkeypatch.setattr(github, "run_gh", boom)
-    monkeypatch.setattr(outlook_com, "_open_namespace", boom)
+    monkeypatch.setattr(outlook_com, "open_namespace", boom)
     monkeypatch.setattr(graph_auth, "is_signed_in", boom)
     monkeypatch.setitem(PROBES, "github", boom)
     code, lines = check(capsys)
@@ -205,7 +205,7 @@ def test_outlook_probe_ready(monkeypatch):
     class Namespace:
         Accounts = [Account()]
 
-    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: Namespace())
+    monkeypatch.setattr(outlook_com, "open_namespace", lambda: Namespace())
     cfg = client_cfg(mailboxes=[
         mailbox("ahmed", "outlook-desktop"),
         mailbox("other", "outlook-desktop", address="nobody@vigilix.com"),
@@ -221,7 +221,7 @@ def test_outlook_probe_unavailable(monkeypatch):
     def fail():
         raise SourceUnavailable("pywin32 not installed")
 
-    monkeypatch.setattr(outlook_com, "_open_namespace", fail)
+    monkeypatch.setattr(outlook_com, "open_namespace", fail)
     cfg = client_cfg(mailboxes=[mailbox("ahmed", "outlook-desktop")])
     assert PROBES["outlook-desktop"]({}, "vigilix", cfg) == [
         SourceState("outlook-desktop", "vigilix", "", "skipped", 0, "pywin32 not installed")
@@ -361,7 +361,7 @@ def test_sign_in_flag_belongs_to_mailbox_folders(monkeypatch):
 def test_folders_outlook_desktop(capsys, monkeypatch):
     write_config({"vigilix": client_cfg(mailboxes=[mailbox("desk", "outlook-desktop")])})
     asked = []
-    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: "NS")
+    monkeypatch.setattr(outlook_com, "open_namespace", lambda: "NS")
     monkeypatch.setattr(outlook_com, "folder_paths", lambda ns, address: asked.append((ns, address)) or ["Inbox", "Sent Items"])
     code, lines = check(capsys, ("mailbox", "folders", "desk"))
     assert code == 0
@@ -375,7 +375,7 @@ def test_folders_outlook_desktop_unavailable(monkeypatch):
     def fail():
         raise SourceUnavailable("not Windows")
 
-    monkeypatch.setattr(outlook_com, "_open_namespace", fail)
+    monkeypatch.setattr(outlook_com, "open_namespace", fail)
     with pytest.raises(RuntimeFailure, match="not Windows"):
         config_script.main(["mailbox", "folders", "desk"])
 
@@ -386,7 +386,7 @@ def test_folders_outlook_account_missing(monkeypatch):
     def missing(namespace, address):
         raise TargetUnavailable(address, f"account {address} not in Outlook")
 
-    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: "NS")
+    monkeypatch.setattr(outlook_com, "open_namespace", lambda: "NS")
     monkeypatch.setattr(outlook_com, "folder_paths", missing)
     with pytest.raises(RuntimeFailure, match="account ahmed.assem@vigilix.com not in Outlook"):
         config_script.main(["mailbox", "folders", "desk"])

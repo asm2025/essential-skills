@@ -283,7 +283,7 @@ def mailbox(name, address, **kw):
 
 
 def run(monkeypatch, namespace, mailboxes, client="vigilix", context=None):
-    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: namespace)
+    monkeypatch.setattr(outlook_com, "open_namespace", lambda: namespace)
     monkeypatch.setattr(outlook_com, "_local_zone", lambda: CAIRO)
     client_cfg = {"mailboxes": mailboxes}
     return collect.run_reader(
@@ -398,7 +398,7 @@ def test_upcoming_does_not_repeat_an_event_the_period_has(monkeypatch):
     straddling = appointment("e", "Straddle", start=datetime(2026, 12, 11, 15))  # 13:00 UTC, after NOW
     store = Store(Folder("Sent Items"), Folder("Inbox"), Folder("Calendar", [straddling]))
     period = Period(PERIOD.start, datetime(2026, 12, 14, tzinfo=CAIRO), CAIRO, [])
-    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: Namespace([account("a@x.com", store)]))
+    monkeypatch.setattr(outlook_com, "open_namespace", lambda: Namespace([account("a@x.com", store)]))
     monkeypatch.setattr(outlook_com, "_local_zone", lambda: CAIRO)
     states, items = collect.run_reader(
         outlook_com.collect_outlook_desktop, "outlook-desktop", {}, "vigilix",
@@ -482,7 +482,7 @@ class BrokenItems(Items):
 
 
 def test_a_calendar_error_keeps_the_mail_already_read(monkeypatch, capsys):
-    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    monkeypatch.setattr(outlook_com, "com_errors", lambda: (FakeComError,))
     calendar = Folder("Calendar")
     calendar.Items = BrokenItems([])
     store = Store(Folder("Sent Items", [sent_mail("s1", "Build", 10, "C1")]), Folder("Inbox"), calendar)
@@ -494,7 +494,7 @@ def test_a_calendar_error_keeps_the_mail_already_read(monkeypatch, capsys):
 
 
 def test_a_mail_error_still_skips_the_mailbox(monkeypatch):
-    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    monkeypatch.setattr(outlook_com, "com_errors", lambda: (FakeComError,))
     inbox = Folder("Inbox")
     inbox.Items = BrokenItems([])
     store = Store(Folder("Sent Items"), inbox, Folder("Calendar"))
@@ -503,7 +503,7 @@ def test_a_mail_error_still_skips_the_mailbox(monkeypatch):
 
 
 def test_items_that_cannot_be_read_are_counted_in_a_warning(monkeypatch, capsys):
-    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    monkeypatch.setattr(outlook_com, "com_errors", lambda: (FakeComError,))
     broken = Fake(EntryID="bad")
 
     class Raises:
@@ -612,7 +612,7 @@ def test_module_imports_without_win32com():
         "    sys.modules[name] = None\n"  # None makes `import name` raise ImportError
         "sys.path.insert(0, sys.argv[1])\n"
         "from ws.sources import outlook_com\n"
-        "assert outlook_com._com_errors() == ()\n"
+        "assert outlook_com.com_errors() == ()\n"
         "print('imported')\n"
     )
     scripts = str(Path(outlook_com.__file__).resolve().parents[2])

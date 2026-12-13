@@ -395,15 +395,19 @@ def _validate_clients(clients: dict, add) -> None:
     _check_no_shared_values(clients, "author_emails", lambda e: e.strip().lower(), "author email", add, across_clients=False)
 
 
-def _mailbox_backends(clients: dict) -> dict:
-    """Mailbox name to backend, over every client's mailboxes (a hand-edited config may hold junk)."""
-    backends: dict = {}
-    for client in clients.values():
+def iter_mailboxes(clients: dict):
+    """(client name, mailbox) for every mailbox object under every client, in config order. What is not
+    a mailbox object is skipped, so this also walks a hand-edited config before it is validated."""
+    for cname, client in clients.items():
         mailboxes = client.get("mailboxes") if isinstance(client, dict) else None
         for mb in mailboxes if isinstance(mailboxes, list) else []:
-            if isinstance(mb, dict) and _is_str(mb.get("name")):
-                backends[mb["name"]] = mb.get("backend")
-    return backends
+            if isinstance(mb, dict):
+                yield cname, mb
+
+
+def _mailbox_backends(clients: dict) -> dict:
+    """Mailbox name to backend, over every client's mailboxes."""
+    return {mb["name"]: mb.get("backend") for _, mb in iter_mailboxes(clients) if _is_str(mb.get("name"))}
 
 
 def _validate_draft_mailbox(aname: str, draft, backends: dict, add) -> None:

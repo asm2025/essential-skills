@@ -88,7 +88,8 @@ def cmd_doctor(a):
     check(REPO not in run.parents, "run dir is outside the repo")
     check(SCRIPT.is_file(), f"script {posix(SCRIPT)}")
     same = MDHTML.is_file() and MDHTML_COPY.is_file() and MDHTML.read_bytes() == MDHTML_COPY.read_bytes()
-    check(same, "shared mdhtml.py" if same else "shared mdhtml.py copies differ")
+    check(same, "shared mdhtml.py" if same else
+          f"shared mdhtml.py copies differ: copy {posix(MDHTML)} over {posix(MDHTML_COPY)}")
     try:
         head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
                               capture_output=True, text=True).stdout.strip()

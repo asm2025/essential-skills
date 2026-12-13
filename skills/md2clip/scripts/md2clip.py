@@ -33,9 +33,7 @@ except ImportError as _exc:
         print(f"ERROR: mdhtml.py is missing: it must sit next to {Path(__file__).name} "
               f"in {Path(__file__).resolve().parent}", file=sys.stderr)
         sys.exit(1)
-    _PACKAGES = {"markdown_it": "markdown-it-py", "mdit_py_plugins": "mdit-py-plugins",
-                 "linkify_it": "linkify-it-py"}
-    _name = _PACKAGES.get((_exc.name or "").split(".")[0], _exc.name)
+    _name = getattr(_exc, "package", None) or _exc.name
     print(f"ERROR: {_name} is not installed. Run: python -m pip install -r "
           f"{Path(__file__).resolve().parent.parent / 'requirements.txt'}", file=sys.stderr)
     sys.exit(1)

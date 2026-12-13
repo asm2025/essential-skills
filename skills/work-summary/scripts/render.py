@@ -24,8 +24,9 @@ the text.
 An `.html` is the report as an email body for the owner to review: a complete UTF-8 HTML document with
 no `Sources:` line. Raw HTML and images in entries are shown as text (entry text comes from other
 people), so no tag or image is made from it, only http, https, and mailto links are made, and an entry's link
-that is not one of those (a transcript's `file:` path) is left out. Only --overwrite applies: --append
-and --target are a usage error (exit 2). It needs three packages from requirements.txt that `.md`, `.xlsx`,
+that is not one of those (a transcript's `file:` path) is left out. After the OK line it prints
+`SUBJECT: <subject>`, the draft's default subject (not for a combined report, which gets no draft).
+Only --overwrite applies: --append and --target are a usage error (exit 2). It needs three packages from requirements.txt that `.md`, `.xlsx`,
 and `.csv` do not (markdown-it-py, mdit-py-plugins, linkify-it-py): without them it exits 1.
 
 A `.xlsx` has one sheet per client (plus `Summary` in a combined report, `Unassigned` when present) and,
@@ -45,7 +46,7 @@ draft saves the report as a draft email in classic Outlook (Windows) and prints
 review and send. --html is the `.html` the owner reviewed (`file --out ... .html`); the draft is made only
 when it still matches the report file (line endings, a leading BOM, and whitespace at the end of the file
 may differ, as an editor leaves them), else it exits 1 with `the report changed since <html> was written;
-render the .html again and review it`. The draft goes in the Drafts folder of one Outlook account, chosen
+render the .html again and review it` (also exit 1 when --html cannot be read or is not UTF-8). The draft goes in the Drafts folder of one Outlook account, chosen
 in this order: --mailbox (a mailbox name from the config, any client), the audience's `draft_mailbox`, the
 one classic Outlook mailbox address of the single client the selection covers (an audience's clients, or
 the client), else exit 2 with the candidates listed. A combined report gets no draft (exit 2). --to and --cc take addresses separated by
@@ -193,17 +194,16 @@ def load_and_validate(a) -> Loaded:
     return Loaded(report, selection, text, rows, items, email_markdown)
 
 
-# markdown_it, mdit_py_plugins, and linkify_it are the packages ws.mdhtml imports; only `.html` needs them
-_PACKAGES = {"markdown_it": "markdown-it-py", "mdit_py_plugins": "mdit-py-plugins", "linkify_it": "linkify-it-py"}
 REQUIREMENTS = Path(__file__).resolve().parent.parent / "requirements.txt"
 
 
 def load_email():
-    """`ws.email`, imported on first use so `chat`, `.md`, `.xlsx`, and `.csv` work without its packages."""
+    """`ws.report_email`, imported on first use so `chat`, `.md`, `.xlsx`, and `.csv` work without the
+    packages `ws.mdhtml` needs (it names a missing one in the ImportError's `package`)."""
     try:
-        email = importlib.import_module("ws.email")
+        email = importlib.import_module("ws.report_email")
     except ImportError as exc:
-        package = _PACKAGES.get((exc.name or "").split(".")[0])
+        package = getattr(exc, "package", None)
         hint = f"Run: python -m pip install -r {REQUIREMENTS}"
         if package is None:  # not one of the three packages: say what failed, in one line
             raise RuntimeFailure(f"cannot load the email module ({' '.join(str(exc).split())}). {hint}") from exc
@@ -307,22 +307,23 @@ def write_md(path: Path, text: str, append: bool) -> None:
     replace_via_temp(path, lambda tmp: tmp.write_bytes(text.encode("utf-8")))
 
 
-def write_tables(path: Path, extension: str, tables: tuple, target: dict | None, a, now: datetime) -> None:
+def write_tables(path: Path, extension: str, tables: tuple, target: dict | None, now: datetime, *,
+                 append: bool, overwrite: bool) -> None:
     sheets, headers, rows = tables
     if extension == "csv":
-        write_csv(path, headers, rows, append=a.append)
+        write_csv(path, headers, rows, append=append)
         return
     header_row = target.get("header_row", 1) if target is not None else 1
-    if (a.append or a.overwrite) and path.exists():
-        if a.append:
+    if (append or overwrite) and path.exists():
+        if append:
             check_append(path, sheets, header_row)  # fail before taking a backup
         saved = backup(path, now)
         risky = risky_features(path)
         if risky:
-            note = " Appended rows may fall outside its tables." if "tables" in risky and a.append else ""
+            note = " Appended rows may fall outside its tables." if "tables" in risky and append else ""
             print(f"WARNING: {path} has {', '.join(risky)}; they may not survive this write.{note} "
                   f"Backup: {saved}", file=sys.stderr)
-    write_xlsx(path, sheets, append=a.append, header_row=header_row)
+    write_xlsx(path, sheets, append=append, header_row=header_row)
 
 
 def cmd_file(a) -> int:
@@ -347,14 +348,20 @@ def cmd_file(a) -> int:
     now = datetime.now()
     path = resolve_output(a.out, output_dir=output_dir, report_type=loaded.report["type"],
                           who=who_for(loaded.selection), now=now, append=a.append, overwrite=a.overwrite)
+    subject = None
     if extension == "md":
         write_md(path, loaded.text, a.append)
     elif extension == "html":
-        body = load_email().email_document(loaded.email_markdown)
+        email = load_email()
+        body = email.email_document(loaded.email_markdown)
         replace_via_temp(path, lambda tmp: tmp.write_bytes(body.encode("utf-8")))
+        if loaded.selection.get("mode") != "combined":  # a combined report gets no draft
+            subject = email.default_subject(loaded.report)
     else:
-        write_tables(path, extension, tables, target, a, now)
+        write_tables(path, extension, tables, target, now, append=a.append, overwrite=a.overwrite)
     print(f"OK: wrote {path}")
+    if subject is not None:
+        print(f"SUBJECT: {subject}")
     return 0
 
 

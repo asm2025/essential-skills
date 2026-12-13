@@ -33,11 +33,11 @@ def save_draft(address: str, subject: str, to: list[str], cc: list[str], fragmen
     refuses a step (always one line).
     """
     try:
-        namespace = outlook_com._open_namespace()
+        namespace = outlook_com.open_namespace()
     except SourceUnavailable as exc:
         raise RuntimeFailure(f"drafts need classic Outlook on Windows: {exc}") from None
     try:
-        account = outlook_com._find_account(namespace, address)
+        account = outlook_com.find_account(namespace, address)
         if account is None:
             raise RuntimeFailure(f"add {address} to classic Outlook")
         # The account's own store, not the profile's default one.
@@ -51,6 +51,6 @@ def save_draft(address: str, subject: str, to: list[str], cc: list[str], fragmen
         mail.To = "; ".join(to)
         mail.CC = "; ".join(cc)
         mail.Save()
-    except (*outlook_com._com_errors(), AttributeError, OSError) as exc:
+    except (*outlook_com.com_errors(), AttributeError, OSError) as exc:
         message = " ".join(str(exc).split()) or type(exc).__name__
         raise RuntimeFailure(f"Outlook error: {message}") from None

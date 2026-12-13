@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ws.cli import UsageError
+from ws.config import iter_mailboxes
 from ws.items import bare_address
 from ws.mdhtml import html_document, markdown_to_fragment
 from ws.report import display_name
@@ -17,10 +18,11 @@ from ws.report import display_name
 
 def email_fragment(markdown: str) -> str:
     """The styled HTML fragment for a report's Markdown. Report text is untrusted, so raw HTML in it
-    comes out as text and an image or `file:` link is never made. `base_dir` is unused without images, so
-    the same Markdown always gives the same string, whatever the working folder."""
+    comes out as text, an image is never made, and only web and mail addresses are linked. `base_dir`
+    is unused without images, so the same Markdown always gives the same string, whatever the working
+    folder."""
     return markdown_to_fragment(markdown, breaks=False, base_dir=Path("."), image_mode="link", img_width=0,
-                                raw_html=False, images=False)[0]
+                                raw_html=False, images=False, web_links_only=True)[0]
 
 
 def email_document(markdown: str) -> str:
@@ -36,16 +38,15 @@ class Sender(NamedTuple):
 
 def _all_mailboxes(cfg: dict):
     """Every mailbox in the config as (Sender, backend), whichever client it is under, in config order."""
-    for client, entry in cfg["clients"].items():
-        for mb in entry.get("mailboxes") or []:
-            yield Sender(mb["name"], mb["address"], client), mb.get("backend")
+    for client, mb in iter_mailboxes(cfg["clients"]):
+        yield Sender(mb["name"], mb["address"], client), mb.get("backend")
 
 
 def _classic_mailboxes(cfg: dict) -> list[Sender]:
     return [sender for sender, backend in _all_mailboxes(cfg) if backend == "outlook-desktop"]
 
 
-def _requested_sender(cfg: dict, name: str) -> Sender:
+def _named_sender(cfg: dict, name: str) -> Sender:
     for sender, backend in _all_mailboxes(cfg):
         if sender.name == name:
             if backend != "outlook-desktop":
@@ -64,11 +65,11 @@ def choose_sender(cfg: dict, selection: dict, requested: str | None) -> Sender:
     if selection.get("mode") == "combined":
         raise UsageError("a combined report is the owner's alone; drafts are not made for it")
     if requested:
-        return _requested_sender(cfg, requested)
+        return _named_sender(cfg, requested)
     if selection.get("mode") == "audience":
         draft = (cfg.get("audiences", {}).get(selection.get("name")) or {}).get("draft_mailbox")
         if draft:
-            return _requested_sender(cfg, draft)
+            return _named_sender(cfg, draft)
 
     # The selection, not the report: a report may list fewer clients than the audience covers, and then the
     # choice is not obvious.

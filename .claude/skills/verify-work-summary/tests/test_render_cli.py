@@ -1,42 +1,14 @@
 import json
 import re
 import sys
-from pathlib import Path
 
 import pytest
 
+from rendertools import (
+    ITEM, draft_args, fake_outlook, good_report, make_run, no_com_call, rendered_html, run_draft, save_draft_config,
+)
 from ws import config as wsconfig
-from ws.items import Item, write_items
-from ws.sources import outlook_com
-
-ITEM = Item(id="git:vigilix:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
-            source="git", title="Add login")
-
-
-def make_run(tmp_path, report, mode="client", name="vigilix", levels=None, timesheet=None, items=None, states=None):
-    run = tmp_path / "run"
-    run.mkdir()
-    write_items(run / "report-items.jsonl", [ITEM] if items is None else items)
-    selection = {"mode": mode, "name": name, "levels": levels or {"vigilix": "full"}, "counts": {},
-                 "unassigned": 0, "dropped_other_clients": 0, "duplicate_ids": []}
-    (run / "selection.json").write_text(json.dumps(selection), encoding="utf-8")
-    if states is None:
-        states = [{"source": "git", "client": "vigilix", "target": "", "status": "ok", "count": 1, "reason": None}]
-    (run / "sources.json").write_text(json.dumps(states), encoding="utf-8")
-    if timesheet is not None:
-        (run / "timesheet.json").write_text(json.dumps(timesheet), encoding="utf-8")
-    path = tmp_path / "report.json"
-    path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
-    return run, path
-
-
-def good_report(items=("git:vigilix:portal:3f2a9c1",), type="report", sections=None):
-    sections = {"highlights": [{"text": "Shipped login — إطلاق", "items": list(items), "tag": None, "link": None}]} \
-        if sections is None else sections
-    return {"version": 1, "type": type, "language": "English",
-            "period": {"start": "2026-12-07", "end": "2026-12-11", "label": "Week of Dec 7, 2026"},
-            "clients": [{"client": "vigilix", "level": "full", "hours_total": 3.0, "sections": sections}]}
-
+from ws.items import Item
 
 def test_chat_prints_markdown(tmp_path, run_script):
     run, path = make_run(tmp_path, good_report())
@@ -404,6 +376,15 @@ def test_file_html_is_the_email_body(tmp_path, run_script):
     assert "font-family: Calibri" in text
     assert "Shipped login — إطلاق" in text
     assert "Sources:" not in text
+    assert result.stdout.splitlines() == [f"OK: wrote {written}",
+                                          "SUBJECT: Weekly report: Vigilix — Week of Dec 7, 2026"]
+
+
+def test_file_html_for_a_combined_report_prints_no_subject(tmp_path, run_script):
+    run, path = make_run(tmp_path, good_report(), mode="combined", name=None)
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "out" / "r.html")
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 1 and result.stdout.startswith("OK: wrote ")
 
 
 def test_file_html_bare_type(tmp_path, run_script):
@@ -498,7 +479,7 @@ def test_md_works_without_markdown_it(tmp_path, monkeypatch, capsys):
 
     run, path = make_run(tmp_path, good_report())
     monkeypatch.setitem(sys.modules, "markdown_it", None)
-    monkeypatch.delitem(sys.modules, "ws.email", raising=False)
+    monkeypatch.delitem(sys.modules, "ws.report_email", raising=False)
     monkeypatch.delitem(sys.modules, "ws.mdhtml", raising=False)
     md = run_main(render.main, ["file", "--run", str(run), "--report", str(path), "--out", str(tmp_path / "x.md")])
     assert md == 0, capsys.readouterr().err
@@ -541,59 +522,9 @@ def test_file_html_for_a_timesheet_report(tmp_path, run_script):
 SUBJECT = "Weekly report: Vigilix — Week of Dec 7, 2026"
 
 
-def classic_mailbox(name, address):
-    return {"name": name, "address": address, "backend": "outlook-desktop"}
-
-
-def save_draft_config(audience_mailbox=None, two_clients=False):
-    cfg = wsconfig.default_config()
-    cfg["clients"]["vigilix"] = {"mailboxes": [classic_mailbox("vigilix-mail", "ahmed@vigilix.com")]}
-    if two_clients:
-        cfg["clients"]["flairstech"] = {"mailboxes": [classic_mailbox("flairstech-mail", "ahmed@flairstech.com")]}
-    cfg["audiences"]["team"] = {"clients": {"vigilix": "full", **({"flairstech": "full"} if two_clients else {})},
-                                "draft_mailbox": audience_mailbox}
-    wsconfig.save_config(cfg)
-
-
-def rendered_html(run_script, run, report_path, tmp_path) -> Path:
-    out = tmp_path / "html-out"
-    result = run_script("render.py", "file", "--run", run, "--report", report_path, "--out", out / "r.html")
-    assert result.returncode == 0, result.stderr
-    (written,) = out.iterdir()
-    return written
-
-
-def draft_args(run, report_path, html, *extra):
-    return ["draft", "--run", str(run), "--report", str(report_path), "--html", str(html), *extra]
-
-
-def run_draft(capsys, *args):
-    import render
-    from ws.cli import run_main
-
-    code = run_main(render.main, list(args))
-    captured = capsys.readouterr()
-    return code, captured.out, captured.err
-
-
-def fake_outlook(monkeypatch, address="ahmed@vigilix.com"):
-    from fakeoutlook import FakeStore, account, use
-
-    store = FakeStore()
-    use(monkeypatch, account(address, store))
-    return store
-
-
-def no_com_call(monkeypatch):
-    def refuse():
-        raise AssertionError("Outlook must not be opened")
-
-    monkeypatch.setattr(outlook_com, "_open_namespace", refuse)
-
-
 def report_fragment(run, report_path):
     import render
-    from ws.email import email_fragment
+    from ws.report_email import email_fragment
 
     loaded = render.load_and_validate(render.build_parser().parse_args(
         ["chat", "--run", str(run), "--report", str(report_path)]))
@@ -777,21 +708,7 @@ def test_draft_names_a_missing_package(tmp_path, monkeypatch, capsys):
     run, path = make_run(tmp_path, good_report())
     no_com_call(monkeypatch)
     monkeypatch.setitem(sys.modules, "markdown_it", None)
-    monkeypatch.delitem(sys.modules, "ws.email", raising=False)
+    monkeypatch.delitem(sys.modules, "ws.report_email", raising=False)
     monkeypatch.delitem(sys.modules, "ws.mdhtml", raising=False)
     code, out, err = run_draft(capsys, *draft_args(run, path, tmp_path / "r.html"))
     assert code == 1 and "markdown-it-py is not installed" in err
-
-
-def test_other_clients_items_never_reach_the_body(tmp_path, run_script, monkeypatch, capsys):
-    save_draft_config()
-    secret = Item(id="git:flairstech:app:aaaaaaa", kind="commit", start="2026-12-08T11:00:00+00:00", end=None,
-                  client="flairstech", source="git", title="Confidential flairstech roadmap")
-    run, path = make_run(tmp_path, good_report(), mode="audience", name="team", items=[ITEM, secret])
-    html = rendered_html(run_script, run, path, tmp_path)
-    store = fake_outlook(monkeypatch)
-    code, out, err = run_draft(capsys, *draft_args(run, path, html))
-    assert code == 0, err
-    body = store.items.mail.HTMLBody
-    assert "Shipped login" in body
-    assert "Confidential" not in body and "flairstech" not in body.lower()

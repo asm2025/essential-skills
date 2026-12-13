@@ -62,7 +62,7 @@ def _mailboxes(client_cfg: dict) -> list[dict]:
     ]
 
 
-def _com_errors() -> tuple[type[BaseException], ...]:
+def com_errors() -> tuple[type[BaseException], ...]:
     try:
         from pywintypes import com_error  # type: ignore[import-not-found]
     except ImportError:
@@ -250,7 +250,7 @@ def com_event_to_record(obj: Any, local_tz: tzinfo) -> EventRecord:
 # --- folders ------------------------------------------------------------------------------
 
 
-def _find_account(namespace: Any, address: str) -> Any | None:
+def find_account(namespace: Any, address: str) -> Any | None:
     wanted = address.strip().lower()
     for account in _each(_opt(namespace, "Accounts")):
         if _text(_opt(account, "SmtpAddress", "")).lower() == wanted:
@@ -276,7 +276,7 @@ def folder_paths(namespace: Any, address: str) -> list[str]:
 
     Raises TargetUnavailable when the address is not an account of the profile.
     """
-    account = _find_account(namespace, address)
+    account = find_account(namespace, address)
     if account is None:
         raise TargetUnavailable(address, f"account {address} not in Outlook")
     paths: list[str] = []
@@ -433,11 +433,11 @@ def read_mailbox(
 ) -> list[Item]:
     """The items of one mailbox. Raises TargetUnavailable when its account or folders are missing."""
     name, address = mailbox["name"], mailbox["address"]
-    account = _find_account(namespace, address)
+    account = find_account(namespace, address)
     if account is None:
         raise TargetUnavailable(name, f"account {address} not in Outlook")
-    com_errors = _com_errors()
-    skip = (AttributeError, TypeError, ValueError, *com_errors)
+    errors = com_errors()
+    skip = (AttributeError, TypeError, ValueError, *errors)
     unreadable = _Unreadable()
     try:
         store = account.DeliveryStore
@@ -466,12 +466,12 @@ def read_mailbox(
                     ]
                     calendar_items += events_to_items(ahead, client, name, True, BACKEND)
                 items += calendar_items
-            except com_errors as exc:
+            except errors as exc:
                 print(
                     f"WARNING: the calendar of {name} could not be read ({exc}); its mail was read",
                     file=sys.stderr,
                 )
-    except com_errors as exc:
+    except errors as exc:
         raise TargetUnavailable(name, f"Outlook error: {exc}") from exc
     if unreadable.count:
         print(
@@ -481,7 +481,7 @@ def read_mailbox(
     return items
 
 
-def _open_namespace() -> Any:
+def open_namespace() -> Any:
     """The MAPI namespace of the running (or started) classic Outlook."""
     if sys.platform != "win32":
         raise SourceUnavailable("not Windows")
@@ -508,14 +508,14 @@ def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
     Checks the platform, `pywin32`, and the Outlook dispatch, then the account; reads no mail.
     """
     try:
-        namespace = _open_namespace()
+        namespace = open_namespace()
     except SourceUnavailable as exc:
         return [SourceState(BACKEND, client, "", "skipped", 0, exc.reason)]
     states = []
     for mailbox in _mailboxes(client_cfg):
         try:
-            account = _find_account(namespace, mailbox["address"])
-        except _com_errors() as exc:
+            account = find_account(namespace, mailbox["address"])
+        except com_errors() as exc:
             states.append(SourceState(BACKEND, client, mailbox["name"], "skipped", 0, f"Outlook error: {exc}"))
             continue
         if account is None:
@@ -532,10 +532,10 @@ def mailbox_folder_paths(address: str) -> list[str]:
 
     Raises SourceUnavailable (no Outlook) or TargetUnavailable (no such account, or an Outlook error).
     """
-    namespace = _open_namespace()
+    namespace = open_namespace()
     try:
         return folder_paths(namespace, address)
-    except _com_errors() as exc:
+    except com_errors() as exc:
         raise TargetUnavailable(address, f"Outlook error: {exc}") from exc
 
 
@@ -547,7 +547,7 @@ def collect_outlook_desktop(
     Teams is not read: classic Outlook cannot, and the agent covers it with the Microsoft 365
     connector (`references/connectors.md`).
     """
-    namespace = _open_namespace()
+    namespace = open_namespace()
     local_tz = _local_zone()
     return TargetIterator(
         (mb["name"], partial(read_mailbox, namespace, mb, client, period, ctx, local_tz))

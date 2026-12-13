@@ -134,8 +134,11 @@ Key `name`: who a report is for.
 ```bash
 python <skill-dir>/scripts/config.py audience add vigilix-manager --set 'clients={"vigilix":"full"}'
 python <skill-dir>/scripts/config.py audience add flairstech-manager --set clients=flairstech=full,vigilix=summary
+python <skill-dir>/scripts/config.py mailbox add flairstech-mail --client flairstech --set address=ahmed.assem@flairstech.com --set backend=outlook-desktop
 python <skill-dir>/scripts/config.py audience update flairstech-manager --set draft_mailbox=flairstech-mail
 ```
+
+The two `flairstech-manager` lines need a `flairstech` client (`client add`, as for `vigilix`), and `draft_mailbox` needs the `flairstech-mail` mailbox added before it.
 
 ### `target`
 

@@ -446,3 +446,50 @@ def test_summary_level_allows_focus_not_action_items():
     errors = validate_report(report(clients), selection({"vigilix": "summary"}), ALLOWED)
     assert len(errors) == 1
     assert "action_items" in errors[0] and "beyond the 'summary' level" in errors[0]
+
+
+# --------------------------------------------------------------------------- render.py .html and draft
+
+def test_other_clients_items_never_reach_the_html_or_the_draft(tmp_path, run_script, monkeypatch, capsys):
+    """The `.html` and the Outlook draft carry only the selection's clients, though the run holds another's item."""
+    from rendertools import (
+        ITEM, draft_args, fake_outlook, good_report, make_run, rendered_html, run_draft, save_draft_config,
+    )
+    from ws.items import Item
+
+    save_draft_config()
+    secret = Item(id="git:flairstech:app:aaaaaaa", kind="commit", start="2026-12-08T11:00:00+00:00", end=None,
+                  client="flairstech", source="git", title="Confidential flairstech roadmap")
+    run, path = make_run(tmp_path, good_report(), mode="audience", name="team", items=[ITEM, secret])
+    html = rendered_html(run_script, run, path, tmp_path)
+    reviewed = html.read_text(encoding="utf-8")
+    assert "Shipped login" in reviewed
+    assert "Confidential" not in reviewed and "flairstech" not in reviewed.lower()
+    store = fake_outlook(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html))
+    assert code == 0, err
+    body = store.items.mail.HTMLBody
+    assert "Shipped login" in body
+    assert "Confidential" not in body and "flairstech" not in body.lower()
+
+
+def test_a_report_citing_another_clients_item_gets_no_html_or_draft(tmp_path, run_script, monkeypatch, capsys):
+    """A report entry that cites another client's item is refused before any `.html` or draft exists."""
+    from rendertools import (
+        ITEM, draft_args, good_report, make_run, no_com_call, run_draft, save_draft_config,
+    )
+    from ws.items import Item
+
+    save_draft_config()
+    secret = Item(id="git:flairstech:app:aaaaaaa", kind="commit", start="2026-12-08T11:00:00+00:00", end=None,
+                  client="flairstech", source="git", title="Confidential flairstech roadmap")
+    report = good_report(items=(ITEM.id, secret.id))
+    run, path = make_run(tmp_path, report, mode="audience", name="team", items=[ITEM, secret])
+    out = tmp_path / "html-out"
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", out / "r.html")
+    assert result.returncode == 1 and secret.id in result.stderr
+    assert not out.exists() or not any(out.iterdir())
+    no_com_call(monkeypatch)
+    (tmp_path / "r.html").write_text("<p>x</p>", encoding="utf-8")
+    code, stdout, err = run_draft(capsys, *draft_args(run, path, tmp_path / "r.html"))
+    assert code == 1 and stdout == "" and secret.id in err

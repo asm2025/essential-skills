@@ -1,7 +1,7 @@
 import pytest
 
 from ws.cli import UsageError
-from ws.email import Sender, choose_sender, default_subject, parse_addresses
+from ws.report_email import Sender, choose_sender, default_subject, parse_addresses
 
 
 def mailbox(name, address, backend="outlook-desktop"):

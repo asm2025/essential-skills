@@ -20,7 +20,7 @@ eval "$(python "$VMC" setup | sed 's/^/export /')"   # sets PY and RUN
 ```
 
 - `setup` creates `<tempdir>/verify-md2clip/venv` once (installs `skills/md2clip/requirements.txt` plus Pillow for the fixture images) and a fresh `RUN` with `work/` and `evidence/`.
-- `doctor` must exit 0. A `FAIL` line means fix the environment first. It also checks that `skills/md2clip/scripts/mdhtml.py` and its work-summary copy `skills/work-summary/scripts/ws/mdhtml.py` are byte-identical (`ok    shared mdhtml.py`); if they differ, copy the md2clip file over the other.
+- `doctor` must exit 0. A `FAIL` line means fix the environment first. It also checks that `skills/md2clip/scripts/mdhtml.py` and its work-summary copy `skills/work-summary/scripts/ws/mdhtml.py` are byte-identical (`ok    shared mdhtml.py`); if they differ, the `FAIL` line names both files: copy the md2clip file over the other.
 - `fixture` copies `fixtures/*.md` into `$RUN/work/` (forced to LF), adds `basic-crlf.md`, the images under `shots/` (`wide.png` 1600x900, `small.jpg` 300x200, `anim.gif` 1000x500, `my shot é.png` 800x400, `portrait.jpg` stored 1600x900 with EXIF rotation, and truncated `trunc.gif`/`trunc.png`), and `images-abs.md` (an absolute native path and a `file:///` URL).
 
 Use `"$PY"` for everything after `setup`. Never write inputs or outputs inside the repo.
