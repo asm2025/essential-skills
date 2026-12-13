@@ -74,7 +74,7 @@ def signed_in_client(mailbox: dict, allow_plaintext: bool, sign_in: bool = False
     """A client for the mailbox, from its cached sign-in; TargetUnavailable when there is none.
 
     A mailbox with no token cache on this machine has no sign-in to find. With `sign_in` the owner
-    signs in now, in this process, and the token is kept in memory for the rest of the run; without
+    signs in now, in this process, and the sign-in is kept in memory (refreshed as needed) for the rest of the run; without
     it the mailbox is skipped with the way to fix it.
     """
     name = mailbox["name"]

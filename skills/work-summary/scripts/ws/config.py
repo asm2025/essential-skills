@@ -362,7 +362,8 @@ def _check_no_shared_values(
             key = normalize(value) if across_clients else (cname, normalize(value))
             if key in owners:
                 where = "twice in" if owners[key] == cname else f"in clients {owners[key]!r} and"
-                add(f"{what} {value!r} is listed {where} {cname!r}; each belongs to one client")
+                tail = "; each belongs to one client" if across_clients else ""
+                add(f"{what} {value!r} is listed {where} {cname!r}{tail}")
             else:
                 owners[key] = cname
 

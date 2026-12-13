@@ -322,6 +322,7 @@ def test_a_domain_belongs_to_one_client_but_an_author_email_may_be_shared(cfg, c
     # but the same address twice in one client is still a mistake
     r = cfg("author-email", "add", "ME@example.com", "--client", "vigilix")
     assert r.returncode == 1 and "author email 'ME@example.com' is listed twice in 'vigilix'" in r.stderr
+    assert "each belongs to one client" not in r.stderr
 
 
 HAND_EDITS = {

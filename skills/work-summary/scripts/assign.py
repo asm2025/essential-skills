@@ -35,9 +35,9 @@ from ws.assign import assign_clients, count_dropped, levels_for, merge_meetings,
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.fsutil import write_json_atomic, write_text_atomic  # noqa: E402
 from ws.items import items_to_text, read_items  # noqa: E402
+from ws.runfolder import DERIVED_FILES, RUN_FILE, SELECTION_FILE as SELECTION  # noqa: E402
 from ws.times import parse_source_time  # noqa: E402
 from ws.upcoming import flag_upcoming  # noqa: E402
-from ws.runfolder import DERIVED_FILES, RUN_FILE, SELECTION_FILE as SELECTION  # noqa: E402
 
 OUTPUTS = DERIVED_FILES  # the four outputs and the timesheet files derived from them
 

@@ -55,7 +55,6 @@ from ws.items import write_items  # noqa: E402
 from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
 from ws.remotes import clear_origin_cache  # noqa: E402
 from ws.runfolder import RUN_FILE, SOURCES_FILE, foreign_entries  # noqa: E402
-from ws.upcoming import flag_upcoming  # noqa: E402
 from ws.sources import CONFIGURED, READERS  # noqa: E402
 from ws.sources.base import (  # noqa: E402
     RunContext,
@@ -65,6 +64,7 @@ from ws.sources.base import (  # noqa: E402
     state_line,
     unexpected_reason,
 )
+from ws.upcoming import flag_upcoming  # noqa: E402
 
 
 def parse_date(text: str) -> date:
