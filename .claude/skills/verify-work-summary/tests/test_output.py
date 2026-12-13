@@ -82,10 +82,11 @@ def test_output_format():
     assert output_format("md") == "md"
     assert output_format("D:/out/Report.XLSX") == "xlsx"
     assert output_format("a.csv") == "csv"
-    with pytest.raises(UsageError):
+    assert output_format("x.html") == "html"
+    with pytest.raises(UsageError, match=r"use \.md, \.html, \.xlsx, or \.csv"):
         output_format("a.pdf")
 
 
 def test_is_bare_type():
-    assert is_bare_type("md") and is_bare_type("XLSX") and is_bare_type("csv")
+    assert is_bare_type("md") and is_bare_type("XLSX") and is_bare_type("csv") and is_bare_type("html")
     assert not is_bare_type("a.md") and not is_bare_type("out/md") and not is_bare_type("pdf")

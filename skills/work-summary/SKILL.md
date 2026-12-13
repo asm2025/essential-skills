@@ -154,7 +154,7 @@ Show its output as the answer: the `Sources:` line first (it names every skipped
 python <skill-dir>/scripts/render.py file --run <run> --report <run>/report.json --out "D:\out\ts.xlsx"
 ```
 
-Add `--append` (the file must exist) or `--overwrite` (the file is replaced, or created when missing); the path is used exactly, with no timestamp. Add `--target <name>` for a saved layout. Quote Windows paths in shell commands (`"D:\out\ts.xlsx"`): an unquoted backslash is dropped by bash. Relay the `OK: wrote <path>` line and any `WARNING:` line (an `.xlsx` that holds charts, images, pivot tables, or tables). Without `--append` or `--overwrite`, a path gets a timestamp prefix and an existing file is never touched.
+Add `--append` (the file must exist) or `--overwrite` (the file is replaced, or created when missing); the path is used exactly, with no timestamp. Add `--target <name>` for a saved layout. An `.html` output (`--out "D:\out\weekly.html"` or `--out html`) is the report as an email body for the owner to review: it has no `Sources:` line, and raw HTML and images in entries are shown as text. It takes `--overwrite` only: `--append` and `--target` with it are a usage error (exit `2`). Without `markdown-it-py`, `mdit-py-plugins`, and `linkify-it-py` installed it exits `1` naming the missing package; `chat`, `.md`, `.xlsx`, and `.csv` need none of them. Quote Windows paths in shell commands (`"D:\out\ts.xlsx"`): an unquoted backslash is dropped by bash. Relay the `OK: wrote <path>` line and any `WARNING:` line (an `.xlsx` that holds charts, images, pivot tables, or tables). Without `--append` or `--overwrite`, a path gets a timestamp prefix and an existing file is never touched.
 
 ### 8  Unassigned, then clean up
 

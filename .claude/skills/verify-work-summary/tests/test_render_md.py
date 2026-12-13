@@ -226,3 +226,12 @@ def test_focus_heading_without_a_label():
         lines = report_to_markdown(_focus_report(), [], None, labels).splitlines()
         assert "### Focus" in lines
         assert not any(line.startswith("### Focus for") for line in lines)
+
+
+def test_markdown_without_sources_starts_at_heading():
+    data = report([{"client": "vigilix", "level": "full", "hours_total": 3.0,
+                    "sections": {"highlights": [entry("Shipped login")]}}])
+    text = report_to_markdown(data, STATES, None, with_sources=False)
+    assert text.startswith("# Report — ")
+    assert "Sources:" not in text
+    assert text == report_to_markdown(data, STATES, None).split("\n\n", 1)[1]

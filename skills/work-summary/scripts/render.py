@@ -14,11 +14,17 @@ refused too. The Markdown heading of the `focus` section reads `Focus for <label
 client's `ahead_label` in run.json (just `Focus` when the run folder has none).
 
 chat prints the Markdown, headed by the source states. file writes it to OUT and prints
-`OK: wrote <path>`. OUT is a path or a bare type (md, xlsx, csv). A path gets a timestamp prefix
+`OK: wrote <path>`. OUT is a path or a bare type (md, html, xlsx, csv). A path gets a timestamp prefix
 (`D:\\out\\ts.md` -> `D:\\out\\20261212143005-ts.md`); a bare type writes
 `<output_dir>/<timestamp>-<report>-<audience or client>.<ext>`. --append and --overwrite use the
 path exactly. For a `.md`, the file holds the same text as chat, and --append adds a blank line and
 the text.
+
+An `.html` is the report as an email body for the owner to review: a complete UTF-8 HTML document with
+no `Sources:` line. Raw HTML and images in entries are shown as text (entry text comes from other
+people), so no tag, image, or `file:` link is made from it. Only --overwrite applies: --append
+and --target are a usage error (exit 2). It needs three packages from requirements.txt that `.md`, `.xlsx`,
+and `.csv` do not (markdown-it-py, mdit-py-plugins, linkify-it-py): without them it exits 1.
 
 A `.xlsx` has one sheet per client (plus `Summary` in a combined report, `Unassigned` when present) and,
 for a timesheet, a totals row on each sheet. A `.csv` is one flat file (UTF-8 with a BOM, no totals row);
@@ -35,6 +41,7 @@ target's `sheet` and `header_row` (a `.csv` target needs header_row 1).
 Exit: 0 success, 1 runtime error (including an invalid report), 2 usage error.
 """
 
+import importlib
 import json
 import sys
 from datetime import datetime
@@ -72,7 +79,7 @@ def build_parser() -> ArgParser:
     file = sub.add_parser("file", help="write the report to a file")
     file.add_argument("--run", required=True, help="the run folder")
     file.add_argument("--report", required=True, help="the report file")
-    file.add_argument("--out", required=True, help="a path, or a bare type: md, xlsx, csv")
+    file.add_argument("--out", required=True, help="a path, or a bare type: md, html, xlsx, csv")
     mode = file.add_mutually_exclusive_group()
     mode.add_argument("--append", action="store_true", help="add to the existing file at --out")
     mode.add_argument("--overwrite", action="store_true", help="replace the file at --out")
@@ -119,6 +126,7 @@ class Loaded(NamedTuple):
     text: str
     timesheet: list | None   # timesheet.json rows, for a timesheet report
     items: dict              # item id -> Item, from report-items.jsonl
+    email_markdown: str      # the report Markdown without the `Sources:` line, for the `.html` email body
 
 
 def load_run(run: Path, report: dict) -> tuple:
@@ -155,8 +163,25 @@ def load_and_validate(a) -> Loaded:
         where = f"{client} / {section}" if section else client
         print(f"WARNING: {where}: \"{text}\" cites no items; check it against report-items.jsonl before sharing",
               file=sys.stderr)
-    text = report_to_markdown(report, visible_states(states, selection), rows, read_ahead_labels(run))
-    return Loaded(report, selection, text, rows, items)
+    shown, labels = visible_states(states, selection), read_ahead_labels(run)
+    text = report_to_markdown(report, shown, rows, labels)
+    email_markdown = report_to_markdown(report, shown, rows, labels, with_sources=False)
+    return Loaded(report, selection, text, rows, items, email_markdown)
+
+
+# markdown_it, mdit_py_plugins, and linkify_it are the packages ws.mdhtml imports; only `.html` needs them
+_PACKAGES = {"markdown_it": "markdown-it-py", "mdit_py_plugins": "mdit-py-plugins", "linkify_it": "linkify-it-py"}
+REQUIREMENTS = Path(__file__).resolve().parent.parent / "requirements.txt"
+
+
+def load_email():
+    """`ws.email`, imported on first use so `chat`, `.md`, `.xlsx`, and `.csv` work without its packages."""
+    try:
+        email = importlib.import_module("ws.email")
+    except ImportError as exc:
+        package = _PACKAGES.get((exc.name or "").split(".")[0], exc.name)
+        raise RuntimeFailure(f"{package} is not installed. Run: python -m pip install -r {REQUIREMENTS}") from exc
+    return email
 
 
 def cmd_chat(a) -> int:
@@ -244,14 +269,45 @@ def build_tables(loaded: Loaded, target: dict | None, cfg: dict, zones: dict, ap
     return named or {DEFAULT_SHEETS.get(report_type, "Report"): (headers, [])}, headers, rows
 
 
+def write_md(path: Path, text: str, append: bool) -> None:
+    if append:
+        try:
+            existing = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
+        if existing:
+            text = existing.rstrip("\r\n") + "\n\n" + text
+    replace_via_temp(path, lambda tmp: tmp.write_bytes(text.encode("utf-8")))
+
+
+def write_tables(path: Path, extension: str, tables: tuple, target: dict | None, a, now: datetime) -> None:
+    sheets, headers, rows = tables
+    if extension == "csv":
+        write_csv(path, headers, rows, append=a.append)
+        return
+    header_row = target.get("header_row", 1) if target is not None else 1
+    if (a.append or a.overwrite) and path.exists():
+        if a.append:
+            check_append(path, sheets, header_row)  # fail before taking a backup
+        saved = backup(path, now)
+        risky = risky_features(path)
+        if risky:
+            note = " Appended rows may fall outside its tables." if "tables" in risky and a.append else ""
+            print(f"WARNING: {path} has {', '.join(risky)}; they may not survive this write.{note} "
+                  f"Backup: {saved}", file=sys.stderr)
+    write_xlsx(path, sheets, append=a.append, header_row=header_row)
+
+
 def cmd_file(a) -> int:
     extension = output_format(a.out)
     if a.target and extension == "md":
         raise UsageError("targets need .xlsx or .csv")
+    if extension == "html" and (a.append or a.target):
+        raise UsageError("--append and --target are not supported for .html")
     loaded = load_and_validate(a)
     cfg = wsconfig.load_valid_config() if (a.target or is_bare_type(a.out)) else {}
     tables = target = None
-    if extension != "md":
+    if extension in ("csv", "xlsx"):
         target = named_target(a.target, cfg) if a.target else None
         if extension == "csv" and target is not None and target.get("header_row", 1) != 1:
             raise UsageError(f"target {a.target!r} has header_row {target['header_row']}, which a .csv cannot use; "
@@ -265,31 +321,12 @@ def cmd_file(a) -> int:
     path = resolve_output(a.out, output_dir=output_dir, report_type=loaded.report["type"],
                           who=who_for(loaded.selection), now=now, append=a.append, overwrite=a.overwrite)
     if extension == "md":
-        text = loaded.text
-        if a.append:
-            try:
-                existing = path.read_bytes().decode("utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
-            if existing:
-                text = existing.rstrip("\r\n") + "\n\n" + text
-        replace_via_temp(path, lambda tmp: tmp.write_bytes(text.encode("utf-8")))
+        write_md(path, loaded.text, a.append)
+    elif extension == "html":
+        body = load_email().email_document(loaded.email_markdown)
+        replace_via_temp(path, lambda tmp: tmp.write_bytes(body.encode("utf-8")))
     else:
-        sheets, headers, rows = tables
-        if extension == "csv":
-            write_csv(path, headers, rows, append=a.append)
-        else:
-            header_row = target.get("header_row", 1) if target is not None else 1
-            if (a.append or a.overwrite) and path.exists():
-                if a.append:
-                    check_append(path, sheets, header_row)  # fail before taking a backup
-                saved = backup(path, now)
-                risky = risky_features(path)
-                if risky:
-                    note = " Appended rows may fall outside its tables." if "tables" in risky and a.append else ""
-                    print(f"WARNING: {path} has {', '.join(risky)}; they may not survive this write.{note} "
-                          f"Backup: {saved}", file=sys.stderr)
-            write_xlsx(path, sheets, append=a.append, header_row=header_row)
+        write_tables(path, extension, tables, target, a, now)
     print(f"OK: wrote {path}")
     return 0
 

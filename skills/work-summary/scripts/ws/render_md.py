@@ -121,11 +121,14 @@ def _timesheet_table(rows: list) -> list:
     return lines
 
 
-def report_to_markdown(report: dict, states: list, timesheet: list | None, ahead_labels: dict | None = None) -> str:
+def report_to_markdown(report: dict, states: list, timesheet: list | None, ahead_labels: dict | None = None, *,
+                       with_sources: bool = True) -> str:
     """`ahead_labels` maps client -> the label of the period ahead (run.json `ahead_label`); the focus
-    heading reads `Focus for <label>`, or just `Focus` when the client has none."""
+    heading reads `Focus for <label>`, or just `Focus` when the client has none. `with_sources=False`
+    leaves out the `Sources:` line, so the text starts at the `# ...` heading (the email body)."""
     report_type = report.get("type", "report")
-    out = [sources_line(states), "", f"# {TITLES.get(report_type, 'Report')} — {report['period']['label']}"]
+    out = [sources_line(states), ""] if with_sources else []
+    out.append(f"# {TITLES.get(report_type, 'Report')} — {report['period']['label']}")
     if report_type == "timesheet":
         if timesheet is None:
             raise RuntimeFailure("a timesheet report needs timesheet.json; run timesheet.py confirm first")

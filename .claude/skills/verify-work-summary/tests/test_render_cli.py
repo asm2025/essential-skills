@@ -1,5 +1,6 @@
 import json
 import re
+import sys
 
 from ws import config as wsconfig
 from ws.items import Item, write_items
@@ -385,3 +386,78 @@ def test_summary_focus_citing_another_clients_item_is_refused_by_the_cli(tmp_pat
     result = run_script("render.py", "chat", "--run", run, "--report", path)
     assert result.returncode == 1 and result.stdout == ""
     assert "must cite at least one item" in result.stderr
+
+
+def test_file_html_is_the_email_body(tmp_path, run_script):
+    run, path = make_run(tmp_path, good_report())
+    out = tmp_path / "out" / "r.html"
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", out)
+    assert result.returncode == 0, result.stderr
+    (written,) = (tmp_path / "out").iterdir()
+    assert re.fullmatch(r"\d{14}-r\.html", written.name)
+    text = written.read_bytes().decode("utf-8")
+    assert text.startswith("<!DOCTYPE html>")
+    assert "font-family: Calibri" in text
+    assert "Shipped login — إطلاق" in text
+    assert "Sources:" not in text
+
+
+def test_file_html_bare_type(tmp_path, run_script):
+    cfg = wsconfig.default_config()
+    cfg["settings"]["output_dir"] = str(tmp_path / "reports")
+    wsconfig.save_config(cfg)
+    run, path = make_run(tmp_path, good_report())
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", "html")
+    assert result.returncode == 0, result.stderr
+    (written,) = (tmp_path / "reports").iterdir()
+    assert re.fullmatch(r"\d{14}-report-vigilix\.html", written.name)
+
+
+def test_html_refuses_append_and_target(tmp_path, run_script):
+    run, path = make_run(tmp_path, good_report())
+    bad_run, bad_path = tmp_path / "missing-run", tmp_path / "missing.json"
+    for extra in (["--append"], ["--target", "t"]):
+        for r, p in ((run, path), (bad_run, bad_path)):
+            result = run_script("render.py", "file", "--run", r, "--report", p, "--out", tmp_path / "x.html", *extra)
+            assert result.returncode == 2, result.stderr
+            assert "--append and --target are not supported for .html" in result.stderr
+    existing = tmp_path / "keep.html"
+    existing.write_text("old", encoding="utf-8")
+    replaced = run_script("render.py", "file", "--run", run, "--report", path, "--out", existing, "--overwrite")
+    assert replaced.returncode == 0, replaced.stderr
+    assert existing.read_bytes().decode("utf-8").startswith("<!DOCTYPE html>")
+
+
+HOSTILE = '<script>alert(1)</script> <img src="https://t.example/p.gif"> ![x](C:/secret.png)'
+
+
+def test_html_escapes_untrusted_entry_text(tmp_path, run_script):
+    report = good_report(sections={"highlights": [{"text": HOSTILE, "items": ["git:vigilix:portal:3f2a9c1"],
+                                                    "tag": None, "link": None}]})
+    run, path = make_run(tmp_path, report)
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "out" / "r.html")
+    assert result.returncode == 0, result.stderr
+    (written,) = (tmp_path / "out").iterdir()
+    html = written.read_bytes().decode("utf-8")
+    assert "&lt;script&gt;" in html
+    assert "<script" not in html and "<img" not in html and "file:" not in html
+    md = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "out" / "r.md")
+    assert md.returncode == 0, md.stderr
+    (md_file,) = [f for f in (tmp_path / "out").iterdir() if f.suffix == ".md"]
+    assert HOSTILE in md_file.read_bytes().decode("utf-8")
+
+
+def test_md_works_without_markdown_it(tmp_path, monkeypatch, capsys):
+    import render
+    from ws.cli import run_main
+
+    run, path = make_run(tmp_path, good_report())
+    monkeypatch.setitem(sys.modules, "markdown_it", None)
+    monkeypatch.delitem(sys.modules, "ws.email", raising=False)
+    monkeypatch.delitem(sys.modules, "ws.mdhtml", raising=False)
+    md = run_main(render.main, ["file", "--run", str(run), "--report", str(path), "--out", str(tmp_path / "x.md")])
+    assert md == 0, capsys.readouterr().err
+    html = run_main(render.main, ["file", "--run", str(run), "--report", str(path), "--out", str(tmp_path / "x.html")])
+    assert html == 1
+    assert "markdown-it-py is not installed" in capsys.readouterr().err
+    assert [f.suffix for f in tmp_path.glob("*x.*")] == [".md"]

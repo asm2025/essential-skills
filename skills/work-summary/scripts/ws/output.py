@@ -6,24 +6,24 @@ from pathlib import Path
 
 from ws.cli import UsageError
 
-FORMATS = ("md", "xlsx", "csv")
+FORMATS = ("md", "html", "xlsx", "csv")
 TIMESTAMP = "%Y%m%d%H%M%S"
 
 
 def is_bare_type(out: str) -> bool:
-    """True for `md`, `xlsx`, or `csv` given on its own (not a path)."""
+    """True for `md`, `html`, `xlsx`, or `csv` given on its own (not a path)."""
     return out.lower() in FORMATS
 
 
 def output_format(out: str) -> str:
-    """`md`, `xlsx`, or `csv`, from a bare type or a path's extension. Anything else is a UsageError."""
+    """`md`, `html`, `xlsx`, or `csv`, from a bare type or a path's extension. Anything else is a UsageError."""
     if is_bare_type(out):
         return out.lower()
     suffix = Path(out).suffix.lower()
     if suffix.lstrip(".") in FORMATS:
         return suffix.lstrip(".")
     shown = suffix or "no extension"
-    raise UsageError(f"cannot write {out!r}: {shown} is not supported (use .md, .xlsx, or .csv)")
+    raise UsageError(f"cannot write {out!r}: {shown} is not supported (use .md, .html, .xlsx, or .csv)")
 
 
 def _safe(text: str) -> str:
