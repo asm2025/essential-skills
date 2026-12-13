@@ -359,6 +359,17 @@ def test_render_reads_the_ahead_label_from_run_json(tmp_path, run_script):
     assert "### Focus" in result.stdout.splitlines()
 
 
+def test_ahead_label_is_trimmed_in_the_focus_heading(tmp_path, run_script):
+    sections = {"focus": [{"text": "Ship the portal", "items": ["git:vigilix:portal:3f2a9c1"], "tag": None,
+                           "link": None}]}
+    run, path = make_run(tmp_path, good_report(sections=sections))
+    meta = {"clients": {"vigilix": {"tz": "UTC", "ahead_label": "  the week of Dec 14 "}}}
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0, result.stderr
+    assert "### Focus for the week of Dec 14" in result.stdout.splitlines()
+
+
 def test_summary_focus_citing_another_clients_item_is_refused_by_the_cli(tmp_path, run_script):
     other = Item(id="git:acme:api:9", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="acme",
                  source="git", title="Other client's work")

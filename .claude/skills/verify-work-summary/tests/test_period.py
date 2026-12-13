@@ -264,6 +264,22 @@ def test_ahead_window_for_dates():
     assert w(date(2026, 1, 1), date(2026, 3, 31)) == (local(2026, 12, 12), "Fri Dec 11")  # capped, then floor
 
 
+def test_ahead_window_one_day_range_names_the_day():
+    w = lambda s, e: ahead_window(None, start=s, end=e, tz=TORONTO, work_week=MON_FRI, now=NOW)
+    assert w(date(2026, 12, 16), date(2026, 12, 16)) == (local(2026, 12, 18), "Thu Dec 17")  # not "Dec 17 \u2013 Dec 17"
+    assert w(date(2026, 12, 20), date(2026, 12, 20)) == (local(2026, 12, 22), "Mon Dec 21")  # a weekend range, a Monday window
+
+
+@pytest.mark.parametrize("word, start, end", [
+    ("fortnight", None, None),
+    (None, date(2026, 12, 7), None),
+    ("today", date(2026, 12, 7), date(2026, 12, 8)),
+])
+def test_ahead_window_bad_arguments_are_usage_errors(word, start, end):
+    with pytest.raises(UsageError):
+        ahead_window(word, start=start, end=end, tz=TORONTO, work_week=MON_FRI, now=NOW)
+
+
 def test_ahead_window_yesterday_on_a_friday_has_no_floor():
     friday = datetime(2026, 12, 11, 9, 0, tzinfo=TORONTO)
     assert ahead_window("yesterday", start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=friday) == (

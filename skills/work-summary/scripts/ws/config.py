@@ -411,8 +411,8 @@ def _validate_audiences(audiences, clients: dict, add) -> None:
 
 def _validate_targets(targets, add) -> None:
     """Besides the shape, refuse a target that still names the removed `next_steps` section (as
-    `section` or as a `{next_steps}` placeholder) with the replacement hint. Every script loads the
-    config through `load_valid_config`, so this stops them all, not only `config.py`; other fields
+    `section` or as a `{next_steps}` placeholder) with the replacement hint. Every script that loads the
+    validated config (`load_valid_config`) is stopped by it, not only `config.py`; other fields
     stay checked at render time."""
     if not isinstance(targets, dict):
         add("targets must be an object")

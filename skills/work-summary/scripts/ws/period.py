@@ -207,7 +207,11 @@ def ahead_window(
         first_day = end + timedelta(days=1)
         last_day = end + timedelta(days=n)
         window_end = _midnight(last_day + timedelta(days=1), tz)
-        label = f"{_month_day(max(today, first_day))} \u2013 {_month_day(last_day)}"
+        label_start = max(today, first_day)
+        label = (
+            _day_label(last_day) if label_start == last_day
+            else f"{_month_day(label_start)} \u2013 {_month_day(last_day)}"
+        )
     else:
         word = word or "this-week"
         if word == "today":
@@ -220,7 +224,7 @@ def ahead_window(
             this_start = today - timedelta(days=(today.weekday() - week_start_idx) % 7)
             first_day = this_start + timedelta(days=7) if word == "this-week" else this_start
             week = [first_day + timedelta(days=i) for i in range(7)]
-            last_day = max((d for d in week if d.weekday() in indexes), default=week[-1])
+            last_day = max(d for d in week if d.weekday() in indexes)
             window_end = _midnight(last_day + timedelta(days=1), tz)
             label = f"the week of {_month_day(first_day)}"
         else:  # this-month, last-month

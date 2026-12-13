@@ -416,6 +416,16 @@ def test_full_focus_entry_may_be_uncited():
     assert uncited_entries(report(clients)) == [("vigilix", "focus", "Next week: ship it")]
 
 
+def test_report_claiming_full_cannot_skip_the_summary_focus_rule():
+    # the selection says summary; the report's own `full` neither widens the level nor excuses an uncited focus
+    clients = [{"client": "vigilix", "level": "full", "hours_total": None,
+                "sections": {"focus": [entry("Next week: ship it", items=[])]}}]
+    errors = validate_report(report(clients), selection({"vigilix": "summary"}), ALLOWED)
+    assert len(errors) == 2
+    assert "level 'full' differs from the selection's 'summary'" in errors[0]
+    assert "focus #1" in errors[1] and "must cite at least one item" in errors[1]
+
+
 def test_summary_focus_rule_keeps_other_errors():
     owners = {"git:vigilix:portal:3f2a9c1": "vigilix", "git:acme:api:1": "acme"}
     clients = [{"client": "vigilix", "level": "summary", "hours_total": None,

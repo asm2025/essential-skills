@@ -181,31 +181,32 @@ def named_target(name: str, cfg: dict) -> dict:
 DEFAULT_SHEETS = {"report": "Report", "standup": "Standup", "timesheet": "Timesheet"}
 
 
-def read_ahead_labels(run: Path) -> dict:
-    """client -> the label of the period ahead (`the week of Dec 14`), from run.json. A run folder
-    collected before the label existed, or with no run.json, gives no label: the focus heading is then
-    just `Focus`."""
+def _run_clients(run: Path) -> dict:
+    """The `clients` object of run.json; empty when there is no run.json or it holds none."""
     if not (run / RUN_FILE).is_file():
         return {}
     meta = read_json(run / RUN_FILE)
     clients = meta.get("clients") if isinstance(meta, dict) else None
+    return clients or {}
+
+
+def read_ahead_labels(run: Path) -> dict:
+    """client -> the label of the period ahead (`the week of Dec 14`), from run.json. A run folder
+    collected before the label existed, or with no run.json, gives no label: the focus heading is then
+    just `Focus`."""
     labels = {}
-    for name, entry in (clients or {}).items():
+    for name, entry in _run_clients(run).items():
         label = entry.get("ahead_label") if isinstance(entry, dict) else None
         if isinstance(label, str) and label.strip():
-            labels[name] = label
+            labels[name] = label.strip()
     return labels
 
 
 def read_zones(run: Path) -> dict:
     """client -> ZoneInfo, from run.json (the client's time zone at collection). No run.json: no zones,
     and entry dates then keep the offset the item was stored with."""
-    if not (run / RUN_FILE).is_file():
-        return {}
-    meta = read_json(run / RUN_FILE)
-    clients = meta.get("clients") if isinstance(meta, dict) else None
     zones = {}
-    for name, entry in (clients or {}).items():
+    for name, entry in _run_clients(run).items():
         tz_name = entry.get("tz") if isinstance(entry, dict) else None
         if tz_name:
             try:
