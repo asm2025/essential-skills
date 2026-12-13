@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -29,11 +30,12 @@ class FakeMail:
         self.calls = []
         self.HTMLBody = ""
         self.Subject = self.To = self.CC = ""
-        self.SendUsingAccount = None
+        self.SendUsingAccount = self.account_at_display = None
         self._display_error, self._save_error = display_error, save_error
 
     def Display(self, modal):
         self.calls.append(("Display", modal, self.HTMLBody))
+        self.account_at_display = self.SendUsingAccount
         if self._display_error:
             raise self._display_error
         self.HTMLBody = SIGNATURE_BODY
@@ -92,6 +94,7 @@ def test_draft_saved_in_the_accounts_drafts_above_the_signature(monkeypatch):
     assert mine.items.added == [0] and mine.folder_ids == [16]
     assert other.items.added == [] and other.folder_ids == []
     assert mail.SendUsingAccount.SmtpAddress == "ahmed@flairstech.com"
+    assert mail.account_at_display is mail.SendUsingAccount  # chosen before Display
     assert mail.calls[0][:2] == ("Display", False)
     assert mail.calls[0][2] == ""  # the account was set, and nothing else filled in, before Display
     assert mail.HTMLBody == "<html><BODY lang=EN-US style='x'><div>R</div><p>-- Sig</p></BODY></html>"
@@ -104,6 +107,12 @@ def test_insert_above_signature_after_the_full_body_tag():
     body = '<html><BoDy lang=EN-US link="#0563C1" style=\'a: b\'>\r\n<p>Sig</p></BODY></html>'
     out = draft.insert_above_signature(body, "<i>R</i>")
     assert out == '<html><BoDy lang=EN-US link="#0563C1" style=\'a: b\'><i>R</i>\r\n<p>Sig</p></BODY></html>'
+
+
+def test_insert_above_signature_after_a_body_tag_with_a_gt_in_a_value():
+    body = "<html><body data-x='a>b' title=\"c>d\" lang=EN-US><p>Sig</p></body></html>"
+    out = draft.insert_above_signature(body, "<i>R</i>")
+    assert out == "<html><body data-x='a>b' title=\"c>d\" lang=EN-US><i>R</i><p>Sig</p></body></html>"
 
 
 def test_insert_above_signature_without_body_tag():
@@ -140,6 +149,24 @@ def test_com_error_is_one_line(monkeypatch):
     assert str(info.value).startswith("Outlook error:") and "no Drafts folder" in str(info.value)
 
 
+def test_com_error_while_listing_accounts_is_one_line(monkeypatch):
+    class Broken:
+        def __iter__(self):
+            raise FakeComError("accounts unavailable")
+
+    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    monkeypatch.setattr(outlook_com, "_open_namespace", lambda: FakeNamespace(Broken()))
+    with pytest.raises(RuntimeFailure, match="^Outlook error: accounts unavailable$"):
+        draft.save_draft("a@x.com", "S", [], [], "<div>R</div>")
+
+
+def test_error_without_a_message_names_its_type(monkeypatch):
+    use(monkeypatch, account("a@x.com", FakeStore(FakeMail(display_error=OSError()))))
+    with pytest.raises(RuntimeFailure) as info:
+        draft.save_draft("a@x.com", "S", [], [], "<div>R</div>")
+    assert str(info.value) == "Outlook error: OSError"
+
+
 def test_odd_com_objects_are_one_line(monkeypatch):
     use(monkeypatch, Fake(SmtpAddress="a@x.com"))  # no DeliveryStore
     with pytest.raises(RuntimeFailure) as info:
@@ -152,4 +179,6 @@ def test_odd_com_objects_are_one_line(monkeypatch):
 
 def test_send_never_appears():
     for name in ("ws/draft.py", "render.py"):
-        assert ".Send(" not in (SCRIPTS / name).read_text(encoding="utf-8")
+        source = (SCRIPTS / name).read_text(encoding="utf-8")
+        assert ".Send(" not in source
+        assert not re.search(r"""["']Send["']""", source), "getattr route to Send"

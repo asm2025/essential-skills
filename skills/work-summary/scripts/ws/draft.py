@@ -14,7 +14,8 @@ from ws.sources.base import SourceUnavailable
 
 _DRAFTS_FOLDER = 16  # olFolderDrafts
 _MAIL_ITEM = 0  # olMailItem
-_BODY_OPEN = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
+# A `>` inside a quoted attribute value does not end the tag.
+_BODY_OPEN = re.compile(r"""<body\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE)
 
 
 def insert_above_signature(html_body: str, fragment: str) -> str:
@@ -35,10 +36,10 @@ def save_draft(address: str, subject: str, to: list[str], cc: list[str], fragmen
         namespace = outlook_com._open_namespace()
     except SourceUnavailable as exc:
         raise RuntimeFailure(f"drafts need classic Outlook on Windows: {exc}") from None
-    account = outlook_com._find_account(namespace, address)
-    if account is None:
-        raise RuntimeFailure(f"add {address} to classic Outlook")
     try:
+        account = outlook_com._find_account(namespace, address)
+        if account is None:
+            raise RuntimeFailure(f"add {address} to classic Outlook")
         # The account's own store, not the profile's default one.
         drafts = account.DeliveryStore.GetDefaultFolder(_DRAFTS_FOLDER)
         mail = drafts.Items.Add(_MAIL_ITEM)
@@ -51,4 +52,5 @@ def save_draft(address: str, subject: str, to: list[str], cc: list[str], fragmen
         mail.CC = "; ".join(cc)
         mail.Save()
     except (*outlook_com._com_errors(), AttributeError, OSError) as exc:
-        raise RuntimeFailure(f"Outlook error: {' '.join(str(exc).split())}") from None
+        message = " ".join(str(exc).split()) or type(exc).__name__
+        raise RuntimeFailure(f"Outlook error: {message}") from None
