@@ -2,6 +2,8 @@ import json
 import re
 import sys
 
+import pytest
+
 from ws import config as wsconfig
 from ws.items import Item, write_items
 
@@ -461,3 +463,31 @@ def test_md_works_without_markdown_it(tmp_path, monkeypatch, capsys):
     assert html == 1
     assert "markdown-it-py is not installed" in capsys.readouterr().err
     assert [f.suffix for f in tmp_path.glob("*x.*")] == [".md"]
+
+
+def test_load_email_names_an_import_error_that_is_not_a_known_package(monkeypatch):
+    import render
+    from ws.cli import RuntimeFailure
+
+    def broken(name):
+        raise ImportError("cannot import name 'x'\nfrom 'ws.mdhtml'")
+
+    monkeypatch.setattr(render.importlib, "import_module", broken)
+    with pytest.raises(RuntimeFailure) as caught:
+        render.load_email()
+    message = str(caught.value)
+    assert "None" not in message and "\n" not in message
+    assert "cannot import name 'x' from 'ws.mdhtml'" in message
+    assert "python -m pip install -r" in message
+
+
+def test_file_html_for_a_timesheet_report(tmp_path, run_script):
+    rows = [{"date": "2026-12-07", "client": "vigilix", "project": "Portal", "task": "Login", "task_key": "",
+             "proposed_hours": 2, "final_hours": 2.5, "basis": "meeting 45m", "items": [], "confirmed_at": "x"}]
+    run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=rows)
+    result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "out" / "t.html")
+    assert result.returncode == 0, result.stderr
+    (written,) = (tmp_path / "out").iterdir()
+    text = written.read_bytes().decode("utf-8")
+    assert text.startswith("<!DOCTYPE html>") and "Sources:" not in text
+    assert "Portal" in text and "2.5" in text

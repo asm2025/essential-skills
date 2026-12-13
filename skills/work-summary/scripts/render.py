@@ -179,8 +179,11 @@ def load_email():
     try:
         email = importlib.import_module("ws.email")
     except ImportError as exc:
-        package = _PACKAGES.get((exc.name or "").split(".")[0], exc.name)
-        raise RuntimeFailure(f"{package} is not installed. Run: python -m pip install -r {REQUIREMENTS}") from exc
+        package = _PACKAGES.get((exc.name or "").split(".")[0])
+        hint = f"Run: python -m pip install -r {REQUIREMENTS}"
+        if package is None:  # not one of the three packages: say what failed, in one line
+            raise RuntimeFailure(f"cannot load the email module ({' '.join(str(exc).split())}). {hint}") from exc
+        raise RuntimeFailure(f"{package} is not installed. {hint}") from exc
     return email
 
 
