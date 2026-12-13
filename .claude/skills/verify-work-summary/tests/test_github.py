@@ -171,6 +171,10 @@ class FakeGh:
         if args == ["api", "user", "--jq", ".login"]:
             return LOGIN + "\n"
         if args[:2] == ["search", "prs"]:
+            if "--state" in args:  # the searches for the open pull requests ahead
+                if "--review-requested" in args:
+                    return json.dumps([load("pr_open_review.json")])
+                return json.dumps([load("pr_open_authored.json")])
             if "--author" in args:
                 return json.dumps([load("pr.json")])
             return json.dumps([load("pr_review.json")])
@@ -224,6 +228,130 @@ def test_search_limit_warning_says_to_start_later(capsys, monkeypatch):
     err = capsys.readouterr().err
     assert "pull requests of this period may be missing (read a period that starts later)" in err
     assert "shorter period" not in err
+
+
+def open_searches(gh):
+    return [c for c in gh.calls if c[:2] == ["search", "prs"] and "--state" in c]
+
+
+def test_review_requested_pr_is_an_upcoming_item():
+    gh = FakeGh()
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, gh, now=NOW)
+    item = next(i for i in items if i.id == "github:vigilix:portal:pr:60:review-requested")
+    assert item.kind == "pull_request"
+    assert item.source == "github"
+    assert item.title == "Review requested: PR #60: Rework PMNV-91 retry policy"
+    assert item.detail == "state: open; review requested"
+    assert item.link == "https://github.com/acme/portal/pull/60"
+    assert item.refs == ["PMNV-91"]
+    assert item.flags == ["upcoming"]
+    assert item.start == NOW.isoformat()
+    assert item.end is None
+    assert (item.client, item.project) == ("vigilix", "portal")
+    item_from_dict(json.loads(json.dumps(item.__dict__)))  # matches the schema
+    search = next(c for c in open_searches(gh) if "--review-requested" in c)
+    assert search[search.index("--review-requested") + 1] == "@me"
+    assert search[search.index("--repo") + 1] == "acme/portal"
+    assert search[search.index("--state") + 1] == "open"
+    assert "--updated" not in search
+    assert search[search.index("--limit") + 1] == github.SEARCH_LIMIT
+    assert search[search.index("--json") + 1] == github.SEARCH_FIELDS
+
+
+def test_open_authored_pr_outside_the_period_is_upcoming():
+    gh = FakeGh()
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, gh, now=NOW)
+    item = next(i for i in items if i.id == "github:vigilix:portal:pr:61")
+    assert item.detail == "state: open"
+    assert item.title == "Draft PMNV-92 audit log"
+    assert item.flags == ["upcoming"]
+    assert item.start == NOW.isoformat()
+    search = next(c for c in open_searches(gh) if "--author" in c)
+    assert search[search.index("--author") + 1] == "@me"
+    assert search[search.index("--state") + 1] == "open"
+    assert "--updated" not in search
+
+
+def test_open_authored_pr_read_for_the_period_keeps_its_period_item():
+    class Open(FakeGh):
+        def __call__(self, args):
+            if args[:2] == ["search", "prs"] and "--state" in args and "--author" in args:
+                self.calls.append(list(args))
+                return json.dumps([dict(load("pr.json"), state="open")])
+            return super().__call__(args)
+
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, Open(), now=NOW)
+    same = [i for i in items if i.id == "github:vigilix:portal:pr:42"]
+    assert len(same) == 1
+    assert same[0].flags == []
+    assert same[0].start == "2026-12-08T14:30:00+00:00"
+    assert same[0].detail == "state: closed"
+
+
+def test_no_ahead_searches_without_now():
+    gh = FakeGh()
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, gh)
+    assert open_searches(gh) == []
+    assert not any("upcoming" in i.flags for i in items)
+
+
+def test_failed_ahead_search_keeps_the_period_items(capsys):
+    gh = FakeGh(fail_on="--review-requested")
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, gh, now=NOW)
+    assert sorted(i.id for i in items) == [
+        "github:vigilix:portal:pr:42",
+        "github:vigilix:portal:review-comment:7001",
+        "github:vigilix:portal:review:9001",
+    ]
+    err = capsys.readouterr().err
+    assert "WARNING: github could not read the open pull requests in portal: HTTP 404: Not Found" in err
+
+
+def test_failed_authored_ahead_search_drops_both_ahead_lists(capsys):
+    gh = FakeGh()
+    real = gh.__call__
+
+    def fail_authored(args):
+        if args[:2] == ["search", "prs"] and "--state" in args and "--author" in args:
+            raise GhError("rate limited")
+        return real(args)
+
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, fail_authored, now=NOW)
+    assert not any("upcoming" in i.flags for i in items)
+    assert "could not read the open pull requests in portal: rate limited" in capsys.readouterr().err
+
+
+def test_ahead_search_limit_warning_names_open_pull_requests(capsys, monkeypatch):
+    class Full(FakeGh):
+        def __call__(self, args):
+            if args[:2] == ["search", "prs"] and "--review-requested" in args:
+                self.calls.append(list(args))
+                return json.dumps([load("pr_open_review.json")])
+            return super().__call__(args)
+
+    monkeypatch.setattr(github, "SEARCH_LIMIT", "1")
+    github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, Full(), now=NOW)
+    err = capsys.readouterr().err
+    assert (
+        "WARNING: github search for open pull requests in acme/portal hit the 1 result limit; "
+        "some open pull requests may be missing"
+    ) in err
+    assert err.count("read a period that starts later") == 2  # the two period searches only
+
+
+def test_collect_github_passes_the_run_time_to_the_reader(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "gh", "https://github.com/acme/portal.git")
+    gh = FakeGh()
+    monkeypatch.setattr(github.shutil, "which", lambda name: "gh")
+    monkeypatch.setattr(github, "run_gh", gh)
+    ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
+    ((_, items),) = list(github.collect_github({}, "vigilix", client_cfg(("portal", repo)), PERIOD, ctx))
+    ahead = [i for i in items if "upcoming" in i.flags]
+    assert sorted(i.id for i in ahead) == [
+        "github:vigilix:portal:pr:60:review-requested",
+        "github:vigilix:portal:pr:61",
+    ]
+    assert {i.start for i in ahead} == {NOW.isoformat()}
 
 
 def test_ssh_alias_resolves_to_github(monkeypatch):
@@ -408,7 +536,7 @@ def test_collect_github_targets(tmp_path, monkeypatch):
     cfg = client_cfg(("portal", repo), ("portal-twin", twin), ("other", other))
     results = list(github.collect_github({}, "vigilix", cfg, PERIOD, ctx))
     assert [target for target, _ in results] == ["portal"]  # one GitHub repo, read once
-    assert len(results[0][1]) == 3
+    assert len(results[0][1]) == 5  # three from the period, two open pull requests ahead
     assert gh.calls[0] == ["auth", "status", "--hostname", "github.com"]  # not whatever host gh lists first
     assert gh.calls[1] == ["api", "user", "--jq", ".login"]
 

@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from functools import partial
 
 from ws.items import Item, extract_refs, in_period
@@ -135,6 +136,37 @@ def pr_to_item(pr: dict, repo: str, client: str) -> Item:
     )
 
 
+def open_pr_item(pr: dict, repo: str, client: str, now: datetime, review_requested: bool) -> Item:
+    """An open pull request that waits on me, ahead of the run: no hours, never merged.
+
+    `review_requested` is a pull request someone asked me to review; otherwise it is one I opened.
+    """
+    number = pr["number"]
+    title = pr.get("title") or ""
+    if review_requested:
+        item_id = f"github:{client}:{repo}:pr:{number}:review-requested"
+        item_title = f"Review requested: PR #{number}: {title}"
+        detail = "state: open; review requested"
+    else:
+        item_id = f"github:{client}:{repo}:pr:{number}"
+        item_title = title
+        detail = "state: open"
+    return Item(
+        id=item_id,
+        source="github",
+        kind="pull_request",
+        start=now.isoformat(),
+        end=None,
+        title=item_title,
+        detail=detail,
+        client=client,
+        project=repo,
+        link=pr.get("url"),
+        refs=extract_refs(title),
+        flags=["upcoming"],
+    )
+
+
 def review_to_item(review: dict, pr: dict, repo: str, client: str) -> Item:
     """A review I gave on `pr`, from `repos/o/r/pulls/<n>/reviews`."""
     state = str(review.get("state") or "commented").lower().replace("_", " ")
@@ -202,8 +234,14 @@ def review_comments_by(
     return items
 
 
-def read_repo(repo: str, slug: str, client: str, login: str, period: Period, gh=None) -> list[Item]:
-    """The client's GitHub items in one repo. Raises TargetUnavailable when `gh` fails for it."""
+def read_repo(
+    repo: str, slug: str, client: str, login: str, period: Period, gh=None, now: datetime | None = None
+) -> list[Item]:
+    """The client's GitHub items in one repo. Raises TargetUnavailable when `gh` fails for it.
+
+    With `now`, the open pull requests that wait on me are read too, as `upcoming` items starting
+    at `now`; a failure there costs those items only, never the period's.
+    """
     gh = gh or run_gh
     updated = f">={to_utc_z(period.start)}"  # no upper bound: a later update must not hide an earlier PR
     since = to_utc_z(period.start)
@@ -218,6 +256,20 @@ def read_repo(repo: str, slug: str, client: str, login: str, period: Period, gh=
             print(
                 f"WARNING: github search in {slug} hit the {SEARCH_LIMIT} result limit; "
                 "pull requests of this period may be missing (read a period that starts later)",
+                file=sys.stderr,
+            )
+        return found
+
+    def search_open(who: str) -> list[dict]:
+        text = gh([
+            "search", "prs", "--repo", slug, who, "@me", "--state", "open",
+            "--limit", SEARCH_LIMIT, "--json", SEARCH_FIELDS,
+        ])
+        found = _load_list(text)
+        if len(found) >= int(SEARCH_LIMIT):
+            print(
+                f"WARNING: github search for open pull requests in {slug} hit the {SEARCH_LIMIT} "
+                "result limit; some open pull requests may be missing",
                 file=sys.stderr,
             )
         return found
@@ -241,6 +293,20 @@ def read_repo(repo: str, slug: str, client: str, login: str, period: Period, gh=
             items.setdefault(item.id, item)
     except GhError as exc:
         raise TargetUnavailable(repo, str(exc)) from exc
+    if now is not None:
+        try:
+            ahead: dict[str, Item] = {}
+            for pr in search_open("--review-requested"):
+                item = open_pr_item(pr, repo, client, now, review_requested=True)
+                ahead.setdefault(item.id, item)
+            for pr in search_open("--author"):
+                item = open_pr_item(pr, repo, client, now, review_requested=False)
+                ahead.setdefault(item.id, item)
+        except GhError as exc:
+            print(f"WARNING: github could not read the open pull requests in {repo}: {exc}", file=sys.stderr)
+        else:
+            for item_id, item in ahead.items():
+                items.setdefault(item_id, item)  # a pull request the period read holds keeps its item
     return sorted(items.values(), key=lambda i: (i.start, i.id))
 
 
@@ -274,6 +340,6 @@ def collect_github(
     if not login:
         raise SourceUnavailable("gh not signed in")
     return TargetIterator(
-        (repo, partial(read_repo, repo, slug, client, login, period))
+        (repo, partial(read_repo, repo, slug, client, login, period, now=ctx.now))
         for repo, slug in github_repos(client_cfg)
     )
