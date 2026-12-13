@@ -198,7 +198,9 @@ def cmd_entity(a) -> int:
         if a.before:
             wsconfig.insert_rule_before(cfg, a.key, a.before)
         commit(cfg)
-        zone = f" (time zone {entry['timezone']})" if spec.name == "client" else ""
+        zone = ""
+        if spec.name == "client":
+            zone = f" (time zone {entry['timezone']})" if entry.get("timezone") else " (no time zone set: the machine's zone is used)"
         print(f"added {spec.name} {a.key}{zone}")
     else:
         wsconfig.update_entity(cfg, spec.name, a.key, values, a.client)

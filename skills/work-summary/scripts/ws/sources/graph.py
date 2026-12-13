@@ -78,6 +78,7 @@ def signed_in_client(mailbox: dict, allow_plaintext: bool, sign_in: bool = False
     it the mailbox is skipped with the way to fix it.
     """
     name = mailbox["name"]
+    refresh = lambda: graph_auth.silent_token(mailbox, allow_plaintext)  # noqa: E731
     try:
         token = graph_auth.silent_token(mailbox, allow_plaintext)
     except (RuntimeFailure, OSError, ValueError) as exc:
@@ -95,7 +96,8 @@ def signed_in_client(mailbox: dict, allow_plaintext: bool, sign_in: bool = False
             token = graph_auth.sign_in_for_session(mailbox)
         except (RuntimeFailure, OSError, ValueError) as exc:
             raise TargetUnavailable(name, f"sign-in failed: {exc}") from exc
-    return GraphClient(token)
+        refresh = lambda: graph_auth.session_token(mailbox)  # noqa: E731 - the in-memory app refreshes it
+    return GraphClient(token, refresh=refresh)
 
 
 # --- converters ---------------------------------------------------------------------------

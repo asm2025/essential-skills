@@ -553,6 +553,37 @@ def test_cli_end_to_end(tmp_path, run_script, home_config):
     assert {i.client for i in read_items(run / "hours-items.jsonl")} == {"vigilix"}
 
 
+def test_a_future_connector_meeting_is_flagged_upcoming_and_not_merged(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    run = mkrun(tmp_path / "run")
+    (run / "run.json").write_text(json.dumps({"created": "2026-12-08T12:00:00+00:00"}), encoding="utf-8")
+    future = dict(start="2026-12-09T10:00:00+00:00", end="2026-12-09T11:00:00+00:00")
+    past = dict(start="2026-12-07T10:00:00+00:00", end="2026-12-07T11:00:00+00:00")
+    write_items(run / "items-graph.jsonl", [
+        mk("cal-future", client="vigilix", flags=["upcoming"], title="Sync", **future),  # flagged by collect
+        mk("cal-past", client="vigilix", title="Review", **past),
+    ])
+    write_items(run / "items-connector-fathom.jsonl", [
+        mk("note-future", source="fathom", title="Sync", people=["carol@vigilix.com"], **future),  # no flag yet
+        mk("note-past", source="fathom", title="Review", people=["carol@vigilix.com"], **past),
+        mk("email", kind="email_sent", source="fathom", client="vigilix", **future),  # not a meeting: never flagged
+    ])
+    r = run_script("assign.py", "--run", run, "--client", "vigilix")
+    assert r.returncode == 0, r.stderr
+    hours = {i.id: i for i in read_items(run / "hours-items.jsonl")}
+    assert hours["note-future"].flags == ["upcoming"] and hours["cal-future"].flags == ["upcoming"]
+    assert "email" in hours and "upcoming" not in hours["email"].flags
+    assert "note-past" not in hours and "upcoming" not in hours["cal-past"].flags  # the past pair still merges
+
+
+def test_assign_without_a_run_time_does_not_flag(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    run = mkrun(tmp_path / "run")  # run.json is {} here
+    write_items(run / "items-connector-x.jsonl", [mk("m", source="fathom", client="vigilix", start="2099-01-01T10:00:00+00:00", end="2099-01-01T11:00:00+00:00")])
+    assert run_script("assign.py", "--run", run, "--client", "vigilix").returncode == 0
+    assert read_items(run / "hours-items.jsonl")[0].flags == []
+
+
 def test_cli_failed_run_leaves_no_stale_outputs(tmp_path, run_script, home_config):
     cfg = make_cfg(audiences={"board": {"clients": {"vigilix": "full"}}})
     home_config(cfg)

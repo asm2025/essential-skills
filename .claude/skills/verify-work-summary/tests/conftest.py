@@ -19,12 +19,18 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.delenv("WORK_SUMMARY_CONFIG", raising=False)
 
 
+@pytest.fixture(scope="session")
+def empty_git_config(tmp_path_factory):
+    """One empty config file for the whole session, outside every test's own tmp_path (tests list it)."""
+    path = tmp_path_factory.mktemp("gitconfig") / "empty-gitconfig"
+    path.write_text("", encoding="utf-8")
+    return path
+
+
 @pytest.fixture(autouse=True)
-def isolated_git_config(tmp_path, monkeypatch):
+def isolated_git_config(empty_git_config, monkeypatch):
     """The machine's git config (a global user, a commit template, signing) never reaches a test."""
-    empty = tmp_path / "empty-gitconfig"
-    empty.write_text("", encoding="utf-8")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty_git_config))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
@@ -58,9 +64,9 @@ def no_session_tokens():
     """A token a test signs in for lives in memory only; no test may see another's."""
     from ws import graph_auth
 
-    graph_auth.SESSION_TOKENS.clear()
+    graph_auth.SESSIONS.clear()
     yield
-    graph_auth.SESSION_TOKENS.clear()
+    graph_auth.SESSIONS.clear()
 
 
 @pytest.fixture

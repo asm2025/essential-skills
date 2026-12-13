@@ -251,6 +251,7 @@ def test_token_store_kind(monkeypatch, file_cache):
 
 def test_session_sign_in_keeps_the_token_in_memory_only(monkeypatch, fake_app, tmp_path):
     broken_store(monkeypatch)
+    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]  # msal caches it
     announced = []
     token = graph_auth.sign_in_for_session(MAILBOX, announce=announced.append)
     assert token == SECRET
@@ -263,9 +264,32 @@ def test_session_sign_in_keeps_the_token_in_memory_only(monkeypatch, fake_app, t
     home = Path(os.environ["WORK_SUMMARY_HOME"])
     assert not graph_auth.cache_path(MAILBOX).exists()
     assert not [p for p in home.rglob("*") if p.is_file() and SECRET in p.read_text(errors="ignore")]
-    # the second call in this process reuses it: no second sign-in
+    # the second call in this process reuses the app: no second sign-in
     assert graph_auth.sign_in_for_session(MAILBOX, announce=announced.append) == SECRET
     assert len(fake_app.instances) == 1
+
+
+def test_a_session_token_is_refreshed_through_the_in_memory_app_when_it_expires(fake_app):
+    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    assert graph_auth.sign_in_for_session(MAILBOX, announce=lambda line: None) == SECRET
+    app = fake_app.instances[-1]
+    fake_app.silent = {"access_token": "FRESH-TOKEN"}  # the first token has expired; msal refreshes it
+    assert graph_auth.session_token(MAILBOX) == "FRESH-TOKEN"
+    assert graph_auth.sign_in_for_session(MAILBOX) == "FRESH-TOKEN"  # a later batch gets the fresh one too
+    silent = [c for c in app.calls if c[0] == "silent"]
+    assert len(silent) == 2 and silent[0][1] == graph_auth.scopes_for(MAILBOX)
+    assert len(fake_app.instances) == 1 and [c[0] for c in app.calls].count("interactive") == 1  # never asks again
+    assert isinstance(app.token_cache, msal.TokenCache)
+    assert not graph_auth.cache_path(MAILBOX).exists()
+
+
+def test_a_session_whose_refresh_fails_says_so(fake_app):
+    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    graph_auth.sign_in_for_session(MAILBOX, announce=lambda line: None)
+    fake_app.silent = {"error": "invalid_grant", "error_description": "AADSTS70043: token expired"}
+    with pytest.raises(graph_auth.GraphAuthError, match="AADSTS70043"):
+        graph_auth.session_token(MAILBOX)
+    assert graph_auth.session_token({**MAILBOX, "name": "never-signed-in"}) is None
 
 
 def test_session_sign_in_falls_back_to_the_device_code(fake_app):
@@ -279,11 +303,11 @@ def test_session_sign_in_falls_back_to_the_device_code(fake_app):
 def test_session_sign_in_device_code_flag_and_failure(fake_app):
     graph_auth.sign_in_for_session(MAILBOX, device_code=True, announce=lambda line: None)
     assert [c[0] for c in fake_app.instances[-1].calls] == ["initiate", "device"]
-    graph_auth.SESSION_TOKENS.clear()
+    graph_auth.SESSIONS.clear()
     fake_app.interactive = {"error_description": "AADSTS65001: consent"}
     with pytest.raises(graph_auth.GraphAuthError, match="admin consent required"):
         graph_auth.sign_in_for_session({**MAILBOX, "name": "other"}, announce=lambda line: None)
-    assert "other" not in graph_auth.SESSION_TOKENS
+    assert "other" not in graph_auth.SESSIONS
 
 
 def test_silent_token_opens_the_cache_once(fake_app, monkeypatch):

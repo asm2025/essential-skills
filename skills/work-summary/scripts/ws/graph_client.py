@@ -5,7 +5,7 @@ nothing beyond the standard library. No error message ever holds the token.
 """
 
 import time
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 BASE = "https://graph.microsoft.com/v1.0"
 TIMEOUT_SECONDS = 30
@@ -48,7 +48,10 @@ class GraphClient:
     back in UTC (no Windows time-zone table is needed) and message ids survive folder moves. `session` is anything with `requests.Session.get`'s shape.
     """
 
-    def __init__(self, token: str, session: Any = None):
+    def __init__(self, token: str, session: Any = None, refresh: Callable[[], str | None] | None = None):
+        """`refresh` returns a fresh access token (or None). When Graph answers 401 the call is made
+        once more with it, so a run that outlasts the token's lifetime goes on."""
+        self._refresh = refresh
         if session is None:
             import requests
 
@@ -66,6 +69,21 @@ class GraphClient:
         raise GraphError("a link outside Microsoft Graph was not followed")
 
     def _request(self, url: str, params: dict | None, accept: str | None = None):
+        try:
+            return self._send(url, params, accept)
+        except GraphError as exc:
+            if exc.status != 401 or self._refresh is None:
+                raise
+            try:
+                token = self._refresh()
+            except Exception:  # noqa: BLE001 - whatever went wrong, the 401 is what the owner needs to see
+                token = None
+            if not token:
+                raise exc from None
+            self._headers["Authorization"] = f"Bearer {token}"
+            return self._send(url, params, accept)
+
+    def _send(self, url: str, params: dict | None, accept: str | None = None):
         headers = dict(self._headers)
         if accept:
             headers["Accept"] = accept

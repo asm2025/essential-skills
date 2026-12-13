@@ -19,8 +19,8 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
 from ws.cli import RuntimeFailure
-from ws.fsutil import replace_via_temp
 from ws.entries import entry_date, entry_link, entry_sources
+from ws.fsutil import replace_via_temp
 from ws.output import TIMESTAMP
 from ws.report import SECTIONS
 

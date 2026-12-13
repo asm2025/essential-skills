@@ -42,7 +42,7 @@ import json
 import shutil
 import sys
 import tempfile
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -55,7 +55,7 @@ from ws.items import write_items  # noqa: E402
 from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
 from ws.remotes import clear_origin_cache  # noqa: E402
 from ws.runfolder import RUN_FILE, SOURCES_FILE, foreign_entries  # noqa: E402
-from ws.times import parse_source_time  # noqa: E402
+from ws.upcoming import flag_upcoming  # noqa: E402
 from ws.sources import CONFIGURED, READERS  # noqa: E402
 from ws.sources.base import (  # noqa: E402
     RunContext,
@@ -141,21 +141,6 @@ def sign_in_choice(text: str | None, cfg: dict, clients: list):
             f"(graph mailboxes: {', '.join(known)})"
         )
     return frozenset(names)
-
-
-def flag_upcoming(items: list, now: datetime) -> list:
-    """Items with the `upcoming` flag added to every meeting that starts after `now`.
-
-    Done here, once, whatever the reader did: a period that runs to today or later (`--to`) reads
-    events that have not happened yet, and they must never count as work done or as "done".
-    """
-    out = []
-    for item in items:
-        start = parse_source_time(item.start)
-        if item.kind == "meeting" and "upcoming" not in item.flags and start is not None and start > now:
-            item = replace(item, flags=[*item.flags, "upcoming"])
-        out.append(item)
-    return out
 
 
 def run_reader(reader, source: str, cfg: dict, client: str, client_cfg: dict, period, ctx: RunContext):

@@ -17,12 +17,14 @@ items, without the email, meeting, chat, and transcript items of a summary clien
 item of an hours client. hours-items.jsonl holds every selected client's items (timesheet.py reads
 it). unassigned.jsonl holds the items that got no client. With --combined the unassigned items are
 also in report-items.jsonl. counts are the items per selected client in hours-items.jsonl.
+Meetings that start after the run began (run.json `created`) get the `upcoming` flag, connector items included, before any merging.
 Items with a duplicate id across files keep the first (duplicate_ids counts the dropped ones);
 dropped_other_clients counts items of clients outside the selection. An invalid item line exits 1, naming the
 file and line.
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -33,6 +35,8 @@ from ws.assign import assign_clients, count_dropped, levels_for, merge_meetings,
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.fsutil import write_json_atomic, write_text_atomic  # noqa: E402
 from ws.items import items_to_text, read_items  # noqa: E402
+from ws.times import parse_source_time  # noqa: E402
+from ws.upcoming import flag_upcoming  # noqa: E402
 from ws.runfolder import DERIVED_FILES, RUN_FILE, SELECTION_FILE as SELECTION  # noqa: E402
 
 OUTPUTS = DERIVED_FILES  # the four outputs and the timesheet files derived from them
@@ -59,6 +63,18 @@ def read_run_items(run_dir: Path) -> tuple:
             seen.add(item.id)
             items.append(item)
     return items, duplicates
+
+
+def flag_upcoming_by_run_time(items: list, run_dir: Path) -> list:
+    """Flag meetings that start after the run began, connector items included (`collect.py` flags only
+    its readers' items). Skipped when run.json holds no valid `created` time. Run before merging, so a
+    meeting that has not happened is never merged into one that has."""
+    try:
+        meta = json.loads((run_dir / RUN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return items
+    now = parse_source_time(meta.get("created")) if isinstance(meta, dict) else None
+    return flag_upcoming(items, now) if now is not None else items
 
 
 def remove_outputs(run_dir: Path) -> None:
@@ -119,6 +135,7 @@ def main(argv) -> int:
         mode, name = "client", a.client or next(iter(levels))
 
     read, duplicates = read_run_items(run_dir)
+    read = flag_upcoming_by_run_time(read, run_dir)
     items = merge_meetings(assign_clients(read, cfg), cfg)
     report, hours, unassigned = select_items(items, levels, a.combined)
     dropped = count_dropped(items, levels)

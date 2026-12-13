@@ -345,14 +345,21 @@ def _validate_client(cname: str, client: dict, mailbox_names: dict, add) -> None
             add(f"{where}: bitbucket {bb['workspace']!r} needs an email")
 
 
-def _check_no_shared_values(clients: dict, field: str, normalize, what: str, add) -> None:
-    """A domain or author email may belong to one client only, compared without case."""
+def _check_no_shared_values(
+    clients: dict, field: str, normalize, what: str, add, across_clients: bool = True
+) -> None:
+    """A value may be listed once, compared without case; across clients too when `across_clients`.
+
+    A domain belongs to one client (it assigns mail and meetings). An author email does not: one
+    personal git address may be the owner's on several clients, so only a repeat inside one client
+    is an error.
+    """
     owners: dict = {}
     for cname, client in clients.items():
         if not isinstance(client, dict) or not _is_str_list(client.get(field)):
             continue
         for value in client[field]:
-            key = normalize(value)
+            key = normalize(value) if across_clients else (cname, normalize(value))
             if key in owners:
                 where = "twice in" if owners[key] == cname else f"in clients {owners[key]!r} and"
                 add(f"{what} {value!r} is listed {where} {cname!r}; each belongs to one client")
@@ -369,7 +376,7 @@ def _validate_clients(clients: dict, add) -> None:
         _validate_client(cname, client, mailbox_names, add)
     _check_unique_names(clients, "client", add)
     _check_no_shared_values(clients, "domains", lambda d: d.strip().lower().lstrip("@"), "domain", add)
-    _check_no_shared_values(clients, "author_emails", lambda e: e.strip().lower(), "author email", add)
+    _check_no_shared_values(clients, "author_emails", lambda e: e.strip().lower(), "author email", add, across_clients=False)
 
 
 def _validate_audiences(audiences, clients: dict, add) -> None:

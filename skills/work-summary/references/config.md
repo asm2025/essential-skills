@@ -47,7 +47,7 @@ Eleven entities. Those marked "client" are stored inside a client and need `--cl
 
 ### `client`
 
-A key of `clients`. The name becomes part of file names, so it may use only letters, digits, `.`, `_`, and `-`, and starts with a letter or digit; two names that differ only by case are duplicates. `client add` prints the time zone it stored. A domain or an author email may be listed for one client only (compared without case). `config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto`.
+A key of `clients`. The name becomes part of file names, so it may use only letters, digits, `.`, `_`, and `-`, and starts with a letter or digit; two names that differ only by case are duplicates. `client add` prints the time zone it stored. A domain may be listed for one client only (compared without case). An author email may be listed for several clients (one personal git address is the owner's on each), but not twice for one client. `config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto`.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|

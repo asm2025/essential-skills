@@ -4,7 +4,8 @@ One token cache per mailbox, `<home>/tokens/<mailbox>.bin`, encrypted by `msal-e
 on Windows, Keychain on macOS, libsecret on Linux). Where no encrypted store works, tokens are not
 cached unless `settings.allow_plaintext_token_cache` is true (a plain file, owner-only on POSIX).
 A mailbox with no token cache can still be read: `sign_in_for_session` signs in with an in-memory
-cache, and the token is kept in this process only (`SESSION_TOKENS`), for the rest of one run.
+cache, and the in-memory app is kept in this process only (`SESSIONS`), for the rest of one run, and gives
+fresh access tokens through `acquire_token_silent` as they expire.
 The authority is the mailbox's own tenant (from its address domain), never `/common`.
 
 `msal` and `msal_extensions` are imported inside the functions, so importing this module is cheap
@@ -26,7 +27,7 @@ DEFAULT_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
 BACKEND = "graph"
 CONSENT_HELP = "see references/admin-consent-request.md"
 NO_CACHE_HELP = "no token cache on this machine; collect with --sign-in, or set allow_plaintext_token_cache"
-SESSION_TOKENS: dict[str, str] = {}  # mailbox name -> access token; memory only, never written anywhere
+SESSIONS: dict[str, Any] = {}  # mailbox name -> in-memory msal app (its token cache is memory only)
 _ACCOUNT = "Account"  # msal's TokenCache.CredentialType.ACCOUNT
 
 
@@ -319,20 +320,39 @@ def login(
     return kind
 
 
+def session_token(mailbox: dict) -> str | None:
+    """A current access token of the mailbox's in-memory session (msal refreshes an expired one), or
+    None when the mailbox has no session in this process. Raises GraphAuthError when the refresh fails."""
+    app = SESSIONS.get(mailbox["name"])
+    if app is None:
+        return None
+    account = _pick_account(app, mailbox["address"])
+    if account is None:
+        return None
+    result = app.acquire_token_silent(scopes_for(mailbox), account=account)
+    if isinstance(result, dict) and result.get("access_token"):
+        return result["access_token"]
+    raise GraphAuthError(classify_auth_error(result if isinstance(result, dict) else {}, _tenant(mailbox)))
+
+
 def sign_in_for_session(
     mailbox: dict,
     device_code: bool = False,
     announce: Callable[[str], None] = _announce,
 ) -> str:
-    """Sign in with an in-memory token cache and return the access token.
+    """Sign in with an in-memory token cache and return an access token.
 
     For a mailbox with no token cache on this machine (`token_store_kind` is `none`) and no wish to
-    keep tokens in a plain file. The token stays in `SESSION_TOKENS` for the rest of this process and
-    is never written anywhere; the next run signs in again. Prompts go to `announce` (stderr).
+    keep tokens in a plain file. The msal app and its cache stay in `SESSIONS` for the rest of this
+    process and are never written anywhere; the next run signs in again. A second call returns a
+    current token from the same app (refreshed when it expired), never a second sign-in. Prompts go
+    to `announce` (stderr).
     """
     name = mailbox["name"]
-    if name in SESSION_TOKENS:
-        return SESSION_TOKENS[name]
+    if name in SESSIONS:
+        token = session_token(mailbox)
+        if token:
+            return token
     msal, _ = _import_msal()
     app = msal.PublicClientApplication(
         mailbox.get("client_id") or DEFAULT_CLIENT_ID,
@@ -340,8 +360,8 @@ def sign_in_for_session(
         token_cache=msal.TokenCache(),
     )
     result = _acquire(app, mailbox, device_code, announce)
-    SESSION_TOKENS[name] = result["access_token"]
-    return SESSION_TOKENS[name]
+    SESSIONS[name] = app
+    return result["access_token"]
 
 
 def logout(mailbox: dict) -> bool:

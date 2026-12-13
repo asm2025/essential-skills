@@ -308,7 +308,7 @@ def test_names_that_differ_only_by_case_are_duplicates(cfg, cfg_file):
     assert r.returncode == 1 and "duplicate mailbox name" in r.stderr
 
 
-def test_a_domain_or_author_email_belongs_to_one_client(cfg, cfg_file):
+def test_a_domain_belongs_to_one_client_but_an_author_email_may_be_shared(cfg, cfg_file):
     two_clients(cfg)
     assert cfg("author-email", "add", "Me@Example.com", "--client", "vigilix").returncode == 0
     before = cfg_file.read_bytes()
@@ -316,9 +316,12 @@ def test_a_domain_or_author_email_belongs_to_one_client(cfg, cfg_file):
     assert r.returncode == 1 and "domain 'VIGILIX.com' is listed in clients 'vigilix' and 'flairstech'" in r.stderr
     r = cfg("domain", "add", "@Vigilix.com", "--client", "flairstech")
     assert r.returncode == 1 and "each belongs to one client" in r.stderr
-    r = cfg("author-email", "add", "me@example.COM", "--client", "flairstech")
-    assert r.returncode == 1 and "author email 'me@example.COM' is listed in clients 'vigilix' and 'flairstech'" in r.stderr
     assert cfg_file.read_bytes() == before
+    # one personal git address is the owner's on several clients
+    assert cfg("author-email", "add", "me@example.COM", "--client", "flairstech").returncode == 0
+    # but the same address twice in one client is still a mistake
+    r = cfg("author-email", "add", "ME@example.com", "--client", "vigilix")
+    assert r.returncode == 1 and "author email 'ME@example.com' is listed twice in 'vigilix'" in r.stderr
 
 
 HAND_EDITS = {
@@ -417,3 +420,6 @@ def test_client_add_prints_the_stored_zone(cfg):
     assert r.stdout.strip() == "added client acme (time zone Africa/Cairo)"
     r = cfg("client", "add", "local")
     assert r.stdout.strip() == f"added client local (time zone {tzlocal.get_localzone_name()})"
+    r = cfg("client", "add", "nozone", "--set", "timezone=null")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "added client nozone (no time zone set: the machine's zone is used)"

@@ -272,6 +272,64 @@ def test_http_errors(status, fragment):
     assert "SomeCode" in str(info.value)
 
 
+def test_an_expired_token_is_refreshed_once_and_the_call_retried():
+    asked = []
+
+    def refresh():
+        asked.append(1)
+        return "tok-NEW"
+
+    session = FakeSession(Response(None, 401), Response({"value": []}))
+    client = GraphClient("tok-OLD", session, refresh=refresh)
+    assert client.get("/me") == {"value": []}
+    assert [c["headers"]["Authorization"] for c in session.calls] == ["Bearer tok-OLD", "Bearer tok-NEW"]
+    session.responses.append(Response({"value": []}))
+    client.get("/me")
+    assert session.calls[-1]["headers"]["Authorization"] == "Bearer tok-NEW" and asked == [1]  # kept for later calls
+
+
+def test_a_401_after_the_refresh_is_reported_and_not_retried_again():
+    session = FakeSession(Response(None, 401), Response(None, 401))
+    with pytest.raises(GraphError, match="rejected the sign-in") as info:
+        GraphClient("tok-OLD", session, refresh=lambda: "tok-NEW").get("/me")
+    assert info.value.status == 401 and len(session.calls) == 2
+
+
+def test_a_failed_refresh_reports_the_original_401():
+    def refresh():
+        raise RuntimeError("tok-SECRET could not be refreshed")
+
+    session = FakeSession(Response(None, 401))
+    with pytest.raises(GraphError, match="rejected the sign-in") as info:
+        GraphClient("tok-OLD", session, refresh=refresh).get("/me")
+    assert "SECRET" not in str(info.value) and len(session.calls) == 1
+    session = FakeSession(Response(None, 401))
+    with pytest.raises(GraphError):
+        GraphClient("tok-OLD", session, refresh=lambda: None).get("/me")  # nothing to refresh to
+    assert len(session.calls) == 1
+
+
+def test_a_client_without_a_refresh_does_not_retry_a_401():
+    session = FakeSession(Response(None, 401))
+    with pytest.raises(GraphError):
+        GraphClient("tok", session).get("/me")
+    assert len(session.calls) == 1
+
+
+def test_signed_in_clients_can_refresh_their_token(monkeypatch):
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: "tok-cache")
+    client = graph.signed_in_client(MAILBOX, False)
+    assert client._refresh is not None
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: "tok-cache-2")
+    assert client._refresh() == "tok-cache-2"
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, allow_plaintext: "none")
+    monkeypatch.setattr(graph_auth, "sign_in_for_session", lambda mailbox, **kw: "tok-session")
+    session_client = graph.signed_in_client(MAILBOX, False, sign_in=True)
+    monkeypatch.setattr(graph_auth, "session_token", lambda mailbox: "tok-session-2")
+    assert session_client._refresh() == "tok-session-2"
+
+
 def test_throttling_is_retried(monkeypatch):
     waits = []
     monkeypatch.setattr(graph_client.time, "sleep", waits.append)
@@ -315,7 +373,7 @@ class FakeGraph:
     instances = []
     forbidden = {}  # url prefix -> HTTP status to fail with
 
-    def __init__(self, token):
+    def __init__(self, token, refresh=None):
         self.token = token
         self.calls = []
         FakeGraph.instances.append(self)
