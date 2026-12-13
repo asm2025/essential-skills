@@ -53,7 +53,7 @@ python <skill-dir>/scripts/collect.py note --run <run> --source jira --client fl
 
 ## Microsoft 365 connector
 
-Tools: `get_me`, `outlook_email_search`, `outlook_calendar_search`, `chat_message_search`. It reads the signed-in account only, so call `get_me` first: its `mail` is the account's address (`userPrincipalName` when `mail` is null). Items go to `items-connector-m365.jsonl` with `source` `m365-connector`.
+Tools: `get_me`, `outlook_email_search`, `outlook_calendar_search`, `chat_message_search`, `teams_list_chats`. It reads the signed-in account only, so call `get_me` first: its `mail` is the account's address (`userPrincipalName` when `mail` is null). Items go to `items-connector-m365.jsonl` with `source` `m365-connector`.
 
 **Which client.** Items take the client of the configured mailbox whose address is this account (compare case-insensitively across every client's `mailboxes`). When no mailbox names the address, `client` is `null`.
 
@@ -99,7 +99,7 @@ python <skill-dir>/scripts/collect.py note --run <run> --source teams --client <
 | `link` | The event's web link |
 | `flags` | `upcoming` for an event ahead |
 
-**Teams chat.** `chat_message_search` with `query` `*`, `sender` set to the account's address, and the same dates. Only the owner's own messages are work. Page with `offset`. Each message becomes `kind` `chat`, `id` `m365-connector:chat:<message id>`, `title` `Teams <chat topic or "chat with ...">`, `detail` the message text on one line (never long), `people` the chat's members as bare addresses, `refs` the issue keys in the text, `thread` the chat id. Record its state with `--source teams`.
+**Teams chat.** `chat_message_search` with `query` `*`, `sender` set to the account's address, and the same dates. Only the owner's own messages are work. Page with `offset`. The search gives no chat topic or members, so first list the chats with `teams_list_chats` (page with `cursor` while the last item gives `nextCursor`) and look up each message's chat by its id. Each message becomes `kind` `chat`, `id` `m365-connector:chat:<message id>`, `title` `Teams <label>`, `detail` the message text on one line (never long), `people` the chat's members as bare addresses, `refs` the issue keys in the chat topic and the text, `thread` the chat id. The label is the one the Graph reader writes: the chat's topic; else `chat with` and the other members' display names (the first three, then `+N`); else `chat`. A channel post, or a message whose chat is not in the list, gets the label `chat` and empty `people`. Never guess a chat's name or members from the message text. Record its state with `--source teams`.
 
 Record the mail and calendar state with `--source m365-connector`, under the mailbox's client. When `client` is null, record it under each client of the run with the full count on the first client and `--count 0` on the others, as for the notetakers.
 
@@ -109,14 +109,14 @@ Tools: `getAccessibleAtlassianResources` (the sites and their `cloudId`), `searc
 
 **Which client.** Match each site to the client whose `jira` entry has that `site` (`config.py jira list --client <c>`). An item's `client` is that client. A site no client names is not read. Restrict the query to the entry's `projects` when it lists any.
 
-**Queries** (use each client's period from `run.json`, as `yyyy-MM-dd HH:mm` in the client's zone; check the exact times afterward, since Jira reads them in the owner's profile zone):
+**Queries** (use each client's period from `run.json`, in the client's zone; check the exact times afterward, since Jira reads them in the owner's profile zone). `<start>` and `<end>` are `yyyy-MM-dd HH:mm`, for the `updated` field. `<first day>` and `<last day>` are `yyyy-MM-dd`: the start's date, and the day before the end's date (the period's end is exclusive), for the fields and functions that take dates only.
 
-- Issues the owner touched: `updatedBy(currentUser(), "<start>", "<end>")`, with `AND project in (VGX, PMNV)` when the entry has projects.
-- Work the owner logged: `worklogAuthor = currentUser() AND worklogDate >= "<start>" AND worklogDate <= "<end>"`. Request the `worklog` field (with `summary`, `status`, `project`, `updated`) so each worklog's `started` and `timeSpentSeconds` are known.
+- Issues the owner touched: `issuekey in updatedBy("<account id>", "<first day>", "<last day>")`, with `AND project in (VGX, PMNV)` when the entry has projects. `updatedBy` is a function, so it needs `issuekey in`; it takes the owner's account id (`atlassianUserInfo`), not `currentUser()`; and it takes dates only, never a time.
+- Work the owner logged: `worklogAuthor = currentUser() AND worklogDate >= "<first day>" AND worklogDate <= "<last day>"`. Request the `worklog` field (with `summary`, `status`, `project`, `updated`) so each worklog's `started` and `timeSpentSeconds` are known.
 - Issues assigned to the owner and updated in the period: `assignee = currentUser() AND updated >= "<start>" AND updated < "<end>"`.
 - Open issues assigned to the owner, whatever their update date: `assignee = currentUser() AND statusCategory != Done`, with the same `project in (...)` restriction. Request `duedate` and the sprint field with `summary`, `status`, `project`, and `updated`. These are the open work that action items and focus point at.
 
-Page with `nextPageToken`.
+Page with `nextPageToken`: pass the previous response's token (`pageInfo.endCursor` in the current connector) while `hasNextPage` is true. The sprint is a custom field with a site-specific id (`customfield_<n>`): asking for `sprint` by name returns nothing, so request the issues with `view` `evidence` (the custom fields come back under `fields.customFields`) or pass the site's sprint field id.
 
 | Item | Field | From |
 |---|---|---|
