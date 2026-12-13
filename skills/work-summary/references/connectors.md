@@ -30,7 +30,7 @@ Each line of `<run>/items-connector-<name>.jsonl` is one JSON object (UTF-8 with
 - `id` is unique across the whole run. Use the prefixes below; a repeated id keeps the first item.
 - `start` and `end` are ISO 8601 with a UTC offset (`2026-12-08T10:05:00-05:00` or a `Z` suffix). A time with no offset is refused. Connectors often give a wall-clock time and a zone name (`dateTime` and `timeZone`) or an offset written `-0500`: convert to a real offset, write it with a colon (`-05:00`), and drop fractions of a second.
 - `kind` is one of `commit`, `pull_request`, `review`, `email_sent`, `email_received`, `meeting`, `chat`, `jira_issue`, `jira_worklog`, `transcript`. Connector items use `email_sent`, `email_received`, `meeting`, `chat`, `jira_issue`, and `jira_worklog`.
-- `flags` hold only these: `important` (high-importance mail), `flagged` (flagged mail), `action_item` (a meeting that has action items for the owner), `upcoming` (an event ahead of the period). `multi_client` is set by `assign.py`, never by you.
+- `flags` hold only these: `important` (high-importance mail), `flagged` (flagged mail), `action_item` (a meeting that has action items for the owner), `upcoming` (ahead of the run: not work done, never counts hours, never merged; an event that has not happened, an open Jira issue nothing in the period touched, or an open pull request). `multi_client` is set by `assign.py`, never by you.
 - `people` holds bare lowercase SMTP addresses only (`ahmed.assem@vigilix.com`, not `"Ahmed" <Ahmed.Assem@Vigilix.com>`). A display-name form is normalized to the bare address; a value that is not an address (a display name alone, an Exchange `/O=...` path) is refused, and `assign.py` exits `1` naming the file and line. Drop such values before writing the item. It lets `assign.py` place the item by domain.
 - `refs` holds the issue keys (`PMNV-33`) found in the title and detail; it links commits, pull requests, and Jira work on the same task. `project` is the Jira project key.
 - `detail` is short: the sender or recipients, a status, a summary. Keep full transcripts out unless `--deep` was given (then cut at a sensible length, never email bodies).
@@ -38,7 +38,7 @@ Each line of `<run>/items-connector-<name>.jsonl` is one JSON object (UTF-8 with
 
 ## The period
 
-Each client's period is in `<run>/run.json`: `clients.<name>.start` and `.end` (ISO with offset; the period is start inclusive, end exclusive), `.tz`, and `.upcoming_end` (null unless `--upcoming-days` was given). Query each connector for the span that covers every client the connector's items could belong to, then drop any item whose `start` is outside the period of its client (outside `[now, upcoming_end)` for an `upcoming` event). Connectors widen date filters and report times in other zones, so always check the item's own start.
+Each client's period is in `<run>/run.json`: `clients.<name>.start` and `.end` (ISO with offset; the period is start inclusive, end exclusive), `.tz`, `.upcoming_end` (always set: the end of the look-ahead window, or the end of `--upcoming-days` when given; `references/sources.md` has the window), and `.ahead_label` (the text for the following period, for example `the week of Dec 14`). `created` at the top of `run.json` is the run's time. Query each connector for the span that covers every client the connector's items could belong to, then drop any item whose `start` is outside the period of its client (outside `[now, upcoming_end)` for an `upcoming` item). Connectors widen date filters and report times in other zones, so always check the item's own start.
 
 ## Recording the state
 
@@ -114,15 +114,17 @@ Tools: `getAccessibleAtlassianResources` (the sites and their `cloudId`), `searc
 - Issues the owner touched: `updatedBy(currentUser(), "<start>", "<end>")`, with `AND project in (VGX, PMNV)` when the entry has projects.
 - Work the owner logged: `worklogAuthor = currentUser() AND worklogDate >= "<start>" AND worklogDate <= "<end>"`. Request the `worklog` field (with `summary`, `status`, `project`, `updated`) so each worklog's `started` and `timeSpentSeconds` are known.
 - Issues assigned to the owner and updated in the period: `assignee = currentUser() AND updated >= "<start>" AND updated < "<end>"`.
+- Open issues assigned to the owner, whatever their update date: `assignee = currentUser() AND statusCategory != Done`, with the same `project in (...)` restriction. Request `duedate` and the sprint field with `summary`, `status`, `project`, and `updated`. These are the open work that action items and focus point at.
 
 Page with `nextPageToken`.
 
 | Item | Field | From |
 |---|---|---|
 | `jira_issue`, one per issue | `id` | `jira:<KEY>` |
-| | `start` | The issue's `updated` time when it falls in the period, else the period's start |
+| | `start` | The issue's `updated` time when it falls in the period; else the period's start; for an open issue that nothing in the period touched, the run's time (`run.json` `created`) |
 | | `title` | `<KEY>: <summary>` |
-| | `detail` | `status: <name>` |
+| | `detail` | `status: <name>`, then the due date and sprint when known: `status: In Progress; due 2026-12-18; sprint VGX 42` |
+| | `flags` | `upcoming` for an open issue that nothing in the period touched (it counts no hours and is never merged); none for an issue the period touched |
 | | `link` | `https://<site>/browse/<KEY>` |
 | | `project`, `refs` | The project key, `["<KEY>"]` |
 | `jira_worklog`, one per worklog of the owner | `id` | `jira-worklog:<worklog id>` |

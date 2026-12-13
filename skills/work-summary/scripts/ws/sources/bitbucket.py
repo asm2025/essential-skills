@@ -1,4 +1,5 @@
-"""The Bitbucket Cloud reader: pull requests opened, approved, and commented on, over REST.
+"""The Bitbucket Cloud reader: pull requests opened, approved, and commented on, over REST, plus the
+open pull requests that wait on the owner (review requested, or opened by the owner) as `upcoming` items.
 
 Runs for the client's repos whose `origin` is on bitbucket.org in a workspace configured for the
 client (`bitbucket: [{workspace, email}]`). The Atlassian API token for a workspace lives in the

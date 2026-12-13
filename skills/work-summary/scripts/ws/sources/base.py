@@ -52,10 +52,10 @@ class SourceState:
 class RunContext:
     """What every reader of a run shares.
 
-    `upcoming_end` maps a client name to the end of its `upcoming_window` (set when `collect.py run`
-    gets `--upcoming-days`); the calendar readers also read events from `now` to there. `sign_in` is
-    the `collect.py run --sign-in` choice: None (off), `"all"` (every Graph mailbox without a token
-    cache), or a frozenset of mailbox names.
+    `upcoming_end` maps a client name to the end of its look-ahead window (`collect.py run` always sets
+    it; it is None only for a context built directly, as in tests); the calendar readers also read
+    events from `now` to there. `sign_in` is the `collect.py run --sign-in` choice: None (off), `"all"`
+    (every Graph mailbox without a token cache), or a frozenset of mailbox names.
     """
 
     run_dir: Path

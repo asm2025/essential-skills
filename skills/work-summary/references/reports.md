@@ -9,7 +9,7 @@ An audience gives each client a level. The level is enforced in code twice: `ass
 | Level | What the report has | `report-items.jsonl` holds |
 |---|---|---|
 | `full` | Every section | All of the client's items |
-| `summary` | `highlights` and `progress` only (a standup: `done` only), with no email or meeting detail | The client's items without the `email_sent`, `email_received`, `meeting`, `chat`, and `transcript` kinds |
+| `summary` | `highlights`, `progress`, and `focus` (a standup: `done` only), with no email or meeting detail | The client's items without the `email_sent`, `email_received`, `meeting`, `chat`, and `transcript` kinds |
 | `hours` | Timesheet totals only: no sections, but a numeric `hours_total` | No items at all |
 
 `for <client>` and `--combined` use `full`.
@@ -24,16 +24,33 @@ Each section is dropped when empty.
 | `progress` | Progress | By project or repo, including the owner's Jira numbers (for example 3 of 5 planned issues done). |
 | `meetings` | Meetings and decisions | Who was there and what was decided. |
 | `blockers_and_risks` | Blockers and risks | From emails and meetings. Every entry has a `tag`: `blocker` or `risk`. |
-| `requests` | Requests and notifications | Important or flagged mail, and requests that need the owner's answer or more information. |
-| `next_steps` | Next steps | Open threads, meeting action items, and the upcoming calendar (items with the `upcoming` flag). |
+| `requests` | Requests and notifications | Important or flagged mail and notifications that need no action from the owner. A request the owner must act on goes in `action_items` instead, never in both. |
+| `action_items` | Action items | The owner's own tasks, one per line, with its due date when the source gives one. |
+| `focus` | Focus for `<ahead_label>` | Two to five priorities for the period that follows the reported one, each tied to what this period left open or decided. |
+
+The old "Next steps" section is gone. `render.py` refuses a report file that still uses it with `next_steps was replaced by action_items and focus`, and `config.py` refuses a saved target that names it with the same message (`references/config.md`).
+
+The `focus` heading reads `Focus for <ahead_label>`, the label being the client's `ahead_label` in `<run>/run.json` (for example `the week of Dec 14`, `Mon Dec 14`, `January 2027`, `Dec 14 – Dec 20`). A run folder collected before the label existed, or with no `run.json`, gives the heading `Focus`.
+
+### Where action items and focus come from
+
+- **Action items:** the owner's own action items in the period's meetings and recaps (notetaker summaries list them by name); mail in the period that asks the owner for something and has no reply from the owner; open Jira issues assigned to the owner with a due date or sprint in the look-ahead window; open pull requests that wait on the owner's review (the items titled `Review requested: PR #<n>: <title>`); and the owner's own open pull requests that need a fix or a merge. Cite each line's items.
+- **Focus:** start from what this period left open (open pull requests, issues in progress, decisions that start new work, blockers), then add the meetings ahead (the `upcoming` meetings) that shape the next period. Each line says what the priority is and why, citing the items it rests on.
+- The items ahead (`upcoming` flag) are what the look-ahead window read: calendar events, open Jira issues nothing touched in the period, and open pull requests. They are never work done and never count hours.
+
+### Focus at summary level
+
+A `summary` client has no email, meeting, chat, or transcript items, so its `focus` can rest only on commits, pull requests, reviews, and Jira. `render.py` enforces one rule on it: every `focus` entry of a `summary` client must cite at least one item (from that client's own items, as for any entry), and an entry that cites none is refused, not just warned about. A `summary` client has no `action_items`.
+
+`render.py` checks only that a summary focus entry cites an allowed item, not what the entry says. So a line that cites a pull request could still carry what a meeting said, and only you can prevent that: write each summary focus line from its cited items alone (their titles, details, and states), and never from a meeting, mail, chat, or transcript you read in the connector step. A summary focus line never mentions people, meetings, or mail. The audience learns the client's direction, not the content of its meetings.
 
 The tags: `blocker` is something that stops the work now; `risk` is something that may take the work off track. A tag is allowed only in `blockers_and_risks`, and required there. Targets can use the two apart as `{blockers}` and `{risks}`.
 
-Received mail counts no hours and is never work done: it feeds `requests` and `next_steps`.
+Received mail counts no hours and is never work done: it feeds `requests` and `action_items`.
 
 ## Standup
 
-Short lines, usually one client. Collect with `--period standup --upcoming-days 0` so `done` covers the time since the client's last workday and `today` sees the rest of today's calendar.
+Short lines, usually one client. Collect with `--period standup` so `done` covers the time since the client's last workday and `today` sees the rest of today's calendar (`--period standup` alone looks ahead to the end of today).
 
 | Section | Heading | What goes in it |
 |---|---|---|

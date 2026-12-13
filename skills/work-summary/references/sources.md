@@ -7,8 +7,8 @@ Every source becomes items of one shape (see `connectors.md` for the schema). At
 | Source (`--sources` name) | Backend | Reads | Ready when |
 |---|---|---|---|
 | Git (`git`) | `git log --all` per repo | Commits by the client's `author_emails`, no merge commits, one per hash, with a diffstat, placed by author date | `git` is installed, the client has author emails, and each repo path is a git repo |
-| GitHub (`github`) | `gh`, the active account | Pull requests opened, reviews given, and review comments, in the period | `gh` is installed and signed in, and the repo's `origin` is on github.com |
-| Bitbucket Cloud (`bitbucket`) | REST API with an Atlassian API token from the keychain, one per workspace | Pull requests opened, approved, and commented on | A token is set for the workspace, and the repo's `origin` is on bitbucket.org in a configured workspace |
+| GitHub (`github`) | `gh`, the active account | Pull requests opened, reviews given, and review comments, in the period; also the open pull requests waiting on the owner's review and the owner's own open pull requests (see below) | `gh` is installed and signed in, and the repo's `origin` is on github.com |
+| Bitbucket Cloud (`bitbucket`) | REST API with an Atlassian API token from the keychain, one per workspace | Pull requests opened, approved, and commented on, in the period; also the open pull requests waiting on the owner's review and the owner's own open pull requests (see below) | A token is set for the workspace, and the repo's `origin` is on bitbucket.org in a configured workspace |
 | Classic Outlook (`outlook-desktop`) | COM through `pywin32`, Windows only | The mailbox's configured folders and its calendar | Windows, classic Outlook (not the new Outlook), and the account is in the Outlook profile |
 | Microsoft Graph (`graph`) | `msal` sign-in, any OS | The same mail and calendar, plus Teams chats and Teams meeting transcripts, each optional | Signed in with `auth.py login`, with consent granted |
 | Transcript folder (`transcripts`) | Files in a configured folder | One meeting per `.txt`, `.vtt`, `.srt`, `.md`, or `.docx` file, dated from its name, its metadata, or its modified time | The folder exists |
@@ -50,6 +50,7 @@ Common skip reasons and the fix:
 - Repo paths are repo roots. Git is run with the repo's own folder as the ceiling, so a subfolder never climbs into a parent repo. A repo with no commits is `ok (0 items)`. Git runs in the C locale (so its error texts are matched in English on any machine); a repo's `origin` is read once per run.
 - A client's commits are matched by `author_emails`, case-insensitively and on the bare address. Two config repos of one client on the same folder are read once, under the first one's name.
 - GitHub and Bitbucket read a repo only when its `origin` remote is on that host. A repo on neither is read by git alone. The GitHub sign-in is checked for github.com only (`gh auth status --hostname github.com`). Two config repos with the same origin are read once. A remote through an SSH alias (`git@github-work:acme/web.git` with a `Host github-work` entry in `~/.ssh/config`) is resolved with `ssh -G -- <host>` (5-second timeout; if `ssh` fails the host is kept as written; a host that starts with `-` is never passed to `ssh`), and `ssh.github.com` and `altssh.bitbucket.org` count as `github.com` and `bitbucket.org` without running `ssh`. GitHub searches pull requests updated since the period start, with no upper bound, and keeps those opened, closed, or reviewed in the period. A GitHub search holds at most 200 pull requests: a full page prints a `WARNING:` on stderr, and only a period that starts later reads the rest.
+- Open pull requests ahead. Besides the period's pull requests, each repo's reader also lists the open pull requests that wait on the owner, whatever their update date. Each is one `pull_request` item that starts at the run's time and has the `upcoming` flag, so it counts no hours, is never merged, and is not work done. A pull request the period read already holds keeps its period item, with no flag and no duplicate. GitHub runs two more searches per repo, `gh search prs --repo <slug> --review-requested @me --state open` (GitHub drops the request once the owner reviews, so this lists only reviews still owed; id `github:<client>:<repo>:pr:<n>:review-requested`, title `Review requested: PR #<n>: <title>`, detail `state: open; review requested`) and `--author @me --state open` (the usual id `github:<client>:<repo>:pr:<n>`, detail `state: open`). Bitbucket lists pull requests with `q=state = "OPEN" AND reviewers.account_id = "<me>"` and `state = "OPEN" AND author.account_id = "<me>"`, asking for `+values.participants`; a review request counts only while the owner's participant entry has not approved and has not requested changes (when the list leaves participants out, the reader reads that pull request by id), with `bitbucket:` ids as above. A failed search for these prints `WARNING: <source> could not read the open pull requests in <repo>: <reason>` on stderr and keeps the repo's period items; only a failed period search skips the repo. A GitHub search for them that holds 200 pull requests prints its own `WARNING:` that some open pull requests may be missing. Two searches more per repo make GitHub's search rate limit likelier to hit. Whether Bitbucket accepts these filters is checked against a real workspace (`docs/plans/5. Work Summary Action Items and Focus-verification.md`).
 - A Bitbucket target is a repo; the token is stored with `auth.py bitbucket set-token <workspace>` (the owner runs it in a terminal and types or pipes the token; it is never an argument). The workspace name is matched to the configured spelling, ignoring case.
 
 ## Mail and calendar (`outlook-desktop` and `graph`)
@@ -64,8 +65,8 @@ Each mailbox reads its own store, never the profile's default store, so two acco
 - Outlook stores local wall-clock times. A time in the hour repeated by a fall-back change is read as its first occurrence, and a time inside a spring-forward gap with the offset from before the change.
 - Received mail is kept as context when it is in a conversation the owner took part in. "Same conversation" is the conversation id, or the subject with reply and forward prefixes removed, which also catches a forward started as a new thread. The prefixes handled include `RE:`, `FW:`, `AW:`, `WG:`, `SV:`, `TR:`, `RV:`, `RE[2]:`, repeated `RE: RE: Fw:`, and the Arabic and Chinese forms.
 - Received mail marked high importance or flagged is kept even when the owner never replied, with the `important` or `flagged` flag.
-- Received mail counts no hours and never counts as work done. It feeds "Requests and notifications" and "Next steps".
-- Calendar events count as meetings when accepted or organized, busy (not free), timed (not all-day), and not canceled. Events ahead of the period (`--upcoming-days`) carry the `upcoming` flag.
+- Received mail counts no hours and never counts as work done. It feeds "Requests and notifications" and "Action items": mail that asks the owner for something is an action item, other important or flagged mail a request.
+- Calendar events count as meetings when accepted or organized, busy (not free), timed (not all-day), and not canceled. Events ahead of the run, up to the end of the look-ahead window (below), carry the `upcoming` flag.
 - Teams: classic Outlook cannot read Teams. An `outlook-desktop` mailbox with `teams: true` is covered by the Microsoft 365 connector when it is signed in to that address (`connectors.md`); otherwise the agent records Teams as skipped for the mailbox.
 - `config.py check` may start classic Outlook (it dispatches COM). It reads no mail and signs in nowhere.
 
@@ -97,6 +98,22 @@ The chat list is read with `$expand=members,lastMessagePreview`. A Teams chat wi
 | `not signed in; run auth.py login <name>` | The mailbox has a token cache but no sign-in in it | Sign in with `auth.py login <name>`. |
 | `no token cache on this machine; collect with --sign-in, or set allow_plaintext_token_cache` | No OS-encrypted store, and the plaintext cache is off | Add `--sign-in` to the `collect.py run` call, or install a keyring, or set the setting. |
 | `msal is not installed` | A dependency is missing | `python -m pip install -r <skill-dir>/requirements.txt` (ask the owner first). |
+
+## The look-ahead window
+
+Every `collect.py run` records, per client, the end of a look-ahead window (`run.json` `upcoming_end`) and a label for it (`ahead_label`). The calendar readers read events from the run's time to the end of the window, and the pull request and Jira reads add the open work waiting on the owner. The window runs from the moment of the run to the end of the following period, the one right after the reported period, in the client's time zone and work week:
+
+| Period | Window runs to the end of | `ahead_label` |
+|---|---|---|
+| `today` | the next workday | `Mon Dec 14` |
+| `yesterday`, `standup` | today | `today` |
+| `this-week` | next work week (its last workday) | `the week of Dec 14` |
+| `last-week` | this work week | `the week of Dec 7` |
+| `this-month` | next month | `January 2027` |
+| `last-month` | this month | `December 2026` |
+| `--from/--to` | as many days as the range, starting the day after `--to`, at most 31 | `Dec 14 – Dec 20` |
+
+Floor: when the following period has already ended at the run (a `last-week` report on a Sunday, a range months back), the window runs instead to the end of the next workday after the run, and the label names that day. A following period that has not ended is the window as it is, even when it ends before the next workday. A `--from/--to` label starts at the later of the run's day and the day after `--to`. `--upcoming-days N` replaces the window with the next N workdays (0: the end of today), and its label is `through <weekday Mon D>` of the window's last day. The first day of a client's `work_week` starts its week.
 
 ## Transcript folders
 

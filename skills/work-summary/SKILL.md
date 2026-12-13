@@ -1,6 +1,6 @@
 ---
 name: work-summary
-description: Summarizes what the owner worked on for one or more clients, from git, GitHub, Bitbucket, Outlook and Teams, Jira, meeting notetakers, and transcript files, as a manager report, a timesheet with confirmed hours, or standup notes, in chat or as a .md, .xlsx, or .csv file. Use for "summarize my work", "what did I do last week", "weekly report for my manager", "status report", "fill my timesheet", "timesheet", "standup notes", and "configure work summary".
+description: Summarizes what the owner worked on for one or more clients, from git, GitHub, Bitbucket, Outlook and Teams, Jira, meeting notetakers, and transcript files, as a manager report, a timesheet with confirmed hours, or standup notes, in chat or as a .md, .xlsx, or .csv file. Use for "summarize my work", "what did I do last week", "weekly report for my manager", "status report", "fill my timesheet", "timesheet", "standup notes", "action items", "next week's focus", and "configure work summary".
 ---
 
 # work-summary
@@ -84,11 +84,12 @@ Decide the report type, the period, who it is for, and the output, as in "Callin
 ### 3  Collect the local sources
 
 ```bash
-python <skill-dir>/scripts/collect.py run --period last-week --clients vigilix,flairstech --upcoming-days 5
+python <skill-dir>/scripts/collect.py run --period last-week --clients vigilix,flairstech
 ```
 
 - `--period` is one of `today`, `yesterday`, `this-week` (default), `last-week`, `this-month`, `last-month`, `standup`; `--from YYYY-MM-DD --to YYYY-MM-DD` replaces it.
-- Use `--period standup --upcoming-days 0` for a standup (since each client's last workday; "Today" sees the calendar to the end of today). Always read the notetaker connectors for a standup (step 4): the recap of the client's last standup meeting is the default source for the notes (`references/reports.md`). Use `--upcoming-days 5` for a report ("Next steps" sees the next five workdays). Calendar events ahead carry the `upcoming` flag and never count hours (`collect.py` sets it on every reader meeting that starts after the run began, even when `--to` reaches today or later, and `assign.py` does the same for connector items, so a meeting that has not happened is never merged with one that has).
+- Every run looks ahead, whatever the period: it reads the calendar from now to the end of the period that follows the reported one (a weekly report sees next week, a monthly one next month, a standup the rest of today), and the readers add the open pull requests waiting on the owner. The window and its label are in `run.json` per client (`upcoming_end`, `ahead_label`; `references/sources.md` has the table). `--upcoming-days N` overrides the window with the next N workdays (0: the end of today); a report or standup needs no flag.
+- Use `--period standup` for a standup (since each client's last workday; "Today" sees the calendar to the end of today). Always read the notetaker connectors for a standup (step 4): the recap of the client's last standup meeting is the default source for the notes (`references/reports.md`). Items ahead (the calendar events, open pull requests, and open Jira issues nothing in the period touched) feed a report's "Action items" and "Focus". Calendar events ahead carry the `upcoming` flag and never count hours (`collect.py` sets it on every reader meeting that starts after the run began, even when `--to` reaches today or later, and `assign.py` does the same for connector items, so a meeting that has not happened is never merged with one that has).
 - `--deep` lets readers do fuller reads (full Teams transcripts, full transcript files). `--sources git,graph` limits the sources. `--run DIR` picks the run folder, which must be new or empty: a folder with anything in it is refused. Never reuse a run folder; leave `--run` out unless the owner names a place, and clean up the old one first.
 
 It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git vigilix portal 12 items`, or `skipped graph vigilix vigilix-graph - not signed in; run auth.py login vigilix-graph`. A skipped source is never an error: the run goes on, and the answer names it (an unexpected reader failure is also a skipped state, `- error: <Type>: <message>`). A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below. `--sign-in [MAILBOX,...]` signs in to Graph mailboxes that have no token cache on this machine, during the run and in memory only (no value: all of them); ask the owner first.
@@ -139,6 +140,8 @@ For an `hours` client in a report or standup, and for a report that compares hou
 ### 7  Write the report, show it, write the file
 
 Write the report file (`<run>/report.json`, the schema is in `references/reports.md`) **only from `<run>/report-items.jsonl`**. Never write from `items-*.jsonl`, `hours-items.jsonl`, or anything the scripts did not filter. An entry under a client cites only that client's item ids; an unassigned entry (combined reports only) cites only items with no client. `render.py` validates the file and refuses it, listing every problem, when an entry cites an id outside `report-items.jsonl`, names a client outside the selection, or goes beyond a client's level. Fix the report file and run it again. An entry with no item ids is not refused but is listed in a `WARNING:` on stderr (client, section, first 60 characters): relay those warnings, and cite items wherever a line rests on any.
+
+A manager report has `action_items` (the owner's own tasks) and `focus` (the priorities for the period that follows, headed `Focus for <ahead_label>`) where it once had a single "Next steps" section; `render.py` refuses a report file that still uses the old section, and `config.py` refuses a target that names it, both with `next_steps was replaced by action_items and focus`. A `summary` client's `focus` entry must cite at least one item or `render.py` refuses it, and you write it from its cited items alone, never from a meeting, mail, chat, or transcript (`references/reports.md`, "Where action items and focus come from").
 
 ```bash
 python <skill-dir>/scripts/render.py chat --run <run> --report <run>/report.json

@@ -170,6 +170,19 @@ def test_sections_documented():
             assert f"`{name}`" in text, f"section {name} is not documented in reports.md"
 
 
+def test_report_sections_are_documented():
+    """Every report section is named in reports.md, and the removed `next_steps` appears in the docs
+    only inside the refusal message the scripts print."""
+    from ws.report import NEXT_STEPS_REPLACED, SECTIONS
+
+    text = text_of(SKILL / "references" / "reports.md")
+    for name in SECTIONS["report"]:
+        assert f"`{name}`" in text, f"section {name} is not documented in reports.md"
+    for path in DOCS:
+        left = text_of(path).replace(NEXT_STEPS_REPLACED, "")
+        assert "next_steps" not in left, f"{path.name} still names the removed next_steps section"
+
+
 def test_kinds_documented():
     from ws.items import FLAGS, KINDS
 

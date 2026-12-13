@@ -385,7 +385,7 @@ def test_upcoming_events_are_read_ahead_and_flagged(monkeypatch):
     states, items = run(monkeypatch, namespace, [mailbox("m", "a@x.com")], context=ctx({"vigilix": end}))
     assert {i.title: i.flags for i in items} == {"Past": [], "Ahead": ["upcoming"]}
     assert len(calendar.Items.queries) == 2
-    # without --upcoming-days nothing is read ahead
+    # a context with no window for the client reads only the period (one query)
     calendar.Items.queries.clear()
     states, items = run(monkeypatch, namespace, [mailbox("m", "a@x.com")])
     assert [i.title for i in items] == ["Past"] and len(calendar.Items.queries) == 1

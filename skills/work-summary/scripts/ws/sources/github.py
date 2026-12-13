@@ -1,4 +1,5 @@
-"""The GitHub reader: pull requests, reviews, and review comments, read through `gh`.
+"""The GitHub reader: pull requests, reviews, and review comments, read through `gh`, plus the open
+pull requests that wait on the owner (review requested, or opened by the owner) as `upcoming` items.
 
 Runs for the client's repos whose `origin` is on github.com. Every conversion from `gh` JSON to
 items is a pure function; the one place that runs `gh` is `run_gh`.
