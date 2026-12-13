@@ -404,3 +404,50 @@ def test_confirm_without_selection_exits_1(tmp_path, run_script):
     r = run_script("timesheet.py", "confirm", "--run", run)
     assert r.returncode == 1 and "no selection.json; run assign.py --run" in r.stderr
     assert not (run / "timesheet.json").exists()
+
+
+PREVIEW = "acme: confirming will remove 2 ledger rows of 2026-12-07..2026-12-11 that this estimate no longer has"
+
+
+def confirmed_run_with_fewer_items(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    assert run_script("timesheet.py", "estimate", "--run", run).returncode == 0
+    assert run_script("timesheet.py", "confirm", "--run", run).returncode == 0
+    write_items(run / "hours-items.jsonl", [item("c3", "commit", "2026-12-09T09:00:00+00:00", project="api")])
+    return run
+
+
+def test_estimate_previews_the_rows_confirm_would_remove(tmp_path, run_script):
+    run = confirmed_run_with_fewer_items(tmp_path, run_script)
+    before = ledger.load("acme", "2026-12")
+    r = run_script("timesheet.py", "estimate", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert PREVIEW in r.stdout
+    assert ledger.load("acme", "2026-12") == before
+
+
+def test_adjust_previews_the_rows_confirm_would_remove(tmp_path, run_script):
+    run = confirmed_run_with_fewer_items(tmp_path, run_script)
+    run_script("timesheet.py", "estimate", "--run", run)
+    before = ledger.load("acme", "2026-12")
+    r = run_script("timesheet.py", "adjust", "--run", run, "--row", "1", "--hours", "1")
+    assert r.returncode == 0, r.stderr
+    assert PREVIEW in r.stdout
+    assert ledger.load("acme", "2026-12") == before
+
+
+def test_estimate_prints_no_preview_when_nothing_would_be_removed(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    run_script("timesheet.py", "estimate", "--run", run)
+    run_script("timesheet.py", "confirm", "--run", run)
+    r = run_script("timesheet.py", "estimate", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert "confirming will remove" not in r.stdout
+
+
+def test_estimate_without_selection_skips_the_preview(tmp_path, run_script):
+    run = confirmed_run_with_fewer_items(tmp_path, run_script)
+    (run / "selection.json").unlink()
+    r = run_script("timesheet.py", "estimate", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert "confirming will remove" not in r.stdout

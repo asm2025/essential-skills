@@ -1,8 +1,8 @@
 """Atomic file writes: a temp file in the target folder, then os.replace.
 
 A failure at any step leaves the target as it was and removes the temp file.
-`replace_via_temp` is the variant for binary outputs (a workbook, a CSV) and the one that reports a
-locked or read-only target.
+`replace_via_temp` is the variant for outputs written from a temp file (a workbook, a CSV, `.md` text)
+and the one that reports a locked or read-only target.
 """
 
 import json

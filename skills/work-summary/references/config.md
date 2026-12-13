@@ -154,7 +154,7 @@ python <skill-dir>/scripts/config.py target add vigilix-weekly-notes --set 'shee
 Templates use `{field}` and `{field:format}`; `{{` and `}}` are literal braces. An unknown field is an error that lists the available ones. A cell that is only a number field (`{hours_total}`) stays a number so a sheet can sum it.
 
 - Every row kind: `me.name`, `client`, `period_start`, `period_end`, `week_monday` (the Monday of the period's first day), `hours_total`.
-- With `row_per` of `report` or `client`: the report's sections, as `- text` lines (`highlights`, `progress`, `meetings`, `blockers_and_risks`, `requests`, `next_steps` for a report; `done`, `today`, `blockers` for a standup), plus, for a report, also `blockers` or `risks`, split from the `blocker` and `risk` tags.
+- With `row_per` of `report` or `client`: the report's sections, as `- text` lines (`highlights`, `progress`, `meetings`, `blockers_and_risks`, `requests`, `next_steps` for a report; `done`, `today`, `blockers` for a standup), plus `blockers` and `risks` for a report, split from the `blocker` and `risk` tags.
 - With `row_per` of `item`: `text`, `link`, `tag`, `date`, `source`; for a timesheet, `date`, `project`, `task`, `hours`, `basis`.
 - Date fields take `strftime` codes. `%-d` and `%-m` give no leading zero on every OS, and `%b`, `%B`, `%a`, `%A` are English whatever the machine's locale.
 

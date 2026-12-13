@@ -110,6 +110,19 @@ def test_default_client_does_not_take_another_clients_recording():
     assert all(i.client != "vigilix" for i in items)
 
 
+def test_recording_with_an_outside_address_merges_into_its_real_client_with_a_default_client():
+    cfg = make_cfg(default_client="vigilix")
+    calendar = mk("cal", source="outlook-desktop", title="Flair roadmap", people=["bob@flairstech.com"])
+    fathom = mk("fathom:1", source="fathom", title="Flair roadmap",
+                start="2026-12-07T10:01:00+00:00", end="2026-12-07T10:59:00+00:00",
+                people=["x@gmail.com"], detail="Flairstech confidential summary")
+    items = merge_meetings(apply_default_client(merge_meetings(assign_clients([calendar, fathom], cfg), cfg), cfg), cfg)
+    assert len(items) == 1
+    assert items[0].client == "flairstech"
+    assert items[0].detail.startswith("Flairstech confidential summary")
+    assert all(i.client != "vigilix" for i in items)
+
+
 def test_default_client_gets_unmatched_items_and_they_merge():
     cfg = make_cfg(default_client="vigilix")
     a = mk("fathom:2", source="fathom", title="Vendor call", people=["x@gmail.com"])

@@ -95,7 +95,7 @@ It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and o
 
 ### 4  Read the connectors
 
-Query the connectors the session has, for the same period, and write their results as items into `<run>/items-connector-<name>.jsonl`. Per connector, `references/connectors.md` gives the tools, the query, the mapping to item fields, and the `collect.py note` call that records the state. Every connector source the session lacks is recorded as skipped:
+Query the connectors the session has, for the same period, and write their results as items into `<run>/items-connector-<name>.jsonl`, only for the run's clients (those in `run.json`). Per connector, `references/connectors.md` gives the tools, the query, the mapping to item fields, and the `collect.py note` call that records the state. Every connector source the session lacks is recorded as skipped:
 
 ```bash
 python <skill-dir>/scripts/collect.py note --run <run> --source jira --client vigilix --status skipped --reason "Atlassian connector not in this session"
@@ -107,7 +107,16 @@ python <skill-dir>/scripts/collect.py note --run <run> --source jira --client vi
 python <skill-dir>/scripts/assign.py --run <run> --audience flairstech-manager
 ```
 
-Use `--client <name>` or `--combined` instead of `--audience`. This is the privacy gate: it assigns each item a client (reader, then `rules`, then domains; then duplicate meetings merge, and an unassigned recording joins the one client whose meeting it matches; then `settings.default_client` takes what is still unassigned, except an item whose people match two or more clients' domains and a recording of such a meeting or one linked to it through another recording, which stay Unassigned with `multi_client`; a recording with two clients' people still joins the one client whose meeting it matches in the first merge, but what the default client took never pulls in a `multi_client` meeting or a recording linked to one), and writes `report-items.jsonl`, `hours-items.jsonl`, `unassigned.jsonl`, and `selection.json`. It needs the run folder (`run.json` must exist). It deletes its previous outputs, and the `timesheet-proposed.json` and `timesheet.json` derived from them, at the start of each run (so estimate and confirm again after it), so run it again after changing a rule or adding items. It prints the counts, `dropped_other_clients` (items of clients outside the selection), and `duplicate_ids` (repeated ids it dropped).
+Use `--client <name>` or `--combined` instead of `--audience`. This is the privacy gate: it assigns each item without a client in this order, then keeps only the selected clients' items.
+
+1. The reader's own client, then `rules` (first match wins: meeting title, email subject, attendee, or repo path pattern).
+2. Attendee and sender domains against each client's `domains`: all domains of one client place the item there; domains of two or more clients leave it Unassigned with the `multi_client` flag.
+3. Duplicate meetings merge: a notetaker recording with no client joins the one client whose calendar meeting it matches, even when its people include two clients.
+4. `settings.default_client`, when set, takes what is still unassigned, except a `multi_client` item and any recording linked to one.
+5. A second merge pass joins what the default client took with matching meetings; it never pulls a `multi_client` item or a recording linked to one into a client.
+6. Otherwise the item stays Unassigned.
+
+It writes `report-items.jsonl`, `hours-items.jsonl`, `unassigned.jsonl`, and `selection.json`. It needs the run folder (`run.json` must exist). It deletes its previous outputs, and the `timesheet-proposed.json` and `timesheet.json` derived from them, at the start of each run (so estimate and confirm again after it), so run it again after changing a rule or adding items. It prints the counts, `dropped_other_clients` (items of clients outside the selection), and `duplicate_ids` (repeated ids it dropped).
 
 ### 6  For a timesheet: estimate, confirm, finalize
 
@@ -115,14 +124,15 @@ Use `--client <name>` or `--combined` instead of `--audience`. This is the priva
 python <skill-dir>/scripts/timesheet.py estimate --run <run>
 ```
 
-Show the numbered table the script prints (proposed hours, basis, and the `new` and `long day` flags). Take the owner's corrections, applying each with `timesheet.py adjust` (`--day D [--client C] --total H` or `--row N --hours H`); `references/reports.md` lists the phrases. Only when the owner confirms:
+Show the numbered table the script prints (proposed hours, basis, and the `new` and `long day` flags). `estimate` exits 1 when a client with items in `hours-items.jsonl` has no valid period in `run.json`. Take the owner's corrections, applying each with `timesheet.py adjust` (`--day D [--client C] --total H` or `--row N --hours H`); `references/reports.md` lists the phrases.
+
+`estimate` and `adjust` also print, for each client, `<client>: confirming will remove <n> ledger rows of <first>..<last> that this estimate no longer has` when the ledger holds confirmed rows of the period that this estimate lacks (they write nothing to the ledger). Show the owner that line with the table. A source skipped in this run (Outlook closed, an expired sign-in) drops its rows, so when the count is unexpected, run `collect.py` and `assign.py` again, then `estimate`, before going on. Only when the owner confirms the table and accepts any such line:
 
 ```bash
 python <skill-dir>/scripts/timesheet.py confirm --run <run>
 ```
 
-This replaces each selected client's period in the ledger with the confirmed rows and writes `timesheet.json` without the rows set to 0. Nothing is final, and no file is produced, before it. `estimate` and `adjust` delete an earlier `timesheet.json`, so confirm again before rendering. `confirm` needs the `selection.json` that `assign.py` wrote and exits 1 without it, or when a client with rows has no valid period in `run.json`.
-Show the owner any `removed <n> ledger rows` line it prints: a source skipped in this run (Outlook closed, an expired sign-in) drops its rows, so when the count is unexpected, run `collect.py` and `assign.py` again before confirming.
+This replaces each selected client's period in the ledger with the confirmed rows and writes `timesheet.json` without the rows set to 0. Nothing is final, and no file is produced, before it. `estimate` and `adjust` delete an earlier `timesheet.json`, so confirm again before rendering. `confirm` needs the `selection.json` that `assign.py` wrote and exits 1 without it, or when a client with rows has no valid period in `run.json`. It prints `<client>: removed <n> ledger rows ...` for what it removed; the count equals the one `estimate` previewed.
 
 For an `hours` client in a report or standup, and for a report that compares hours with last week, take the totals from `timesheet.py estimate` (the rows of that client) or `timesheet.py ledger show --client <c> --month YYYY-MM` (confirmed hours), and put the number in the client's `hours_total` in the report file. `timesheet.py ledger list` shows which months hold confirmed hours.
 

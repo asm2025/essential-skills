@@ -64,7 +64,8 @@ def no_real_ssh(monkeypatch):
     """`ssh -G` (an SSH host alias lookup) never runs for real: it would read the machine's ~/.ssh/config.
 
     It fails like a missing `ssh`, so the host stays as written. A test that needs an answer patches
-    `remotes.subprocess.run` itself, on top of this.
+    `remotes.subprocess.run` itself, on top of this. Child processes started through `run_script` are
+    not stubbed: they run the real `ssh` if a script asks for it.
     """
     real_run = subprocess.run
 

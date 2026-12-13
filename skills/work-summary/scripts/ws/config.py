@@ -266,14 +266,14 @@ def _validate_settings(cfg: dict, clients: dict, add) -> None:
 
 
 # Not ws.items' pattern: this module cannot import ws.items (a cycle through ws.period).
-_BARE_ADDRESS = re.compile(r'^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$')
+_BARE_ADDRESS = re.compile(r'[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+')
 
 
 def _validate_mailbox(mb: dict, where: str, add) -> None:
     label = f"{where}: mailbox {mb['name']!r}"
     if not _valid_name(mb["name"]):
         add(f"{label}: the name may use only letters, digits, '.', '_' and '-', and starts with a letter or digit")
-    if not _is_str(mb.get("address")) or not _BARE_ADDRESS.match(mb["address"]):
+    if not _is_str(mb.get("address")) or not _BARE_ADDRESS.fullmatch(mb["address"]):
         add(f"{label}: address must be a bare email address such as name@example.com")
     if mb.get("backend") not in BACKENDS:
         add(f"{label}: backend must be one of {', '.join(BACKENDS)}, got {mb.get('backend')!r}")

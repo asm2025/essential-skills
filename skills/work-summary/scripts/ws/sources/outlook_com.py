@@ -372,7 +372,11 @@ class _Unreadable:
 
 
 def _is_mail(obj: Any) -> bool:
-    """True for a real mail item: no MessageClass, or one that starts with IPM.Note (SMIME ones included)."""
+    """True for a real mail item: no MessageClass, or one that starts with IPM.Note (SMIME ones included).
+
+    A failed MessageClass read counts the item as mail: it fails open on purpose, and `com_mail_to_record`
+    still skips an item that lacks the mail fields.
+    """
     message_class = _opt(obj, "MessageClass", "")
     return not isinstance(message_class, str) or not message_class or message_class.lower().startswith("ipm.note")
 

@@ -228,7 +228,7 @@ def test_search_limit_warning_says_to_start_later(capsys, monkeypatch):
 
 def test_ssh_alias_resolves_to_github(monkeypatch):
     def fake_run(cmd, **kw):
-        assert cmd[:2] == ["ssh", "-G"] and cmd[2] == "github-work"
+        assert cmd[:2] == ["ssh", "-G"] and cmd[-1] == "github-work" and cmd[-2] == "--"
         assert kw["stdin"] == subprocess.DEVNULL and kw["timeout"] == 5
         return subprocess.CompletedProcess(cmd, 0, stdout="user git\nhostname github.com\nport 22\n", stderr="")
 
@@ -290,6 +290,45 @@ def test_ssh_nonzero_exit_keeps_the_alias(monkeypatch):
     monkeypatch.setattr(remotes.subprocess, "run", lambda *a, **k: out)
     remotes.clear_origin_cache()
     assert remotes.resolve_remote("git@github-work:acme/web.git")[0] == "github-work"
+
+
+def test_ssh_host_starting_with_a_dash_never_runs_ssh(monkeypatch):
+    monkeypatch.setattr(remotes.subprocess, "run", lambda *a, **k: pytest.fail("ssh must not run for a '-' host"))
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("ssh://-oProxyCommand=evil/acme/web.git")[0] == "-oproxycommand=evil"
+
+
+def test_ssh_alias_in_an_ssh_url_resolves(monkeypatch):
+    def fake_run(cmd, **kw):
+        assert cmd[-1] == "gh-alias"
+        return subprocess.CompletedProcess(cmd, 0, stdout="hostname github.com\n", stderr="")
+
+    monkeypatch.setattr(remotes.subprocess, "run", fake_run)
+    remotes.clear_origin_cache()
+    assert remotes.resolve_remote("ssh://gh-alias/acme/web.git") == ("github.com", "acme", "web")
+
+
+def test_ssh_url_with_an_unknown_host_keeps_it_when_ssh_fails():
+    remotes.clear_origin_cache()  # the autouse fake makes `ssh -G` fail
+    assert remotes.resolve_remote("ssh://git.example.com/acme/web.git") == ("git.example.com", "acme", "web")
+
+
+def test_github_repos_reads_an_ssh_alias_origin_as_github(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "portal", "git@gh-work:acme/portal.git")
+
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        if cmd[:2] == ["ssh", "-G"]:
+            assert cmd[-1] == "gh-work"
+            return subprocess.CompletedProcess(cmd, 0, stdout="user git\nhostname github.com\n", stderr="")
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(remotes.subprocess, "run", fake_run)
+    remotes.clear_origin_cache()
+    cfg = client_cfg(("portal", repo))
+    assert github.github_repos(cfg) == [("portal", "acme/portal")]
+    assert github.configured(cfg) is True
 
 
 def test_resolve_remote_of_a_local_path_is_none():

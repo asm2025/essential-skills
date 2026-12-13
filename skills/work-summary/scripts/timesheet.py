@@ -25,6 +25,9 @@ items, confirmed_at), sorted by date, client, and task. It needs DIR/selection.j
 the clients and run.json for their periods. A client whose rows all went away is cleared for the period.
 For each client it prints "<client>: removed <n> ledger rows of <first>..<last> that this confirmation no
 longer has" when earlier rows of the period are gone; a source skipped in this run drops its rows.
+estimate and adjust print "<client>: confirming will remove <n> ledger rows of <first>..<last> that this
+estimate no longer has" for each such client, so the count is known before confirming; they write nothing
+to the ledger, and print nothing of this without DIR/selection.json.
 ledger remove needs --all or at least one of --date, --task, --month.
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
@@ -228,6 +231,7 @@ def cmd_estimate(a) -> int:
         print_table(rows)
     else:
         print("no rows: no hours to propose")
+    print_removal_preview(run_dir, run_meta, rows)
     return 0
 
 
@@ -264,6 +268,7 @@ def cmd_adjust(a) -> int:
     delete_stale_sheet(run_dir)
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     print_table(rows)
+    print_removal_preview(run_dir, read_json(run_dir / RUN_FILE), rows)
     return 0
 
 
@@ -272,6 +277,47 @@ def period_days(run_meta: dict, name: str, zone) -> tuple[str, str]:
     start, end = client_period(run_meta, name)
     last = end - timedelta(microseconds=1)
     return start.astimezone(zone).date().isoformat(), last.astimezone(zone).date().isoformat()
+
+
+def period_plan(run_meta: dict, levels: dict, rows: list, zone_by_client: dict) -> list:
+    """(client, first day, last day, the client's rows) for each selected client. A client without rows
+    and without a valid period or zone is skipped; with rows it raises."""
+    plan = []
+    for client in levels:
+        client_rows = [r for r in rows if r.client == client]
+        try:
+            if client not in zone_by_client:
+                raise RuntimeFailure(f"no time zone for client '{client}' in the config or {RUN_FILE}")
+            first, last = period_days(run_meta, client, zone_by_client[client])
+        except RuntimeFailure:
+            if client_rows:
+                raise
+            continue
+        plan.append((client, first, last, client_rows))
+    return plan
+
+
+def print_removal_preview(run_dir: Path, run_meta: dict, rows: list) -> None:
+    """Before confirming, say per client how many ledger rows of its period the rows would no longer
+    have. It only informs: without a readable selection.json, or when a period cannot be worked out,
+    it prints nothing (confirm reports those errors)."""
+    selection_path = run_dir / SELECTION_FILE
+    if not selection_path.is_file():
+        return
+    try:
+        selection = read_json(selection_path)
+        levels = selection.get("levels") if isinstance(selection, dict) else None
+        if not isinstance(levels, dict):
+            return
+        zone_by_client = zones(wsconfig.load_valid_config(), run_meta)
+        plan = period_plan(run_meta, levels, [r for r in rows if r.client in levels], zone_by_client)
+    except RuntimeFailure:
+        return
+    for client, first, last, client_rows in plan:
+        count = ledger.unreplaced_in_period(client, first, last, client_rows)
+        if count:
+            print(f"{client}: confirming will remove {count} ledger rows of {first}..{last} "
+                  "that this estimate no longer has")
 
 
 def cmd_confirm(a) -> int:
@@ -292,18 +338,7 @@ def cmd_confirm(a) -> int:
             row.final_hours = row.proposed_hours
     run_meta = read_json(run_dir / RUN_FILE)
     zone_by_client = zones(wsconfig.load_valid_config(), run_meta)
-    plan = []  # (client, first day, last day, rows); every period is checked before the ledger is touched
-    for client in levels:
-        client_rows = [r for r in rows if r.client == client]
-        try:
-            if client not in zone_by_client:
-                raise RuntimeFailure(f"no time zone for client '{client}' in the config or {RUN_FILE}")
-            first, last = period_days(run_meta, client, zone_by_client[client])
-        except RuntimeFailure:
-            if client_rows:
-                raise
-            continue
-        plan.append((client, first, last, client_rows))
+    plan = period_plan(run_meta, levels, rows, zone_by_client)  # every period is checked before the ledger is touched
     confirmed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for client, first, last, client_rows in plan:
         removed = ledger.replace_period(client, first, last, client_rows, confirmed_at)

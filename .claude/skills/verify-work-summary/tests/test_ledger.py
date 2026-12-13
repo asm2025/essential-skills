@@ -153,3 +153,18 @@ def test_replace_period_needs_final_hours_and_writes_nothing_then():
     with pytest.raises(RuntimeFailure):
         ledger.replace_period("acme", "2026-12-07", "2026-12-11", [mkrow(["b"])], "t2")
     assert len(ledger.load("acme", "2026-12")) == 1
+
+
+def test_unreplaced_in_period_counts_without_writing():
+    ledger.upsert([
+        mkrow(["a"], final=1.0, date="2026-11-30"), mkrow(["b"], final=1.0, date="2026-12-07"),
+        mkrow(["c"], final=1.0, key="repo:api", date="2026-12-08"), mkrow(["d"], final=1.0, date="2026-12-20"),
+        mkrow(["e"], final=1.0, key="repo:api", date="2026-12-09", client="globex"),
+    ], "t1")
+    before = ledger.load("acme", "2026-12")
+    rows = [mkrow(["b"], date="2026-12-07")]  # no final_hours needed: only date and task_key count
+    assert ledger.unreplaced_in_period("acme", "2026-12-07", "2026-12-11", rows) == 1
+    assert ledger.unreplaced_in_period("acme", "2026-12-07", "2026-12-11", []) == 2
+    assert ledger.unreplaced_in_period("acme", "2026-11-30", "2026-12-07", []) == 2  # spans months, both ends
+    assert ledger.unreplaced_in_period("nobody", "2026-12-07", "2026-12-11", []) == 0
+    assert ledger.load("acme", "2026-12") == before

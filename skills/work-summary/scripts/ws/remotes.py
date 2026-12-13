@@ -68,12 +68,17 @@ def clear_origin_cache() -> None:
 
 
 def _ssh_hostname(host: str) -> str:
-    """The `hostname` line of `ssh -G <host>` (the real host behind an alias), or the host on any failure."""
+    """The `hostname` line of `ssh -G -- <host>` (the real host behind an alias), or the host on any failure.
+
+    A host that starts with `-` is returned as is, with no `ssh` run.
+    """
+    if host.startswith("-"):  # never hand ssh something it would read as an option
+        return host
     if host not in _SSH_HOSTS:
         name = host
         try:
             result = subprocess.run(
-                ["ssh", "-G", host],
+                ["ssh", "-G", "--", host],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 stdin=subprocess.DEVNULL, timeout=SSH_TIMEOUT_SECONDS,
             )

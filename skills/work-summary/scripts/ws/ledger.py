@@ -122,19 +122,33 @@ def upsert(rows: list, confirmed_at: str) -> None:
         save(client, month, sorted(current.values(), key=_sort_key))
 
 
+def unreplaced_in_period(client: str, first_day: str, last_day: str, rows: list) -> int:
+    """How many ledger entries of the client dated first_day to last_day (ISO dates, both included) the
+    rows would not replace (same date and task_key). Writes nothing; rows need only date and task_key."""
+    replaced = {(row.date, row.task_key) for row in rows}
+    count = 0
+    for month in months(client):
+        if not first_day[:7] <= month <= last_day[:7]:
+            continue
+        count += sum(
+            1 for r in load(client, month)
+            if first_day <= str(r.get("date", "")) <= last_day and (r.get("date"), r.get("task_key")) not in replaced
+        )
+    return count
+
+
 def replace_period(client: str, first_day: str, last_day: str, rows: list, confirmed_at: str) -> int:
     """Delete every entry of the client dated first_day to last_day (ISO dates, both included), then
     write the rows as `upsert` does. A month file left empty is deleted.
 
-    Returns how many deleted entries the rows do not replace (same date and task_key). Every row must
-    belong to the client and have final_hours; nothing is written otherwise.
+    Returns how many deleted entries the rows do not replace (see `unreplaced_in_period`). Every row
+    must belong to the client and have final_hours; nothing is written otherwise.
     """
     entries = [stored_row(row, confirmed_at) for row in rows]  # validate before writing anything
     wrong = sorted({e["client"] for e in entries if e["client"] != client})
     if wrong:
         raise RuntimeFailure(f"cannot replace the period of {client} with rows of {', '.join(wrong)}")
-    replaced = {(e["date"], e["task_key"]) for e in entries}
-    dropped = 0
+    dropped = unreplaced_in_period(client, first_day, last_day, rows)
     for month in months(client):
         if not first_day[:7] <= month <= last_day[:7]:
             continue
@@ -142,10 +156,6 @@ def replace_period(client: str, first_day: str, last_day: str, rows: list, confi
         kept = [r for r in current if not first_day <= str(r.get("date", "")) <= last_day]
         if len(kept) == len(current):
             continue
-        dropped += sum(
-            1 for r in current if first_day <= str(r.get("date", "")) <= last_day
-            and (r.get("date"), r.get("task_key")) not in replaced
-        )
         if kept:
             save(client, month, kept)
         else:

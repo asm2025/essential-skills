@@ -444,7 +444,7 @@ def _problems(clients):
 
 
 @pytest.mark.parametrize("address", ['"Ahmed" <ahmed@vigilix.com>', "ahmed@vigilix.com>", "ahmed vigilix@x.com",
-                                     "ahmed@vigilix", "@vigilix.com", "a@b@vigilix.com"])
+                                     "ahmed@vigilix", "@vigilix.com", "a@b@vigilix.com", "a@b.com\n"])
 def test_mailbox_address_must_be_bare(address):
     problems = _problems({"vigilix": _client(_mailbox("m", address), domain="vigilix.com")})
     assert any("mailbox 'm': address must be a bare email address such as name@example.com" in p

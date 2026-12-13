@@ -272,13 +272,13 @@ def test_ssh_alias_origin_is_read_as_bitbucket(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kw):
         if cmd[:2] == ["ssh", "-G"]:
-            assert cmd[2] == "bb-work"
+            assert cmd[-1] == "bb-work"
             return subprocess.CompletedProcess(cmd, 0, stdout="user git\nhostname altssh.bitbucket.org\n", stderr="")
         return real_run(cmd, **kw)
 
     monkeypatch.setattr(remotes.subprocess, "run", fake_run)
     remotes.clear_origin_cache()
-    assert remotes.resolve_remote("git@bb-work:team/repo.git") == ("bitbucket.org", "team", "repo")
+    assert remotes.resolve_remote("git@bb-work:acme/portal.git") == ("bitbucket.org", "acme", "portal")
     ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
     results = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", repo)]), PERIOD, ctx))
     assert [t for t, _ in results] == ["portal"]
