@@ -29,6 +29,10 @@ from pathlib import Path
 try:
     from mdhtml import html_document, markdown_to_fragment, rewrite_images  # noqa: F401  (vmc uses md2clip.rewrite_images)
 except ImportError as _exc:
+    if _exc.name == "mdhtml":
+        print(f"ERROR: mdhtml.py is missing: it must sit next to {Path(__file__).name} "
+              f"in {Path(__file__).resolve().parent}", file=sys.stderr)
+        sys.exit(1)
     _PACKAGES = {"markdown_it": "markdown-it-py", "mdit_py_plugins": "mdit-py-plugins",
                  "linkify_it": "linkify-it-py"}
     _name = _PACKAGES.get((_exc.name or "").split(".")[0], _exc.name)

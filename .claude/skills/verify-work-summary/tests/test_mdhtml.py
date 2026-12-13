@@ -59,3 +59,33 @@ def test_untrusted_mode_ignores_the_working_folder(tmp_path):
     (tmp_path / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
     assert render() == before
     assert "<img" not in before[0]
+
+
+def test_each_untrusted_flag_works_alone(tmp_path):
+    from ws.mdhtml import markdown_to_fragment
+
+    def render(md, **kw):
+        return markdown_to_fragment(
+            md, breaks=False, base_dir=tmp_path, image_mode="embed", img_width=720, **kw)[0]
+
+    no_html = render(HOSTILE, raw_html=False)
+    assert "&lt;script&gt;" in no_html and "<script" not in no_html
+
+    no_images = render("![x](https://t.example/p.gif)\n", images=False)
+    assert "<img" not in no_images
+    assert "<img" in render("![x](https://t.example/p.gif)\n")
+
+
+def test_untrusted_mode_links_are_not_hrefs(tmp_path):
+    from ws.mdhtml import markdown_to_fragment
+
+    md = "[a](file:///C:/secret.png) [b](javascript:alert(1))\n"
+    fragment, _ = markdown_to_fragment(
+        md, breaks=False, base_dir=tmp_path, image_mode="embed", img_width=720,
+        raw_html=False, images=False)
+    assert "href" not in fragment
+    assert "file:///C:/secret.png" in fragment  # shown as text only
+
+    trusted, _ = markdown_to_fragment(
+        md, breaks=False, base_dir=tmp_path, image_mode="embed", img_width=720)
+    assert 'href="file:///C:/secret.png"' in trusted
