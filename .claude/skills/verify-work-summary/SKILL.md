@@ -80,7 +80,7 @@ The tests build real git repositories through `tests/gitrepo.py`, and `conftest.
 
 ## What is not proved
 
-The harness cannot reach the owner's real Outlook, tenants, tokens, repos, or connectors. Those are human checks: see `docs/plans/3. Work Summary-verification.md`.
+The harness cannot reach the owner's real Outlook, tenants, tokens, repos, or connectors. Those are human checks: see `docs/plans/3. Work Summary-verification.md` and, for Graph and Bitbucket, `docs/plans/3. Work Summary-verification-deferred.md`.
 
 ## Evidence
 

@@ -53,7 +53,7 @@ Pipeline: `collect.py` reads the local sources (git, GitHub, Bitbucket, Outlook 
 - The report file and target fields in `references/reports.md` and `references/config.md` must agree with `render.py` (with `ws/report.py` and `ws/targets.py`).
 - Flags and exit codes of every script are documented in `SKILL.md`; keep the two in sync. `assign.py` is the privacy gate: a change to it, or to what `render.py` accepts, needs a test in `test_assign.py` or `test_report.py` that proves no other client's item reaches the output.
 - When a script gains or drops an import, update `requirements.txt`, the Dependencies table in `SKILL.md`, and the README's Requirements section together.
-- Verify with `.claude/skills/verify-work-summary/` after any change under `skills/work-summary/`. Its tests never touch the real keychain or config. Live checks against real accounts are listed in `docs/plans/3. Work Summary-verification.md`.
+- Verify with `.claude/skills/verify-work-summary/` after any change under `skills/work-summary/`. Its tests never touch the real keychain or config. Live checks against real accounts are listed in `docs/plans/3. Work Summary-verification.md`, and those waiting on a Graph mailbox or a Bitbucket workspace in `docs/plans/3. Work Summary-verification-deferred.md`.
 
 ## Plans and specs
 
