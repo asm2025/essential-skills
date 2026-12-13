@@ -16,7 +16,7 @@ from ws.items import (
 
 def sample(n=1, **over):
     base = dict(
-        id=f"git:portal:{n}", source="git", kind="commit",
+        id=f"git:vigilix:portal:{n}", source="git", kind="commit",
         start="2026-12-08T10:05:00-05:00", end=None, title=f"Fix thing {n}",
     )
     base.update(over)

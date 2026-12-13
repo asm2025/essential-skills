@@ -4,7 +4,7 @@ import re
 from ws import config as wsconfig
 from ws.items import Item, write_items
 
-ITEM = Item(id="git:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
+ITEM = Item(id="git:vigilix:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
             source="git", title="Add login")
 
 
@@ -25,7 +25,7 @@ def make_run(tmp_path, report, mode="client", name="vigilix", levels=None, times
     return run, path
 
 
-def good_report(items=("git:portal:3f2a9c1",), type="report", sections=None):
+def good_report(items=("git:vigilix:portal:3f2a9c1",), type="report", sections=None):
     sections = {"highlights": [{"text": "Shipped login — إطلاق", "items": list(items), "tag": None, "link": None}]} \
         if sections is None else sections
     return {"version": 1, "type": type, "language": "English",
@@ -190,12 +190,12 @@ def test_unassigned_section_in_combined_mode(tmp_path, run_script):
 
 
 def test_item_of_another_client_is_refused_by_the_cli(tmp_path, run_script):
-    other = Item(id="git:other:1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="flairstech",
+    other = Item(id="git:flairstech:other:1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="flairstech",
                  source="git", title="Other")
-    run, path = make_run(tmp_path, good_report(items=("git:other:1",)),
+    run, path = make_run(tmp_path, good_report(items=("git:flairstech:other:1",)),
                          levels={"vigilix": "full", "flairstech": "full"}, items=[ITEM, other])
     result = run_script("render.py", "chat", "--run", run, "--report", path)
-    assert result.returncode == 1 and "git:other:1" in result.stderr and "another client" in result.stderr
+    assert result.returncode == 1 and "git:flairstech:other:1" in result.stderr and "another client" in result.stderr
 
 
 def test_hours_client_without_hours_total_is_refused_by_the_cli(tmp_path, run_script):
@@ -264,7 +264,7 @@ def test_missing_file_hints_name_the_producer(tmp_path, run_script):
 
 def test_uncited_entries_are_warned_about_on_stderr_and_still_rendered(tmp_path, run_script):
     sections = {
-        "highlights": [{"text": "Cited line", "items": ["git:portal:3f2a9c1"], "tag": None, "link": None},
+        "highlights": [{"text": "Cited line", "items": ["git:vigilix:portal:3f2a9c1"], "tag": None, "link": None},
                        {"text": "Hours: 31.5h, up from 28h last week and a very long explanation that goes on and on",
                         "items": [], "tag": None, "link": None}],
         "progress": [{"text": "Claimed without a source", "items": [], "tag": None, "link": None}],

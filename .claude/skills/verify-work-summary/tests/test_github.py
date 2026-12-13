@@ -92,7 +92,7 @@ def test_pr_to_item():
     item = pr_to_item(load("pr.json"), "portal", "vigilix")
     assert item.kind == "pull_request"
     assert item.source == "github"
-    assert item.id == "github:portal:pr:42"
+    assert item.id == "github:vigilix:portal:pr:42"
     assert item.link == "https://github.com/acme/portal/pull/42"
     assert item.refs == ["PMNV-77"]
     assert item.project == "portal"
@@ -112,7 +112,7 @@ def test_pr_to_item_accepts_odd_time_shapes():
 def test_review_to_item_in_period_only():
     pr = load("pr_review.json")
     items = reviews_by(load("reviews.json"), pr, LOGIN, "portal", "vigilix", PERIOD)
-    assert [i.id for i in items] == ["github:portal:review:9001"]
+    assert [i.id for i in items] == ["github:vigilix:portal:review:9001"]
     (item,) = items
     assert item.kind == "review"
     assert item.title == "Reviewed PR #51: Fix PMNV-80 timeout"
@@ -130,7 +130,7 @@ def test_review_to_item_without_body():
 
 def test_review_comments_mine_only():
     items = review_comments_by(load("review_comments.json"), LOGIN, "portal", "vigilix", PERIOD)
-    assert [i.id for i in items] == ["github:portal:review-comment:7001"]
+    assert [i.id for i in items] == ["github:vigilix:portal:review-comment:7001"]
     (item,) = items
     assert item.kind == "review"
     assert item.detail.startswith("comment:")
@@ -184,9 +184,9 @@ def test_read_repo_with_fake_gh():
     gh = FakeGh()
     items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, gh)
     assert sorted(i.id for i in items) == [
-        "github:portal:pr:42",
-        "github:portal:review-comment:7001",
-        "github:portal:review:9001",
+        "github:vigilix:portal:pr:42",
+        "github:vigilix:portal:review-comment:7001",
+        "github:vigilix:portal:review:9001",
     ]
     searches = [c for c in gh.calls if c[:2] == ["search", "prs"]]
     assert len(searches) == 2
@@ -210,7 +210,7 @@ def test_read_repo_skips_a_pr_opened_before_the_period():
             return super().__call__(args)
 
     items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, OldPr())
-    assert "github:portal:pr:42" not in [i.id for i in items]
+    assert "github:vigilix:portal:pr:42" not in [i.id for i in items]
 
 
 def test_read_repo_gh_failure_is_a_target_problem():

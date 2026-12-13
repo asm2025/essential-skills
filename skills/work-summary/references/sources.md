@@ -48,7 +48,7 @@ Common skip reasons and the fix:
 ## Git, GitHub, Bitbucket
 
 - Repo paths are repo roots. Git is run with the repo's own folder as the ceiling, so a subfolder never climbs into a parent repo. A repo with no commits is `ok (0 items)`. Git runs in the C locale (so its error texts are matched in English on any machine); a repo's `origin` is read once per run.
-- A client's commits are matched by `author_emails`, case-insensitively and on the bare address.
+- A client's commits are matched by `author_emails`, case-insensitively and on the bare address. Two config repos of one client on the same folder are read once, under the first one's name.
 - GitHub and Bitbucket read a repo only when its `origin` remote is on that host. A repo on neither is read by git alone. The GitHub sign-in is checked for github.com only (`gh auth status --hostname github.com`). Two config repos with the same origin are read once. A GitHub search holds at most 200 pull requests: a full page prints a `WARNING:` on stderr, and a shorter period reads the rest.
 - A Bitbucket target is a repo; the token is stored with `auth.py bitbucket set-token <workspace>` (the owner runs it in a terminal and types or pipes the token; it is never an argument). The workspace name is matched to the configured spelling, ignoring case.
 
@@ -105,9 +105,9 @@ Each folder is one target and only its top level is read. `.txt`, `.md`, `.vtt`,
 
 | Source | Id |
 |---|---|
-| Git | `git:<repo>:<first 12 hex of the hash>` |
-| GitHub | `github:<repo>:pr:<number>`, `github:<repo>:review:<id>`, `github:<repo>:review-comment:<id>` |
-| Bitbucket | `bitbucket:<repo>:pr:<number>`, with `:approval` or `:comment:<id>` for reviews |
+| Git | `git:<client>:<repo>:<first 12 hex of the hash>` |
+| GitHub | `github:<client>:<repo>:pr:<number>`, `github:<client>:<repo>:review:<id>`, `github:<client>:<repo>:review-comment:<id>` |
+| Bitbucket | `bitbucket:<client>:<repo>:pr:<number>`, with `:approval` or `:comment:<id>` for reviews |
 | Classic Outlook | `outlook:<mailbox>:<id>` |
 | Graph | `graph:<mailbox>:<id>`, `graph:<mailbox>:chat:<id>`, `graph:<mailbox>:transcript:<id>` |
 | Transcript folder | `transcripts:<client>:<folder hash>:<file name>` |

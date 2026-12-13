@@ -59,7 +59,7 @@ A client also holds the lists below. They are not set on `client add` but with t
 
 ### `repo` (client)
 
-Key `name`, the repo's name in item ids (`git:<name>:...`). Names must be unique within the client.
+Key `name`, the repo's name in item ids (`git:<client>:<name>:...`). Names must be unique within the client.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|

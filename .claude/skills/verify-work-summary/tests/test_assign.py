@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from assign import read_run_items
 from ws.assign import (
     LEVEL_EXCLUDED, apply_default_client, assign_clients, client_by_domains, count_dropped, levels_for, merge_meetings, rule_matches,
     select_items,
@@ -753,3 +754,10 @@ def test_merge_treats_an_empty_client_as_unassigned():
     loose = mk("n1", source="fathom", client="", title="c1", people=["bob@vigilix.com"])
     merged = merge_meetings([a, loose], make_cfg())
     assert [i.id for i in merged] == ["c1"]  # merged into the vigilix meeting, not left in its own bucket
+
+
+def test_items_of_two_clients_with_one_repo_name_are_both_kept(tmp_path):
+    write_items(tmp_path / "items-github-acme.jsonl", [mk("github:acme:web:pr:12", kind="pull_request", client="acme")])
+    write_items(tmp_path / "items-github-globex.jsonl", [mk("github:globex:web:pr:12", kind="pull_request", client="globex")])
+    items, duplicates = read_run_items(tmp_path)
+    assert len(items) == 2 and duplicates == 0

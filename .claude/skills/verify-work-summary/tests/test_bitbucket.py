@@ -37,7 +37,7 @@ def test_items_from_activity():
     by_kind = sorted(i.kind for i in items)
     assert by_kind == ["pull_request", "review"]
     pr = next(i for i in items if i.kind == "pull_request")
-    assert pr.id == "bitbucket:portal:pr:17"
+    assert pr.id == "bitbucket:vigilix:portal:pr:17"
     assert pr.title == "Add audit log for PMNV-90"
     assert pr.refs == ["PMNV-90"]
     assert pr.link == "https://bitbucket.org/acme/portal/pull-requests/17"
@@ -45,7 +45,7 @@ def test_items_from_activity():
     assert pr.start == "2026-12-08T13:00:12.345678+00:00"
     assert pr.detail == "state: open"
     review = next(i for i in items if i.kind == "review")
-    assert review.id == "bitbucket:portal:pr:17:approval"
+    assert review.id == "bitbucket:vigilix:portal:pr:17:approval"
     assert review.title == "Approved PR #17: Add audit log for PMNV-90"
     assert review.detail == "approved"
     assert review.start == "2026-12-09T09:30:00.123456+00:00"
@@ -67,7 +67,7 @@ def test_my_comments_in_period_only():
         load("pr.json"), activity("activity_comments.json"), ME, "portal", "vigilix", period=PERIOD
     )
     comments = [i for i in items if i.kind == "review"]
-    assert [i.id for i in comments] == ["bitbucket:portal:pr:17:comment:302"]  # not deleted, not old
+    assert [i.id for i in comments] == ["bitbucket:vigilix:portal:pr:17:comment:302"]  # not deleted, not old
     assert comments[0].detail.startswith("comment: src/audit.py: Because audits need retention")
     assert comments[0].refs == ["PMNV-90"]
     assert comments[0].link.endswith("#comment-302")
@@ -255,7 +255,7 @@ def test_reader_with_fake_session(tmp_path, monkeypatch):
     assert made == [("me@acme.com", "tok")]
     assert [t for t, _ in results] == ["portal"]
     ids = sorted(i.id for i in results[0][1])
-    assert ids == ["bitbucket:portal:pr:17", "bitbucket:portal:pr:17:approval"]
+    assert ids == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
     pr_call = next(c for c in session.calls if c[0].endswith("/portal/pullrequests"))
     params = pr_call[1]
     assert params["q"] == "updated_on >= 2026-12-07T05:00:00.000000+00:00"

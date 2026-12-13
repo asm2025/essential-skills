@@ -51,7 +51,7 @@ def bb_pr_to_items(
     number = pr["id"]
     title = pr.get("title") or ""
     pr_link = _html_link(pr)
-    base = f"bitbucket:{repo}:pr:{number}"
+    base = f"bitbucket:{client}:{repo}:pr:{number}"
     items: list[Item] = []
 
     def add(item: Item) -> None:

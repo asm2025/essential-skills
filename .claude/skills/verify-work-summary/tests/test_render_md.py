@@ -10,7 +10,7 @@ STATES = [
 ]
 
 
-def entry(text, items=("git:1",), tag=None, link=None):
+def entry(text, items=("git:vigilix:portal:1",), tag=None, link=None):
     return {"text": text, "items": list(items), "tag": tag, "link": link}
 
 

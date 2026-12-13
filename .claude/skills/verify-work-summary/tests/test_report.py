@@ -8,7 +8,7 @@ from ws.report import (
     validate_report,
 )
 
-ALLOWED = {"git:portal:3f2a9c1", "mail:abc", "cal:1"}
+ALLOWED = {"git:vigilix:portal:3f2a9c1", "mail:abc", "cal:1"}
 
 
 def selection(levels=None, mode="client"):
@@ -16,7 +16,7 @@ def selection(levels=None, mode="client"):
             "unassigned": 0, "dropped_other_clients": 0, "duplicate_ids": []}
 
 
-def entry(text="Shipped it", items=("git:portal:3f2a9c1",), tag=None, link=None):
+def entry(text="Shipped it", items=("git:vigilix:portal:3f2a9c1",), tag=None, link=None):
     return {"text": text, "items": list(items), "tag": tag, "link": link}
 
 
@@ -89,7 +89,7 @@ def test_timesheet_has_no_sections():
 
 def test_foreign_item_id():
     clients = [{"client": "vigilix", "level": "full", "hours_total": 1,
-                "sections": {"highlights": [entry(items=["git:portal:3f2a9c1", "jira:HOURS-ONLY-1"])]}}]
+                "sections": {"highlights": [entry(items=["git:vigilix:portal:3f2a9c1", "jira:HOURS-ONLY-1"])]}}]
     errors = validate_report(report(clients), selection(), ALLOWED)
     assert len(errors) == 1 and "jira:HOURS-ONLY-1" in errors[0]
 
@@ -218,7 +218,7 @@ def test_standup_field_values():
     assert values["today"] == ""
 
 
-OWNERS = {"git:portal:3f2a9c1": "vigilix", "mail:abc": "flairstech", "cal:1": None}
+OWNERS = {"git:vigilix:portal:3f2a9c1": "vigilix", "mail:abc": "flairstech", "cal:1": None}
 
 
 def two_client_selection(mode="client"):
@@ -245,9 +245,9 @@ def test_unassigned_entry_may_cite_only_items_with_no_client():
     combined = two_client_selection(mode="combined")
     ok = report(unassigned=[{"text": "Orphan", "items": ["cal:1"]}])
     assert validate_report(ok, combined, OWNERS) == []
-    bad = report(unassigned=[{"text": "Orphan", "items": ["git:portal:3f2a9c1"]}])
+    bad = report(unassigned=[{"text": "Orphan", "items": ["git:vigilix:portal:3f2a9c1"]}])
     errors = validate_report(bad, combined, OWNERS)
-    assert len(errors) == 1 and "git:portal:3f2a9c1" in errors[0]
+    assert len(errors) == 1 and "git:vigilix:portal:3f2a9c1" in errors[0]
 
 
 def test_client_entry_may_not_cite_an_unassigned_item():
@@ -371,6 +371,6 @@ def test_an_uncited_entry_is_still_accepted_but_never_widens_what_is_cited():
     # The ruling: no refusal for an empty `items`; the gate still refuses another client's item.
     clients = [{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {
         "highlights": [entry("no items", items=[]), entry("theirs", items=["flair:1"])]}}]
-    owners = {"git:portal:3f2a9c1": "vigilix", "flair:1": "flairstech"}
+    owners = {"git:vigilix:portal:3f2a9c1": "vigilix", "flair:1": "flairstech"}
     errors = validate_report(report(clients), selection(), owners)
     assert len(errors) == 1 and "flair:1" in errors[0] and "another client" in errors[0]

@@ -70,7 +70,7 @@ def parse_git_log(
         removed = _DELETIONS_RE.search(stat)
         address = bare_address(email)
         item = Item(
-            id=f"git:{repo_name}:{commit[:12]}",
+            id=f"git:{client}:{repo_name}:{commit[:12]}",
             source="git",
             kind="commit",
             start=when.astimezone(period.tz).isoformat(),
@@ -176,6 +176,19 @@ def read_repo(
     return parse_git_log(result.stdout, repo_name, client, authors, period)
 
 
+def _distinct_folders(repos: list[dict]) -> list[dict]:
+    """The repos with a second one on an already-listed folder left out, so one folder is read once."""
+    seen: set[str] = set()
+    distinct: list[dict] = []
+    for repo in repos:
+        key = os.path.normcase(str(Path(repo["path"]).expanduser().resolve()))
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct.append(repo)
+    return distinct
+
+
 def collect_git(
     cfg: dict, client: str, client_cfg: dict, period: Period, ctx: RunContext
 ) -> TargetIterator:
@@ -186,5 +199,5 @@ def collect_git(
         raise SourceUnavailable("no author emails configured")
     return TargetIterator(
         (repo["name"], partial(read_repo, repo["name"], repo["path"], client, authors, period))
-        for repo in client_cfg.get("repos") or []
+        for repo in _distinct_folders(client_cfg.get("repos") or [])
     )

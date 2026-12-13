@@ -58,7 +58,7 @@ JSON, written to `<run>/report.json` (or anywhere; `--report` takes the path):
       "hours_total": 31.5,
       "sections": {
         "highlights": [
-          { "text": "Fixed the agent name in the patch report (PMNV-33).", "items": ["git:portal:3f2a9c1d4e5b", "jira:PMNV-33"], "link": null }
+          { "text": "Fixed the agent name in the patch report (PMNV-33).", "items": ["git:vigilix:portal:3f2a9c1d4e5b", "jira:PMNV-33"], "link": null }
         ],
         "blockers_and_risks": [
           { "text": "Waiting on the staging credentials from IT.", "items": ["outlook:vigilix-mail:AAMk1"], "tag": "blocker" }

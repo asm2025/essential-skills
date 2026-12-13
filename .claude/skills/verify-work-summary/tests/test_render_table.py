@@ -429,9 +429,9 @@ def test_permission_error_on_replace(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------------------------------ render.py file
 
-ITEM = Item(id="git:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
+ITEM = Item(id="git:vigilix:portal:3f2a9c1", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="vigilix",
             source="git", title="Add login", link="https://example.test/c/1")
-FLAIR = Item(id="git:flair:1", kind="commit", start="2026-12-09T10:00:00+00:00", end=None, client="flairstech",
+FLAIR = Item(id="git:flairstech:flair:1", kind="commit", start="2026-12-09T10:00:00+00:00", end=None, client="flairstech",
              source="git", title="Flair")
 
 
@@ -694,9 +694,9 @@ def test_cli_csv_neutralizes_report_text(tmp_path, run_script):
 
 
 def test_cli_report_dates_follow_the_run_json_zone(tmp_path, run_script):
-    late = Item(id="git:late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="vigilix",
+    late = Item(id="git:vigilix:portal:late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="vigilix",
                 source="git", title="t")
-    rep = good_report(sections={"highlights": [entry("Late", ["git:late"])]})
+    rep = good_report(sections={"highlights": [entry("Late", ["git:vigilix:portal:late"])]})
     run, path = make_run(tmp_path, rep, items=[late])
     (run / "run.json").write_text(json.dumps({"clients": {"vigilix": {"tz": "Africa/Cairo"}}}), encoding="utf-8")
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "t.csv")

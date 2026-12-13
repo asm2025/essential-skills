@@ -42,7 +42,7 @@ def test_item_fields(tmp_path):
     full = commit(repo, "Fix PMNV-12 login", when="2026-12-08T10:00:00+00:00", lines=3)
     (item,) = read(repo)
     assert item == Item(
-        id=f"git:portal:{full[:12]}", source="git", kind="commit",
+        id=f"git:vigilix:portal:{full[:12]}", source="git", kind="commit",
         start="2026-12-08T05:00:00-05:00", end=None, title="Fix PMNV-12 login",
         detail="1 files, +3 -0", client="vigilix", project="portal",
         people=[ME], refs=["PMNV-12"],
@@ -202,7 +202,34 @@ def test_parse_git_log_pure():
     items = parse_git_log(text, "portal", "vigilix", {ME.upper()}, PERIOD)
     assert [i.title for i in items] == ["subject PMNV-1"]
     assert items[0].detail == "2 files, +5 -1"
-    assert items[0].id == "git:portal:" + "a" * 12
+    assert items[0].id == "git:vigilix:portal:" + "a" * 12
+
+
+def test_same_repo_name_in_two_clients_gives_distinct_ids():
+    text = (
+        "\x1e" + "a" * 40 + "\x1f2026-12-08T10:00:00+00:00\x1f" + ME + "\x1fsubject\x1frefs/heads/main"
+        + "\n\n 1 file changed, 1 insertion(+)\n"
+    )
+    a = parse_git_log(text, "web", "acme", {ME}, PERIOD)
+    b = parse_git_log(text, "web", "globex", {ME}, PERIOD)
+    assert a and {i.id for i in a}.isdisjoint({i.id for i in b})
+    assert a[0].id.startswith("git:acme:web:")
+
+
+def test_two_config_repos_on_one_folder_are_read_once(tmp_path):
+    repo = init(tmp_path / "web")
+    commit(repo, "only commit")
+    client_cfg = {
+        "author_emails": [ME],
+        "repos": [{"name": "web", "path": str(repo)}, {"name": "web2", "path": str(repo)}],
+    }
+    states = []
+    items = []
+    for target, got in collect_git({}, "vigilix", client_cfg, PERIOD, ctx(tmp_path)):
+        states.append(target)
+        items.extend(got)
+    assert states == ["web"]
+    assert len(items) == 1 and items[0].project == "web"
 
 
 def test_configured():

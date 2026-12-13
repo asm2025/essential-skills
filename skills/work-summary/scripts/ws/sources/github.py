@@ -121,7 +121,7 @@ def pr_to_item(pr: dict, repo: str, client: str) -> Item:
     """A pull request I opened, from a `gh search prs` result. `repo` is the config repo name."""
     title = pr.get("title") or ""
     return Item(
-        id=f"github:{repo}:pr:{pr['number']}",
+        id=f"github:{client}:{repo}:pr:{pr['number']}",
         source="github",
         kind="pull_request",
         start=iso(pr.get("createdAt")) or "",
@@ -141,7 +141,7 @@ def review_to_item(review: dict, pr: dict, repo: str, client: str) -> Item:
     body = one_line(review.get("body"))
     title = f"Reviewed PR #{pr['number']}: {pr.get('title') or ''}"
     return Item(
-        id=f"github:{repo}:review:{review['id']}",
+        id=f"github:{client}:{repo}:review:{review['id']}",
         source="github",
         kind="review",
         start=iso(review.get("submitted_at")) or "",
@@ -160,7 +160,7 @@ def review_comment_to_item(comment: dict, repo: str, client: str) -> Item:
     number = _pull_number(comment.get("pull_request_url"))
     path = comment.get("path")
     return Item(
-        id=f"github:{repo}:review-comment:{comment['id']}",
+        id=f"github:{client}:{repo}:review-comment:{comment['id']}",
         source="github",
         kind="review",
         start=iso(comment.get("created_at")) or "",
