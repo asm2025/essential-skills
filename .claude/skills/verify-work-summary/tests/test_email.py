@@ -39,35 +39,35 @@ def audience_selection(name="flair-manager"):
 
 def test_requested_wins_over_the_audience_mailbox():
     cfg = make_cfg(draft_mailbox="flairstech-mail")
-    sender = choose_sender(cfg, report_for("vigilix"), audience_selection(), "vigilix-mail")
+    sender = choose_sender(cfg, audience_selection(), "vigilix-mail")
     assert sender == Sender("vigilix-mail", "me@vigilix.com", "vigilix")
 
 
 def test_audience_draft_mailbox_wins_over_the_clients_own_mailbox():
     cfg = make_cfg(draft_mailbox="flairstech-mail")
-    sender = choose_sender(cfg, report_for("vigilix"), audience_selection(), None)
+    sender = choose_sender(cfg, audience_selection(), None)
     assert sender == Sender("flairstech-mail", "me@flairstech.com", "flairstech")
 
 
 def test_audience_without_draft_mailbox_falls_back_to_the_single_client_mailbox():
-    sender = choose_sender(make_cfg(), report_for("vigilix"), audience_selection(), None)
+    sender = choose_sender(make_cfg(), audience_selection(), None)
     assert sender.name == "vigilix-mail"
 
 
 def test_audience_removed_from_the_config_has_no_draft_mailbox():
     selection = audience_selection("gone")
-    assert choose_sender(make_cfg(), report_for("vigilix"), selection, None).name == "vigilix-mail"
+    assert choose_sender(make_cfg(), selection, None).name == "vigilix-mail"
 
 
 def test_one_client_with_one_address_gives_the_first_mailbox_in_config_order():
     # vigilix-mail and vigilix-dup differ only in case; the graph mailbox is not a candidate
-    sender = choose_sender(make_cfg(), report_for("vigilix"), client_selection(), None)
+    sender = choose_sender(make_cfg(), client_selection(), None)
     assert sender == Sender("vigilix-mail", "me@vigilix.com", "vigilix")
 
 
 def test_one_client_with_two_addresses_asks_for_the_mailbox():
     with pytest.raises(UsageError) as exc:
-        choose_sender(make_cfg(), report_for("twoaddr"), client_selection("twoaddr"), None)
+        choose_sender(make_cfg(), client_selection("twoaddr"), None)
     lines = str(exc.value).splitlines()
     assert lines[0] == "choose the mailbox for this draft with --mailbox:"
     assert lines[1:] == [
@@ -84,55 +84,55 @@ def test_audience_over_two_clients_asks_even_when_the_report_lists_one():
     selection = {"mode": "audience", "name": "flair-manager",
                  "levels": {"flairstech": "summary", "vigilix": "summary"}}
     with pytest.raises(UsageError) as exc:
-        choose_sender(make_cfg(), report_for("vigilix"), selection, None)
+        choose_sender(make_cfg(), selection, None)
     assert str(exc.value).splitlines()[0] == "choose the mailbox for this draft with --mailbox:"
     assert "  vigilix-mail  me@vigilix.com  (vigilix)" in str(exc.value)
 
 
 def test_client_selection_still_picks_the_clients_mailbox_when_the_report_lists_it():
-    sender = choose_sender(make_cfg(), report_for("vigilix"), client_selection(), None)
+    sender = choose_sender(make_cfg(), client_selection(), None)
     assert sender.name == "vigilix-mail"
 
 
 def test_two_clients_ask_for_the_mailbox():
     selection = {"mode": "client", "name": "vigilix", "levels": {"vigilix": "full", "flairstech": "full"}}
     with pytest.raises(UsageError, match="^choose the mailbox for this draft with --mailbox:"):
-        choose_sender(make_cfg(), report_for("flairstech", "vigilix"), selection, None)
+        choose_sender(make_cfg(), selection, None)
 
 
 def test_a_client_without_mailboxes_asks_for_the_mailbox():
     with pytest.raises(UsageError, match="^choose the mailbox for this draft with --mailbox:"):
-        choose_sender(make_cfg(), report_for("bare"), client_selection("bare"), None)
+        choose_sender(make_cfg(), client_selection("bare"), None)
 
 
 def test_no_classic_outlook_mailbox_in_the_config_at_all():
     cfg = {"clients": {"vigilix": {"mailboxes": [mailbox("g", "g@vigilix.com", backend="graph")]}},
            "audiences": {}}
     with pytest.raises(UsageError) as exc:
-        choose_sender(cfg, report_for("vigilix", "other"), client_selection(), None)
+        choose_sender(cfg, client_selection(), None)
     assert str(exc.value) == "no classic Outlook mailbox in the config; add one with config.py mailbox add"
 
 
 def test_requested_may_name_a_mailbox_of_a_client_the_report_does_not_cover():
-    sender = choose_sender(make_cfg(), report_for("vigilix"), client_selection(), "flairstech-mail")
+    sender = choose_sender(make_cfg(), client_selection(), "flairstech-mail")
     assert sender == Sender("flairstech-mail", "me@flairstech.com", "flairstech")
 
 
 def test_unknown_requested_mailbox_is_refused():
     with pytest.raises(UsageError, match="no mailbox named 'nope'"):
-        choose_sender(make_cfg(), report_for("vigilix"), client_selection(), "nope")
+        choose_sender(make_cfg(), client_selection(), "nope")
 
 
 def test_graph_requested_mailbox_is_refused():
     with pytest.raises(UsageError, match="drafts need classic Outlook"):
-        choose_sender(make_cfg(), report_for("vigilix"), client_selection(), "vigilix-graph")
+        choose_sender(make_cfg(), client_selection(), "vigilix-graph")
 
 
 def test_combined_report_is_refused_even_with_a_requested_mailbox():
     selection = {"mode": "combined", "name": None, "levels": {"vigilix": "full"}}
     for requested in (None, "vigilix-mail"):
         with pytest.raises(UsageError, match="combined report"):
-            choose_sender(make_cfg(), report_for("vigilix"), selection, requested)
+            choose_sender(make_cfg(), selection, requested)
 
 
 @pytest.mark.parametrize("clients, start, end, report_type, expected", [

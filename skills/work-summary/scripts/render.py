@@ -379,7 +379,7 @@ def cmd_draft(a) -> int:
     loaded = load_and_validate(a)
     cfg = wsconfig.load_valid_config()
     # Before the .html is read: a combined report, or a mailbox that cannot be chosen, is a usage error.
-    sender = email.choose_sender(cfg, loaded.report, loaded.selection, a.mailbox)
+    sender = email.choose_sender(cfg, loaded.selection, a.mailbox)
     html = Path(a.html)
     reviewed = normalized_html(read_reviewed_html(html))
     if reviewed != normalized_html(email.email_document(loaded.email_markdown)):
