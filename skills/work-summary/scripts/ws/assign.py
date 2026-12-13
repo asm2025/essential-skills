@@ -335,13 +335,16 @@ def _merge_entries(entries: list, own: set) -> list:
     return entries
 
 
-def merge_meetings(items: list, cfg: dict) -> list:
+def merge_meetings(items: list, cfg: dict, *, keep_multi_client_loose: bool = False) -> list:
     """Merge duplicate `meeting` and `transcript` items (run after `assign_clients`).
 
     `cfg` is required: it gives the owner's own addresses, which never count as a shared attendee.
     An unassigned item merged into one client's meeting is reduced first (`_for_client`), so nothing
     of another client's (its Jira keys, its people) joins that client's item. An unassigned item
-    flagged `multi_client` never merges into a client's meeting; it stays unassigned.
+    flagged `multi_client` (a recording with two clients' people) still joins the one client whose
+    meeting it matches. With `keep_multi_client_loose` (the pass after `apply_default_client`), it stays
+    unassigned instead, so what the default client took never pulls in a joint meeting or a recording
+    linked to one.
     """
     clients = _clients(cfg)
     own = own_addresses(clients)
@@ -368,7 +371,7 @@ def merge_meetings(items: list, cfg: dict) -> list:
     pending = []
     for entry in loose:
         item = entry[1]
-        if "multi_client" in item.flags:  # a joint meeting or its recording never joins one client
+        if keep_multi_client_loose and "multi_client" in item.flags:
             unassigned.append(entry)
             continue
         hits = {}

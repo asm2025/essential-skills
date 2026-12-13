@@ -288,8 +288,8 @@ def test_unassigned_merges_into_one_client():
     calendar = cal("cal1", client="vigilix", title="Design sync", people=["carol@vigilix.com"])
     other = cal("cal2", client="flairstech", title="Other thing", start="2026-12-08T10:00:00+00:00",
                 end="2026-12-08T11:00:00+00:00")
-    fathom = mk("f1", source="fathom", title="Design sync", detail="Fathom summary",
-                people=["carol@vigilix.com", OWN_FLAIRS])
+    fathom = mk("f1", source="fathom", title="Design sync", detail="Fathom summary", flags=["multi_client"],
+                people=["carol@vigilix.com", "bob@flairstech.com"])
     out = merge_meetings([calendar, other, fathom], make_cfg())
     assert [i.id for i in out] == ["cal1", "cal2"]
     merged = out[0]
@@ -374,12 +374,12 @@ def test_cross_client_merge_keeps_no_foreign_ref_or_address():
     cfg = cross_cfg()
     calendar = cal("cal1", client="vigilix", title="Sync", people=["bob@vigilix.com"], refs=["VGX-1"])
     fathom = mk("f1", source="fathom", title="Sync", detail="Roadmap summary",
-                people=["ahmed@flairstech.com", "ext@example.com"],
+                people=["bob@vigilix.com", "carol@flairstech.com", "ahmed@flairstech.com", "ext@example.com"],
                 refs=["FT-77", "VGX-9", "VGX-1", "OTHER-3"], project="flairs-portal")
     assigned = assign_clients([calendar, fathom], cfg)
-    assert assigned[1].client is None and "multi_client" not in assigned[1].flags  # the owner's address is no match
+    assert assigned[1].client is None and "multi_client" in assigned[1].flags
     (merged,) = merge_meetings(assigned, cfg)
-    assert merged.client == "vigilix" and "multi_client" not in merged.flags
+    assert merged.client == "vigilix" and "multi_client" in merged.flags
     assert merged.detail.startswith("Roadmap summary")  # the notetaker summary stays
     assert merged.refs == ["VGX-1", "VGX-9"]  # the base ref, then one matching the client's Jira projects
     assert merged.people == ["bob@vigilix.com", "ext@example.com"]
@@ -388,7 +388,7 @@ def test_cross_client_merge_keeps_no_foreign_ref_or_address():
     # nothing of the other client reaches the files written for the vigilix selection
     report, hours, _ = select_items([merged], {"vigilix": "full"}, False)
     text = json.dumps([i.__dict__ for i in report + hours])
-    for foreign in ("FT-77", "flairstech", "OTHER-3", "flairs-portal"):
+    for foreign in ("FT-77", "flairstech", "OTHER-3", "carol"):
         assert foreign not in text
 
 
@@ -397,7 +397,8 @@ def test_cross_client_merge_without_base_refs_uses_the_clients_own_keys():
 
     cfg = cross_cfg()
     calendar = cal("cal1", client="vigilix", title="Sync", people=["bob@vigilix.com"])
-    fathom = mk("f1", source="fathom", title="Sync", people=["ahmed@flairstech.com"], refs=["FT-77"])
+    fathom = mk("f1", source="fathom", title="Sync", people=["bob@vigilix.com", "carol@flairstech.com"],
+                refs=["FT-77"])
     (merged,) = merge_meetings(assign_clients([calendar, fathom], cfg), cfg)
     assert merged.refs == [] and task_key_for(merged) == "meeting:sync"
 
@@ -604,19 +605,23 @@ def test_recordings_linked_to_a_multi_client_meeting_by_a_chain_never_go_to_the_
     r1 = mk("fathom:r1", source="fathom", title="Joint review", people=["x@outside.com"],
             detail="Joint confidential summary")
     r2 = mk("fathom:r2", source="fathom", title="Notetaker copy", people=["x@outside.com"])
-    items = merge_meetings(apply_default_client(merge_meetings(assign_clients([joint, r1, r2], cfg), cfg), cfg), cfg)
+    items = merge_meetings(apply_default_client(merge_meetings(assign_clients([joint, r1, r2], cfg), cfg), cfg), cfg,
+                           keep_multi_client_loose=True)
     assert all(i.client is None and "multi_client" in i.flags for i in items)
     assert [i for i in items if "Joint confidential summary" in i.detail]  # the summary is still there, unassigned
 
 
-def test_a_multi_client_loose_item_never_merges_into_one_clients_meeting():
+def test_keep_multi_client_loose_leaves_a_multi_client_item_unassigned():
     cfg = make_cfg()
     calendar = mk("cal", source="outlook-desktop", title="Roadmap", people=["bob@flairstech.com"])
     recording = mk("fathom:1", source="fathom", title="Roadmap", people=[], flags=["multi_client"],
                    detail="Joint confidential summary")
-    out = merge_meetings(assign_clients([calendar, recording], cfg), cfg)
+    out = merge_meetings(assign_clients([calendar, recording], cfg), cfg, keep_multi_client_loose=True)
     assert sorted((i.id, i.client) for i in out) == [("cal", "flairstech"), ("fathom:1", None)]
     assert all("Joint confidential summary" not in i.detail for i in out if i.client)
+    # the default call keeps the spec behavior: the recording joins the one client whose meeting it matches
+    (merged,) = merge_meetings(assign_clients([calendar, recording], cfg), cfg)
+    assert merged.client == "flairstech" and merged.detail.startswith("Joint confidential summary")
 
 
 def test_cli_default_client_never_takes_another_clients_recording(tmp_path, run_script, home_config):

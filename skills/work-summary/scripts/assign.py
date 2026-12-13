@@ -139,7 +139,9 @@ def main(argv) -> int:
     read, duplicates = read_run_items(run_dir)
     read = flag_upcoming_by_run_time(read, run_dir)
     # The default client comes after the first merge, so a recording never leaves its own client for it.
-    items = merge_meetings(apply_default_client(merge_meetings(assign_clients(read, cfg), cfg), cfg), cfg)
+    items = merge_meetings(
+        apply_default_client(merge_meetings(assign_clients(read, cfg), cfg), cfg), cfg, keep_multi_client_loose=True,
+    )
     report, hours, unassigned = select_items(items, levels, a.combined)
     dropped = count_dropped(items, levels)
 
