@@ -60,6 +60,23 @@ def fresh_origin_cache():
 
 
 @pytest.fixture(autouse=True)
+def no_real_ssh(monkeypatch):
+    """`ssh -G` (an SSH host alias lookup) never runs for real: it would read the machine's ~/.ssh/config.
+
+    It fails like a missing `ssh`, so the host stays as written. A test that needs an answer patches
+    `remotes.subprocess.run` itself, on top of this.
+    """
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if isinstance(cmd, (list, tuple)) and list(cmd[:2]) == ["ssh", "-G"]:
+            raise OSError("ssh is not run in tests")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+@pytest.fixture(autouse=True)
 def no_session_tokens():
     """A token a test signs in for lives in memory only; no test may see another's."""
     from ws import graph_auth
