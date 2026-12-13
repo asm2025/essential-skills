@@ -563,15 +563,17 @@ class _Mailbox:
                 last = parse_source_time(preview.get("createdDateTime")) if isinstance(preview, dict) else None
                 if last is not None and last < self.period.start:
                     continue  # nothing in this chat since the period began
+                # Graph filters a chat's messages by createdDateTime only with `lt`: ask for the
+                # messages before the period's end, newest first, and stop at the first one before its start.
                 params = {
-                    "$filter": (
-                        f"createdDateTime gt {to_utc_z(self.period.start - timedelta(seconds=1))} "
-                        f"and createdDateTime lt {to_utc_z(self.period.end)}"
-                    ),
+                    "$filter": f"createdDateTime lt {to_utc_z(self.period.end)}",
                     "$orderby": "createdDateTime desc",
                     "$top": CHAT_PAGE_SIZE,
                 }
                 for message in graph.pages(f"/me/chats/{chat['id']}/messages", params):
+                    created = parse_source_time(message.get("createdDateTime"))
+                    if created is not None and created < self.period.start:
+                        break
                     item = graph_chat_message_to_item(message, chat, me_id, self.client_name, self.name)
                     if item is not None and in_period(item, self.period):
                         items.append(item)

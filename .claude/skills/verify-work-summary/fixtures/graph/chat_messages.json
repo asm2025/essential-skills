@@ -1,10 +1,10 @@
 {
   "value": [
     {
-      "id": "1733670000001",
+      "id": "1733670000004",
       "messageType": "message",
-      "createdDateTime": "2026-12-08T18:00:00.123Z",
-      "deletedDateTime": null,
+      "createdDateTime": "2026-12-09T09:00:00Z",
+      "deletedDateTime": "2026-12-09T09:30:00Z",
       "from": {
         "user": {
           "id": "u-me",
@@ -12,8 +12,20 @@
         }
       },
       "body": {
+        "contentType": "text",
+        "content": "Removed message"
+      },
+      "webUrl": null
+    },
+    {
+      "id": "1733670000003",
+      "messageType": "systemEventMessage",
+      "createdDateTime": "2026-12-08T18:06:00Z",
+      "deletedDateTime": null,
+      "from": null,
+      "body": {
         "contentType": "html",
-        "content": "<p>Deployed the <b>hotfix</b> for PMNV-33&nbsp;now<br>please check</p>"
+        "content": "<systemEventMessage/>"
       },
       "webUrl": null
     },
@@ -35,22 +47,27 @@
       "webUrl": null
     },
     {
-      "id": "1733670000003",
-      "messageType": "systemEventMessage",
-      "createdDateTime": "2026-12-08T18:06:00Z",
+      "id": "1733670000001",
+      "messageType": "message",
+      "createdDateTime": "2026-12-08T18:00:00.123Z",
       "deletedDateTime": null,
-      "from": null,
+      "from": {
+        "user": {
+          "id": "u-me",
+          "displayName": "u-me"
+        }
+      },
       "body": {
         "contentType": "html",
-        "content": "<systemEventMessage/>"
+        "content": "<p>Deployed the <b>hotfix</b> for PMNV-33&nbsp;now<br>please check</p>"
       },
       "webUrl": null
     },
     {
-      "id": "1733670000004",
+      "id": "1733000000009",
       "messageType": "message",
-      "createdDateTime": "2026-12-09T09:00:00Z",
-      "deletedDateTime": "2026-12-09T09:30:00Z",
+      "createdDateTime": "2026-12-01T10:00:00Z",
+      "deletedDateTime": null,
       "from": {
         "user": {
           "id": "u-me",
@@ -59,7 +76,7 @@
       },
       "body": {
         "contentType": "text",
-        "content": "Removed message"
+        "content": "Before the period"
       },
       "webUrl": null
     }

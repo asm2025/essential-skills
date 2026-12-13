@@ -545,8 +545,19 @@ def test_teams_target_reads_only_my_messages_in_the_period(fake_graph):
     chat_calls = [u for u, _ in fake_graph.instances[0].calls if u.startswith("/me/chats/")]
     assert chat_calls == [f"/me/chats/{CHATS[0]['id']}/messages"]  # the quiet group chat is not opened
     params = next(p for u, p in fake_graph.instances[0].calls if u.endswith("/messages") and u.startswith("/me/chats/"))
-    assert params["$filter"].startswith("createdDateTime gt ") and "createdDateTime lt 2026-12-12T05:00:00Z" in params["$filter"]
+    # Graph filters a chat's messages by createdDateTime only with `lt`, so the start is enforced by paging
+    assert params["$filter"] == "createdDateTime lt 2026-12-12T05:00:00Z"
     assert params["$orderby"] == "createdDateTime desc"
+
+
+def test_teams_stops_at_the_first_message_before_the_period(fake_graph, monkeypatch):
+    stray = {**by_id(CHAT_MESSAGES, "1733670000001"), "id": "stray", "createdDateTime": "2026-12-08T12:00:00Z"}
+    ordered = [*CHAT_MESSAGES]  # newest first, ending with a message from 2026-12-01
+    assert ordered[-1]["createdDateTime"] < "2026-12-07"
+    monkeypatch.setattr(sys.modules[__name__], "CHAT_MESSAGES", [*ordered, stray])
+    items = dict(read(client_cfg(teams=True)))["ahmed teams"]
+    # newest first, so the first message older than the period ends the chat: nothing after it is read
+    assert [i.id for i in items] == ["graph:ahmed:chat:1733670000001"]
 
 
 def test_teams_consent_missing_does_not_hide_the_mail(fake_graph):
