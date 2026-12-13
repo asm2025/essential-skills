@@ -444,6 +444,39 @@ def test_malformed_ahead_row_keeps_the_period_items(which, capsys):
     assert "WARNING: bitbucket could not read the open pull requests in portal" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("which", ["review", "authored"])
+@pytest.mark.parametrize("title", [5, ["a", "list"], {"x": 1}])
+def test_ahead_row_with_a_title_that_is_not_text_keeps_the_period_items(which, title, capsys):
+    session = FakeSession(**{which: [dict(load("pr_review_requested.json"), title=title)]})
+    items = read_with(session)  # does not raise
+    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    assert "WARNING: bitbucket could not read the open pull requests in portal: " in capsys.readouterr().err
+
+
+def test_participants_in_the_listing_make_no_by_id_request():
+    session = FakeSession(review=[load("pr_review_requested.json")])
+    read_with(session)
+    by_id = [url for url, _ in session.calls if url.endswith("/pullrequests/21")]
+    assert by_id == []
+
+
+def test_failed_by_id_fallback_keeps_the_period_items(capsys):
+    whole = load("pr_review_requested.json")
+    row = {k: v for k, v in whole.items() if k != "participants"}
+
+    class NoWhole(FakeSession):
+        def get(self, url, params=None, timeout=None):
+            if url.endswith("/pullrequests/21"):
+                self.calls.append((url, params))
+                return FakeResponse({"error": {}}, 500)
+            return super().get(url, params, timeout)
+
+    items = read_with(NoWhole(review=[row]))
+    assert sorted(i.id for i in items) == ["bitbucket:vigilix:portal:pr:17", "bitbucket:vigilix:portal:pr:17:approval"]
+    err = capsys.readouterr().err
+    assert "WARNING: bitbucket could not read the open pull requests in portal: PR #21: Bitbucket answered HTTP 500" in err
+
+
 def test_a_failed_period_read_still_skips_the_repo():
     with pytest.raises(TargetUnavailable):
         read_with(FakeSession(status=500))

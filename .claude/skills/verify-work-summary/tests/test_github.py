@@ -307,6 +307,44 @@ def test_failed_ahead_search_keeps_the_period_items(capsys):
     assert "WARNING: github could not read the open pull requests in portal: HTTP 404: Not Found" in err
 
 
+@pytest.mark.parametrize("row", [
+    "not a dict",
+    {"title": "no number", "url": "https://github.com/acme/portal/pull/70"},
+    {"number": "70", "title": "number is a string"},
+    {"number": True, "title": "number is a bool"},
+    {"number": 70, "title": 5},
+    {"number": 70, "title": ["a", "list"]},
+])
+@pytest.mark.parametrize("search", ["--review-requested", "--author"])
+def test_malformed_ahead_row_keeps_the_period_items(capsys, search, row):
+    class Bad(FakeGh):
+        def __call__(self, args):
+            if args[:2] == ["search", "prs"] and "--state" in args and search in args:
+                self.calls.append(list(args))
+                return json.dumps([row])
+            return super().__call__(args)
+
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, Bad(), now=NOW)
+    assert sorted(i.id for i in items) == [
+        "github:vigilix:portal:pr:42",
+        "github:vigilix:portal:review-comment:7001",
+        "github:vigilix:portal:review:9001",
+    ]
+    assert "WARNING: github could not read the open pull requests in portal: " in capsys.readouterr().err
+
+
+def test_ahead_row_with_a_null_title_is_kept():
+    class Null(FakeGh):
+        def __call__(self, args):
+            if args[:2] == ["search", "prs"] and "--state" in args and "--author" in args:
+                self.calls.append(list(args))
+                return json.dumps([{"number": 71, "title": None, "url": "https://github.com/acme/portal/pull/71"}])
+            return super().__call__(args)
+
+    items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, Null(), now=NOW)
+    assert next(i for i in items if i.id == "github:vigilix:portal:pr:71").title == ""
+
+
 def test_failed_authored_ahead_search_drops_both_ahead_lists(capsys):
     gh = FakeGh()
     real = gh.__call__
@@ -318,6 +356,11 @@ def test_failed_authored_ahead_search_drops_both_ahead_lists(capsys):
 
     items = github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, fail_authored, now=NOW)
     assert not any("upcoming" in i.flags for i in items)
+    assert sorted(i.id for i in items) == [
+        "github:vigilix:portal:pr:42",
+        "github:vigilix:portal:review-comment:7001",
+        "github:vigilix:portal:review:9001",
+    ]
     assert "could not read the open pull requests in portal: rate limited" in capsys.readouterr().err
 
 
@@ -326,17 +369,17 @@ def test_ahead_search_limit_warning_names_open_pull_requests(capsys, monkeypatch
         def __call__(self, args):
             if args[:2] == ["search", "prs"] and "--review-requested" in args:
                 self.calls.append(list(args))
-                return json.dumps([load("pr_open_review.json")])
+                row = load("pr_open_review.json")
+                return json.dumps([row, dict(row, number=row["number"] + 1)])  # two rows: the limit is 2
             return super().__call__(args)
 
-    monkeypatch.setattr(github, "SEARCH_LIMIT", "1")
+    monkeypatch.setattr(github, "SEARCH_LIMIT", "2")  # every other search returns one row
     github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, Full(), now=NOW)
     err = capsys.readouterr().err
-    assert (
-        "WARNING: github search for open pull requests in acme/portal hit the 1 result limit; "
+    assert err.splitlines() == [
+        "WARNING: github search for open pull requests in acme/portal hit the 2 result limit; "
         "some open pull requests may be missing"
-    ) in err
-    assert err.count("read a period that starts later") == 2  # the two period searches only
+    ]
 
 
 def test_collect_github_passes_the_run_time_to_the_reader(tmp_path, monkeypatch):

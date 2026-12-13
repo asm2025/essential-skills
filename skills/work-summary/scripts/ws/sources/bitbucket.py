@@ -159,11 +159,13 @@ def open_pr_item(pr: dict, repo: str, client: str, now: datetime, review_request
     """An open pull request that waits on me, ahead of the run: no hours, never merged.
 
     `review_requested` is a pull request someone asked me to review; otherwise it is one I opened.
-    Raises BitbucketError for a row without an `id`.
+    Raises BitbucketError for a row without an `id` or with a `title` that is neither text nor null.
     """
     number = pr.get("id")
     if number is None:
         raise BitbucketError("Bitbucket listed a pull request without an id")
+    if pr.get("title") is not None and not isinstance(pr["title"], str):
+        raise BitbucketError(f"Bitbucket listed pull request #{number} with a title that is not text")
     title = pr.get("title") or ""
     base = f"bitbucket:{client}:{repo}:pr:{number}"
     if review_requested:
@@ -186,7 +188,11 @@ def _review_owed(participants, me: str) -> bool:
     for entry in participants if isinstance(participants, list) else []:
         if isinstance(entry, dict) and _account(entry.get("user")) == me:
             return not entry.get("approved") and entry.get("state") != "changes_requested"
-    return True  # the listing matched me as a reviewer, so no entry means nothing given yet
+    # The listing matched me as a reviewer, so no entry means nothing given yet. If Bitbucket silently
+    # ignored the reviewer filter, every open pull request would read "Review requested"; verification
+    # entry 1 of docs/plans/5. Work Summary Action Items and Focus-verification.md checks that on a
+    # real workspace, so do not flip this before it is answered.
+    return True
 
 
 def _read_ahead(get, base: str, repo: str, client: str, me: str, now: datetime) -> dict[str, Item]:
@@ -202,7 +208,10 @@ def _read_ahead(get, base: str, repo: str, client: str, me: str, now: datetime) 
         if participants is None:
             # The collection may leave `participants` out (it is documented as omitted by default);
             # the pull request by id always carries it.
-            participants = get(f"{base}/{pr['id']}", None).get("participants")
+            try:
+                participants = get(f"{base}/{pr['id']}", None).get("participants")
+            except BitbucketError as exc:
+                raise BitbucketError(f"PR #{pr['id']}: {exc}") from exc
         if _review_owed(participants, me):
             found.setdefault(item.id, item)
     for pr in fetch_all(get, base, dict(listing, q=f'state = "OPEN" AND author.account_id = {who}')):
@@ -315,7 +324,8 @@ def collect_bitbucket(
             continue
         seen.add((parsed[1].lower(), parsed[2].lower()))
         workspace, email = emails[parsed[1].lower()]
-        jobs.append((repo["name"], partial(_job, repo["name"], workspace, parsed[2], client, email, period, ctx.now, state)))
+        job = partial(_job, repo["name"], workspace, parsed[2], client, email, period, ctx.now, state)
+        jobs.append((repo["name"], job))
     if not jobs:
         # No repo reads from a configured workspace: the source is still read, and finds nothing.
         jobs = [("", list)]

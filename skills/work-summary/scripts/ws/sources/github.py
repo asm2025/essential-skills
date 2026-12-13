@@ -141,8 +141,16 @@ def open_pr_item(pr: dict, repo: str, client: str, now: datetime, review_request
     """An open pull request that waits on me, ahead of the run: no hours, never merged.
 
     `review_requested` is a pull request someone asked me to review; otherwise it is one I opened.
+    Raises GhError for a row that is not an object, has no integer `number`, or has a `title` that
+    is neither a string nor null.
     """
-    number = pr["number"]
+    if not isinstance(pr, dict):
+        raise GhError("gh listed a pull request that is not an object")
+    number = pr.get("number")
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise GhError("gh listed a pull request without a number")
+    if pr.get("title") is not None and not isinstance(pr["title"], str):
+        raise GhError(f"gh listed pull request #{number} with a title that is not text")
     title = pr.get("title") or ""
     if review_requested:
         item_id = f"github:{client}:{repo}:pr:{number}:review-requested"
@@ -247,41 +255,35 @@ def read_repo(
     updated = f">={to_utc_z(period.start)}"  # no upper bound: a later update must not hide an earlier PR
     since = to_utc_z(period.start)
 
-    def search(who: str) -> list[dict]:
+    def search(who: str, scope: list[str], limit_warning: str) -> list[dict]:
         text = gh([
-            "search", "prs", "--repo", slug, who, "@me", "--updated", updated,
+            "search", "prs", "--repo", slug, who, "@me", *scope,
             "--limit", SEARCH_LIMIT, "--json", SEARCH_FIELDS,
         ])
         found = _load_list(text)
         if len(found) >= int(SEARCH_LIMIT):
-            print(
-                f"WARNING: github search in {slug} hit the {SEARCH_LIMIT} result limit; "
-                "pull requests of this period may be missing (read a period that starts later)",
-                file=sys.stderr,
-            )
+            print(f"WARNING: {limit_warning}", file=sys.stderr)
         return found
 
+    def search_period(who: str) -> list[dict]:
+        return search(who, ["--updated", updated], (
+            f"github search in {slug} hit the {SEARCH_LIMIT} result limit; "
+            "pull requests of this period may be missing (read a period that starts later)"
+        ))
+
     def search_open(who: str) -> list[dict]:
-        text = gh([
-            "search", "prs", "--repo", slug, who, "@me", "--state", "open",
-            "--limit", SEARCH_LIMIT, "--json", SEARCH_FIELDS,
-        ])
-        found = _load_list(text)
-        if len(found) >= int(SEARCH_LIMIT):
-            print(
-                f"WARNING: github search for open pull requests in {slug} hit the {SEARCH_LIMIT} "
-                "result limit; some open pull requests may be missing",
-                file=sys.stderr,
-            )
-        return found
+        return search(who, ["--state", "open"], (
+            f"github search for open pull requests in {slug} hit the {SEARCH_LIMIT} "
+            "result limit; some open pull requests may be missing"
+        ))
 
     items: dict[str, Item] = {}
     try:
-        for pr in search("--author"):
+        for pr in search_period("--author"):
             item = pr_to_item(pr, repo, client)
             if item.start and in_period(item, period):
                 items.setdefault(item.id, item)
-        for pr in search("--reviewed-by"):
+        for pr in search_period("--reviewed-by"):
             reviews = parse_paginated(gh([
                 "api", "--paginate", f"repos/{slug}/pulls/{pr['number']}/reviews?per_page=100",
             ]))
