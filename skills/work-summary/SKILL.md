@@ -181,6 +181,7 @@ python <skill-dir>/scripts/config.py check
 ## Rules that matter
 
 - The client filter runs in code. Never put one client's item into another client's section, and never guess a client for an unassigned item.
+- An item flagged `multi_client` involves several clients' people. Report only what concerns the client whose section it is in, and never name the other client, its people, or its keys.
 - A report states every skipped source: keep the `Sources:` line at the top of the answer.
 - The skill reads sources and never writes to them (no logging time to Jira).
 - Never print or store a token, and never put a secret in the config.

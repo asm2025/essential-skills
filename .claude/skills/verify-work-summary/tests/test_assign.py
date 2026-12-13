@@ -318,6 +318,56 @@ def test_unassigned_no_match_stays_unflagged():
     assert out[0].client is None and out[0].flags == []
 
 
+def cross_cfg():
+    cfg = make_cfg()
+    cfg["clients"]["vigilix"]["jira"] = [{"site": "vigilix.atlassian.net", "projects": ["VGX"]}]
+    cfg["clients"]["flairstech"]["jira"] = [{"site": "flairstech.atlassian.net", "projects": ["FT"]}]
+    return cfg
+
+
+def test_cross_client_merge_keeps_no_foreign_ref_or_address():
+    from ws.hours import task_key_for
+
+    cfg = cross_cfg()
+    calendar = cal("cal1", client="vigilix", title="Sync", people=["bob@vigilix.com"], refs=["VGX-1"])
+    fathom = mk("f1", source="fathom", title="Sync", detail="Roadmap summary",
+                people=["bob@vigilix.com", "carol@flairstech.com", "ahmed@flairstech.com", "ext@example.com"],
+                refs=["FT-77", "VGX-9", "VGX-1", "OTHER-3"], project="flairs-portal")
+    assigned = assign_clients([calendar, fathom], cfg)
+    assert assigned[1].client is None and "multi_client" in assigned[1].flags
+    (merged,) = merge_meetings(assigned, cfg)
+    assert merged.client == "vigilix" and "multi_client" in merged.flags
+    assert merged.detail.startswith("Roadmap summary")  # the notetaker summary stays
+    assert merged.refs == ["VGX-1", "VGX-9"]  # the base ref, then one matching the client's Jira projects
+    assert merged.people == ["bob@vigilix.com", "ext@example.com"]
+    assert merged.project is None
+    assert task_key_for(merged) == "VGX-1"
+    # nothing of the other client reaches the files written for the vigilix selection
+    report, hours, _ = select_items([merged], {"vigilix": "full"}, False)
+    text = json.dumps([i.__dict__ for i in report + hours])
+    for foreign in ("FT-77", "flairstech", "OTHER-3", "carol"):
+        assert foreign not in text
+
+
+def test_cross_client_merge_without_base_refs_uses_the_clients_own_keys():
+    from ws.hours import task_key_for
+
+    cfg = cross_cfg()
+    calendar = cal("cal1", client="vigilix", title="Sync", people=["bob@vigilix.com"])
+    fathom = mk("f1", source="fathom", title="Sync", people=["bob@vigilix.com", "carol@flairstech.com"],
+                refs=["FT-77"])
+    (merged,) = merge_meetings(assign_clients([calendar, fathom], cfg), cfg)
+    assert merged.refs == [] and task_key_for(merged) == "meeting:sync"
+
+
+def test_merge_within_one_client_keeps_every_ref_and_person():
+    cfg = cross_cfg()
+    calendar = cal("cal1", client="vigilix", title="Sync", people=["bob@vigilix.com"])
+    fathom = mk("f1", source="fathom", client="vigilix", title="Sync", people=["dan@vigilix.com"], refs=["VGX-5"])
+    (merged,) = merge_meetings([calendar, fathom], cfg)
+    assert merged.refs == ["VGX-5"] and merged.people == ["bob@vigilix.com", "dan@vigilix.com"]
+
+
 # --------------------------------------------------------------------------- selection
 
 def sample_items():

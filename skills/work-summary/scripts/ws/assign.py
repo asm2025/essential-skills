@@ -252,6 +252,41 @@ def _merge_group(group: list) -> Item:
     )
 
 
+def _jira_projects(client: dict) -> set:
+    """The Jira project keys a client reads (uppercase). A site with no `projects` lists none."""
+    keys = set()
+    for jira in client.get("jira") or []:
+        if isinstance(jira, dict):
+            keys.update(p.strip().upper() for p in jira.get("projects") or [] if isinstance(p, str) and p.strip())
+    return keys
+
+
+def _foreign_addresses(client_name: str, clients: dict) -> tuple:
+    """(domains, addresses) that belong to the clients other than `client_name`."""
+    domains, addresses = set(), set()
+    for name, client in clients.items():
+        if name == client_name or not isinstance(client, dict):
+            continue
+        domains |= _client_domains(client)
+        addresses |= own_addresses({name: client})
+    mine = own_addresses({client_name: clients.get(client_name) or {}})
+    return domains - _client_domains(clients.get(client_name) or {}), addresses - mine
+
+
+def _for_client(item: Item, client_name: str, base: Item, clients: dict) -> Item:
+    """An unassigned item reduced to what may join client `client_name`'s meeting.
+
+    Its Jira keys stay only when the base meeting has them or they belong to one of the client's Jira
+    projects; its people stay unless their domain or address belongs to another client; its project is
+    dropped. The summary text, links, and flags stay.
+    """
+    own_projects = _jira_projects(clients.get(client_name) or {})
+    domains, addresses = _foreign_addresses(client_name, clients)
+    refs = [r for r in item.refs if r in base.refs or r.rpartition("-")[0].upper() in own_projects]
+    people = [p for p in _people(item) if _domain_of(p) not in domains and p not in addresses]
+    return replace(item, client=client_name, refs=refs, people=people, project=None)
+
+
 def _merge_entries(entries: list, own: set) -> list:
     """Merge matching entries ([position, item]) until none match; positions keep the first member's."""
     entries = list(entries)
@@ -274,8 +309,11 @@ def merge_meetings(items: list, cfg: dict) -> list:
     """Merge duplicate `meeting` and `transcript` items (run after `assign_clients`).
 
     `cfg` is required: it gives the owner's own addresses, which never count as a shared attendee.
+    An unassigned item merged into one client's meeting is reduced first (`_for_client`), so nothing
+    of another client's (its Jira keys, its people) joins that client's item.
     """
-    own = own_addresses(_clients(cfg))
+    clients = _clients(cfg)
+    own = own_addresses(clients)
     entries = [[pos, item] for pos, item in enumerate(items)]
     keep = [e for e in entries if not _mergeable(e[1])]
     by_client: dict = {}
@@ -313,7 +351,7 @@ def merge_meetings(items: list, cfg: dict) -> list:
             unassigned.append(entry)
     for client, index, entry in pending:
         target = merged_by_client[client][index]
-        target[1] = _merge_group([target[1], replace(entry[1], client=client)])
+        target[1] = _merge_group([target[1], _for_client(entry[1], client, target[1], clients)])
         target[0] = min(target[0], entry[0])
 
     result = keep + unassigned + [e for group in merged_by_client.values() for e in group]
