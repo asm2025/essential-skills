@@ -230,7 +230,7 @@ def test_audience_and_target(cfg, cfg_file):
     r = cfg("audience", "add", "flairstech-manager", "--set", 'clients={"flairstech":"full","vigilix":"summary"}')
     assert r.returncode == 0, r.stderr
     assert read(cfg_file)["audiences"]["flairstech-manager"] == {
-        "clients": {"flairstech": "full", "vigilix": "summary"}}
+        "clients": {"flairstech": "full", "vigilix": "summary"}, "draft_mailbox": None}
     r = cfg("target", "add", "weekly", "--set", "sheet=Weekly Notes", "--set", "row_per=report",
             "--set", 'columns={"Person":"{me.name}"}')
     assert r.returncode == 0, r.stderr
@@ -361,6 +361,8 @@ HAND_EDITS = {
     "rule-client-a-list": ("rules", [{"name": "r", "match": {"meeting_title": "x"}, "client": ["acme"]}],
                            "rule 'r': unknown client ['acme']"),
     "domains-a-string": ("clients.acme.domains", "acme.com", "domains must be a list of strings"),
+    "dangling-draft-mailbox": ("audiences.team", {"clients": {"acme": "full"}, "draft_mailbox": "gone"},
+                               "audience 'team': draft_mailbox 'gone' is not a mailbox in the config"),
 }
 
 
@@ -500,3 +502,54 @@ def test_two_mailboxes_of_one_client_may_share_an_address():
     client = _client(_mailbox("vigilix-mail", "ahmed.assem@vigilix.com", "outlook-desktop"),
                      _mailbox("vigilix-graph", "ahmed.assem@vigilix.com"), domain="vigilix.com")
     assert _problems({"vigilix": client}) == []
+
+
+def draft_mailbox_config(cfg):
+    """flairstech has an outlook-desktop and a graph mailbox; vigilix has none; the audience covers vigilix only."""
+    two_clients(cfg)
+    desktop = ["--set", "address=me@flairstech.com", "--set", "backend=outlook-desktop"]
+    assert cfg("mailbox", "add", "flairstech-mail", "--client", "flairstech", *desktop).returncode == 0
+    graph = ["--set", "address=me@flairstech.com", "--set", "backend=graph"]
+    assert cfg("mailbox", "add", "flairstech-graph", "--client", "flairstech", *graph).returncode == 0
+    r = cfg("audience", "add", "vigilix-only", "--set", 'clients={"vigilix":"full"}')
+    assert r.returncode == 0, r.stderr
+
+
+def test_draft_mailbox_any_client(cfg, cfg_file):
+    draft_mailbox_config(cfg)
+    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] is None
+    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-mail")
+    assert r.returncode == 0, r.stderr
+    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] == "flairstech-mail"
+
+
+def test_draft_mailbox_unknown_or_graph_refused(cfg, cfg_file):
+    draft_mailbox_config(cfg)
+    before = cfg_file.read_bytes()
+    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=nope")
+    assert r.returncode != 0
+    assert "audience 'vigilix-only': draft_mailbox 'nope' is not a mailbox in the config" in r.stderr
+    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-graph")
+    assert r.returncode != 0
+    assert ("audience 'vigilix-only': draft_mailbox 'flairstech-graph' needs the outlook-desktop backend, "
+            "not 'graph'") in r.stderr
+    assert cfg_file.read_bytes() == before
+
+
+def test_removing_a_draft_mailbox_is_refused(cfg, cfg_file):
+    draft_mailbox_config(cfg)
+    assert cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-mail").returncode == 0
+    before = cfg_file.read_bytes()
+    r = cfg("mailbox", "remove", "flairstech-mail", "--client", "flairstech")
+    assert r.returncode != 0 and "vigilix-only" in r.stderr and "is not a mailbox in the config" in r.stderr
+    assert cfg_file.read_bytes() == before
+    r = cfg("mailbox", "update", "flairstech-mail", "--client", "flairstech", "--set", "backend=graph")
+    assert r.returncode != 0 and "vigilix-only" in r.stderr and "needs the outlook-desktop backend" in r.stderr
+    assert cfg_file.read_bytes() == before
+
+
+def test_hand_edited_dangling_draft_mailbox(cfg_file):
+    hand_edited(cfg_file, "audiences.team", {"clients": {"acme": "full"}, "draft_mailbox": "gone"})
+    with pytest.raises(wsconfig.ConfigError) as info:
+        wsconfig.load_valid_config()
+    assert "audience 'team': draft_mailbox 'gone' is not a mailbox in the config" in str(info.value)

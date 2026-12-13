@@ -115,6 +115,7 @@ ENTITIES: dict = {
     "transcript-folder": EntitySpec("transcript-folder", "client", "transcript_folders", "path", plain=True),
     "audience": EntitySpec("audience", "top", "audiences", "name", {
         "clients": FieldSpec("map", default=dict),
+        "draft_mailbox": FieldSpec("str", nullable=True),
     }),
     "target": EntitySpec("target", "top", "targets", "name", {
         "sheet": FieldSpec("str", nullable=True),
@@ -394,10 +395,33 @@ def _validate_clients(clients: dict, add) -> None:
     _check_no_shared_values(clients, "author_emails", lambda e: e.strip().lower(), "author email", add, across_clients=False)
 
 
+def _mailbox_backends(clients: dict) -> dict:
+    """Mailbox name to backend, over every client's mailboxes (a hand-edited config may hold junk)."""
+    backends: dict = {}
+    for client in clients.values():
+        mailboxes = client.get("mailboxes") if isinstance(client, dict) else None
+        for mb in mailboxes if isinstance(mailboxes, list) else []:
+            if isinstance(mb, dict) and _is_str(mb.get("name")):
+                backends[mb["name"]] = mb.get("backend")
+    return backends
+
+
+def _validate_draft_mailbox(aname: str, draft, backends: dict, add) -> None:
+    """The mailbox an audience's drafts come from: any outlook-desktop mailbox, under any client."""
+    label = f"audience {aname!r}: draft_mailbox {draft!r}"
+    if not _is_str(draft):
+        add(f"audience {aname!r}: draft_mailbox must be a mailbox name or null, got {draft!r}")
+    elif draft not in backends:
+        add(f"{label} is not a mailbox in the config")
+    elif backends[draft] != "outlook-desktop":
+        add(f"{label} needs the outlook-desktop backend, not {backends[draft]!r}")
+
+
 def _validate_audiences(audiences, clients: dict, add) -> None:
     if not isinstance(audiences, dict):
         add("audiences must be an object")
         return
+    backends = _mailbox_backends(clients)
     for aname, aud in audiences.items():
         if not isinstance(aud, dict) or not isinstance(aud.get("clients"), dict):
             add(f"audience {aname!r}: needs a clients object")
@@ -407,6 +431,8 @@ def _validate_audiences(audiences, clients: dict, add) -> None:
                 add(f"audience {aname!r}: unknown client {cname!r}")
             if level not in LEVELS:
                 add(f"audience {aname!r}: level for {cname!r} must be one of {', '.join(LEVELS)}, got {level!r}")
+        if aud.get("draft_mailbox") is not None:
+            _validate_draft_mailbox(aname, aud["draft_mailbox"], backends, add)
 
 
 def _validate_targets(targets, add) -> None:

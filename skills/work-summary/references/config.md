@@ -129,10 +129,12 @@ Key `name`: who a report is for.
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `clients` | map of client to level | `{}` | Every client must exist. A level is `full` (every section), `summary` (Highlights and Progress only, no email, meeting, chat, or transcript items), or `hours` (timesheet totals only). |
+| `draft_mailbox` | string or null | `null` | The mailbox that `render.py draft` creates this audience's email drafts in (the account they are sent from). It may be any `outlook-desktop` mailbox in the config, under any client, including a client the audience does not cover. Setting it to a name that is no mailbox, or to a `graph` mailbox, is refused; so is removing that mailbox, or changing its backend to `graph`, while an audience names it. A config edited by hand into that state stops every script that loads it, naming the audience. |
 
 ```bash
 python <skill-dir>/scripts/config.py audience add vigilix-manager --set 'clients={"vigilix":"full"}'
 python <skill-dir>/scripts/config.py audience add flairstech-manager --set clients=flairstech=full,vigilix=summary
+python <skill-dir>/scripts/config.py audience update flairstech-manager --set draft_mailbox=flairstech-mail
 ```
 
 ### `target`
@@ -228,7 +230,7 @@ python <skill-dir>/scripts/config.py check
       "transcript_folders": []
     }
   },
-  "audiences": { "vigilix-manager": { "clients": { "vigilix": "full" } } },
+  "audiences": { "vigilix-manager": { "clients": { "vigilix": "full" }, "draft_mailbox": "vigilix-mail" } },
   "targets": {},
   "rules": [
     { "name": "heyvigilix-sync", "match": { "meeting_title": "HeyVigilix sync" }, "client": "vigilix" }

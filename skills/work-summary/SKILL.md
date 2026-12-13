@@ -185,7 +185,7 @@ Add `--device-code` when no browser can open. A skipped line `no token cache on 
 
 ## Configure
 
-`/work-summary configure` is an interview. Ask one thing at a time and turn each answer into a `config.py` call (`references/config.md` has the examples): add a client (it prints the time zone it stored, with a `WARNING:` when the machine's zone could not be found: confirm it with the owner), then its domains, time zone, work week, repos (the root folder of each repo), author emails, mailboxes and their folders (`config.py mailbox folders <name>` lists the folders to choose from), Jira sites, Bitbucket workspaces, and transcript folders; then audiences, targets, and rules. End with:
+`/work-summary configure` is an interview. Ask one thing at a time and turn each answer into a `config.py` call (`references/config.md` has the examples): add a client (it prints the time zone it stored, with a `WARNING:` when the machine's zone could not be found: confirm it with the owner), then its domains, time zone, work week, repos (the root folder of each repo), author emails, mailboxes and their folders (`config.py mailbox folders <name>` lists the folders to choose from), Jira sites, Bitbucket workspaces, and transcript folders; then audiences (for each one, ask "Which account should drafts for this audience come from?" and set `draft_mailbox` to one of the `outlook-desktop` mailboxes, whichever client it is under; skip it when the owner has no preference), targets, and rules. End with:
 
 ```bash
 python <skill-dir>/scripts/config.py check
