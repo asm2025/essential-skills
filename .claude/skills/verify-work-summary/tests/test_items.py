@@ -66,6 +66,37 @@ def test_read_reports_line_number(tmp_path):
         read_items(path)
 
 
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "cp1256"])
+def test_read_names_a_file_that_is_not_utf8(tmp_path, encoding):
+    path = tmp_path / "items-connector-m365.jsonl"
+    line = json.dumps(sample(1).__dict__, ensure_ascii=False) + "\n"
+    path.write_bytes((line + "\u0627\u062c\u062a\u0645\u0627\u0639\n").encode(encoding, errors="replace"))
+    with pytest.raises(ItemError, match="items-connector-m365.jsonl.*UTF-8") as info:
+        read_items(path)
+    assert "Traceback" not in str(info.value)
+
+
+def test_read_accepts_a_utf8_byte_order_mark(tmp_path):
+    path = tmp_path / "i.jsonl"
+    path.write_bytes(b"\xef\xbb\xbf" + (json.dumps(sample(1).__dict__) + "\n").encode("utf-8"))
+    assert len(read_items(path)) == 1
+
+
+def test_write_is_atomic(tmp_path, monkeypatch):
+    path = tmp_path / "i.jsonl"
+    write_items(path, [sample(1)])
+    before = path.read_bytes()
+
+    def boom(src, dst):
+        raise PermissionError(13, "locked", str(dst))
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(ItemError, match="cannot write"):
+        write_items(path, [sample(2), sample(3)])
+    assert path.read_bytes() == before  # the old file is whole
+    assert [p.name for p in tmp_path.iterdir()] == ["i.jsonl"]  # and no temp file is left
+
+
 def test_item_error_is_runtime_failure():
     assert issubclass(ItemError, RuntimeFailure)
 

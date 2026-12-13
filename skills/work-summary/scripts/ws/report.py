@@ -222,6 +222,28 @@ def field_values(report: dict, client_entry: dict | None) -> dict:
     return values
 
 
+UNCITED_TEXT_LIMIT = 60
+
+
+def uncited_entries(report: dict) -> list:
+    """`(client, section, text)` of every entry with no item ids, text cut to 60 characters.
+
+    The gate cannot check what an entry rests on when it cites nothing, so `render.py` warns the
+    owner about each one (an hours comparison legitimately cites nothing). An unassigned entry has
+    the client `Unassigned` and no section.
+    """
+    found = []
+    for client in report.get("clients") or []:
+        for section, entries in (client.get("sections") or {}).items():
+            for entry in entries or []:
+                if isinstance(entry, dict) and not entry.get("items"):
+                    found.append((str(client.get("client")), section, str(entry.get("text") or "")[:UNCITED_TEXT_LIMIT]))
+    for entry in report.get("unassigned") or []:
+        if isinstance(entry, dict) and not entry.get("items"):
+            found.append(("Unassigned", "", str(entry.get("text") or "")[:UNCITED_TEXT_LIMIT]))
+    return found
+
+
 def final_hours(row: dict) -> float:
     """A timesheet row's confirmed hours; a row not confirmed yet is a RuntimeFailure."""
     hours = row.get("final_hours")
@@ -230,13 +252,30 @@ def final_hours(row: dict) -> float:
     return hours
 
 
+def _check_rows(rows: list) -> None:
+    """Every row must have the shape the code below reads; a wrong one is a clean error, not a crash."""
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise RuntimeFailure(f"timesheet.json row {number} is not an object")
+        if not _is_text(row.get("client")):
+            raise RuntimeFailure(f"timesheet.json row {number} has no client name")
+        if not _is_text(row.get("date")):
+            raise RuntimeFailure(f"timesheet.json row {number} has no date")
+        proposed = row.get("proposed_hours")
+        if proposed is not None and (isinstance(proposed, bool) or not isinstance(proposed, (int, float))):
+            raise RuntimeFailure(f"timesheet.json row {number} has proposed_hours {proposed!r}, not a number")
+        final_hours(row)
+
+
 def timesheet_rows_for(rows: list, levels: dict) -> list:
     """The timesheet rows a report may show, by client level (`levels` maps client -> level).
 
     A `full` client keeps its rows. A `summary` or `hours` client gets one row per day with the task
     `Total`, no project, no basis, and the day's summed final hours: meeting titles and email counts
-    are the detail those levels exclude. A row of a client outside `levels` is refused.
+    are the detail those levels exclude. A row of a client outside `levels` is refused, and so is a
+    row of the wrong shape (a RuntimeFailure that names its number).
     """
+    _check_rows(rows)
     outside = sorted({str(r.get("client")) for r in rows if r.get("client") not in levels})
     if outside:
         raise RuntimeFailure(

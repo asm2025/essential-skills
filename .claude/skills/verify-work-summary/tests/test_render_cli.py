@@ -260,3 +260,38 @@ def test_missing_file_hints_name_the_producer(tmp_path, run_script):
     run, path = make_run(sub, good_report(type="timesheet", sections={}))
     result = run_script("render.py", "chat", "--run", run, "--report", path)
     assert "timesheet.py confirm" in result.stderr
+
+
+def test_uncited_entries_are_warned_about_on_stderr_and_still_rendered(tmp_path, run_script):
+    sections = {
+        "highlights": [{"text": "Cited line", "items": ["git:portal:3f2a9c1"], "tag": None, "link": None},
+                       {"text": "Hours: 31.5h, up from 28h last week and a very long explanation that goes on and on",
+                        "items": [], "tag": None, "link": None}],
+        "progress": [{"text": "Claimed without a source", "items": [], "tag": None, "link": None}],
+    }
+    run, path = make_run(tmp_path, good_report(sections=sections))
+    for command in (("chat",), ("file", "--out", str(tmp_path / "out.md"))):
+        result = run_script("render.py", *command, "--run", run, "--report", path)
+        assert result.returncode == 0, result.stderr
+        warnings = [line for line in result.stderr.splitlines() if line.startswith("WARNING:")]
+        assert len(warnings) == 2, result.stderr
+        assert "vigilix" in warnings[0] and "highlights" in warnings[0] and "Hours: 31.5h, up from 28h last week and a very long ex" in warnings[0]
+        assert "very long explanation" not in warnings[0]  # only the first 60 characters
+        assert "cites no items" in warnings[0] and "progress" in warnings[1] and "Claimed without a source" in warnings[1]
+    assert "Claimed without a source" in run_script("render.py", "chat", "--run", run, "--report", path).stdout
+
+
+def test_a_fully_cited_report_prints_no_warning(tmp_path, run_script):
+    run, path = make_run(tmp_path, good_report())
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0 and "WARNING" not in result.stderr
+
+
+def test_a_malformed_timesheet_row_is_a_clean_error_in_the_cli(tmp_path, run_script):
+    bad = {"date": "2026-12-07", "client": ["vigilix"], "project": "P", "task": "t", "task_key": "",
+           "proposed_hours": 1, "final_hours": 1, "basis": "", "items": [], "confirmed_at": "t"}
+    report = {"version": 1, "type": "timesheet", "period": {"start": "2026-12-07", "end": "2026-12-11", "label": "W"},
+              "clients": [{"client": "vigilix", "level": "full", "sections": {}}]}
+    run, path = make_run(tmp_path, report, timesheet=[bad])
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and result.stderr.startswith("ERROR:") and "Traceback" not in result.stderr

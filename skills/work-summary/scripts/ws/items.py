@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from ws.cli import RuntimeFailure
+from ws.fsutil import write_text_atomic
 from ws.period import Period
 
 KINDS = (
@@ -130,10 +131,15 @@ def item_from_dict(d: dict) -> Item:
 
 def read_items(path: Path) -> list[Item]:
     items = []
+    not_utf8 = f"cannot read {path}: the file is not UTF-8 text (a PowerShell redirect writes UTF-16); save it as UTF-8"
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8-sig")  # a UTF-8 byte order mark is fine
+    except UnicodeDecodeError:
+        raise ItemError(not_utf8) from None
     except OSError as exc:
         raise ItemError(f"cannot read {path}: {exc}") from exc
+    if "\x00" in text:  # UTF-16 without a byte order mark decodes as UTF-8 with NULs in it
+        raise ItemError(not_utf8)
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
@@ -155,11 +161,9 @@ def write_items(path: Path, items: Iterable[Item]) -> int:
     path = Path(path)
     items = list(items)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8", newline="\n") as fh:
-            fh.write(items_to_text(items))
-    except OSError as exc:
-        raise ItemError(f"cannot write {path}: {exc}") from exc
+        write_text_atomic(path, items_to_text(items), what=str(path))
+    except RuntimeFailure as exc:
+        raise ItemError(str(exc)) from exc
     return len(items)
 
 

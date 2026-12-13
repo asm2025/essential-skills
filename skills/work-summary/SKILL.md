@@ -127,7 +127,7 @@ For an `hours` client in a report or standup, and for a report that compares hou
 
 ### 7  Write the report, show it, write the file
 
-Write the report file (`<run>/report.json`, the schema is in `references/reports.md`) **only from `<run>/report-items.jsonl`**. Never write from `items-*.jsonl`, `hours-items.jsonl`, or anything the scripts did not filter. An entry under a client cites only that client's item ids; an unassigned entry (combined reports only) cites only items with no client. `render.py` validates the file and refuses it, listing every problem, when an entry cites an id outside `report-items.jsonl`, names a client outside the selection, or goes beyond a client's level. Fix the report file and run it again.
+Write the report file (`<run>/report.json`, the schema is in `references/reports.md`) **only from `<run>/report-items.jsonl`**. Never write from `items-*.jsonl`, `hours-items.jsonl`, or anything the scripts did not filter. An entry under a client cites only that client's item ids; an unassigned entry (combined reports only) cites only items with no client. `render.py` validates the file and refuses it, listing every problem, when an entry cites an id outside `report-items.jsonl`, names a client outside the selection, or goes beyond a client's level. Fix the report file and run it again. An entry with no item ids is not refused but is listed in a `WARNING:` on stderr (client, section, first 60 characters): relay those warnings, and cite items wherever a line rests on any.
 
 ```bash
 python <skill-dir>/scripts/render.py chat --run <run> --report <run>/report.json

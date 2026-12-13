@@ -4,7 +4,7 @@ The local readers cannot see Jira, the notetakers, or the Microsoft 365 account 
 
 ## Item format
 
-Each line of `<run>/items-connector-<name>.jsonl` is one JSON object (UTF-8, one per line, no wrapping array). `<name>` is `m365`, `jira`, or the notetaker's name (`fathom`, `fireflies`, `otter`, `granola`, `tldv`, `read-ai`, `zoom`).
+Each line of `<run>/items-connector-<name>.jsonl` is one JSON object (UTF-8 with or without a byte order mark, never UTF-16 such as a PowerShell `>` redirect writes; one per line, no wrapping array). `<name>` is `m365`, `jira`, or the notetaker's name (`fathom`, `fireflies`, `otter`, `granola`, `tldv`, `read-ai`, `zoom`).
 
 ```json
 {

@@ -11,7 +11,7 @@ from datetime import date
 
 from ws.cli import RuntimeFailure, UsageError
 from ws.period import week_monday
-from ws.render_table import entry_date, entry_sources, entry_link
+from ws.entries import entry_date, entry_link, entry_sources
 from ws.report import LEVEL_SECTIONS, SECTIONS, display_name, field_values
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",

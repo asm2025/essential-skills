@@ -41,3 +41,35 @@ def test_write_text_atomic_uses_lf(tmp_path):
     target = tmp_path / "out.jsonl"
     write_text_atomic(target, "a\nb\n", what="x")
     assert target.read_bytes() == b"a\nb\n"
+
+
+def test_an_unwritable_folder_is_not_reported_as_an_open_file(tmp_path, monkeypatch):
+    from ws.fsutil import replace_via_temp
+
+    target = tmp_path / "out.xlsx"
+    target.write_bytes(b"old")
+    real_access = os.access
+    monkeypatch.setattr(os, "access", lambda p, mode: False if str(p) == str(tmp_path) else real_access(p, mode))
+
+    def fill(tmp):
+        raise PermissionError(13, "Permission denied", str(tmp))
+
+    with pytest.raises(RuntimeFailure) as info:
+        replace_via_temp(target, fill)
+    message = str(info.value)
+    assert "folder" in message and "not writable" in message and "another program" not in message
+    assert target.read_bytes() == b"old"
+
+
+def test_a_locked_file_in_a_writable_folder_keeps_the_open_in_another_program_wording(tmp_path, monkeypatch):
+    from ws.fsutil import replace_via_temp
+
+    target = tmp_path / "out.xlsx"
+    target.write_bytes(b"old")
+
+    def locked(src, dst):
+        raise PermissionError(13, "in use", str(dst))
+
+    monkeypatch.setattr(os, "replace", locked)
+    with pytest.raises(RuntimeFailure, match="is open in another program or read-only"):
+        replace_via_temp(target, lambda tmp: tmp.write_bytes(b"new"))

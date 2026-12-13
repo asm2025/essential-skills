@@ -1,6 +1,7 @@
 """The chat answer as Markdown. `render.py file` writes the same text for a `.md` file."""
 
 import re
+from urllib.parse import urlsplit
 
 from ws.cli import RuntimeFailure
 from ws.report import SECTIONS, display_name, final_hours, timesheet_rows_for
@@ -71,13 +72,28 @@ def sources_line(states: list) -> str:
     return "Sources: " + ", ".join(entries)
 
 
+SAFE_LINK_SCHEMES = ("http", "https", "mailto", "file")
+
+
+def _safe_link(link) -> str | None:
+    """The link when its scheme is http, https, mailto, or file (any case); otherwise None, so the
+    text is shown without a link (`javascript:` and `data:` links never reach the Markdown)."""
+    if not isinstance(link, str) or not link.strip():
+        return None
+    try:
+        scheme = urlsplit(link.strip()).scheme.lower()
+    except ValueError:
+        return None
+    return link if scheme in SAFE_LINK_SCHEMES else None
+
+
 def _entry_line(entry: dict, section: str) -> str:
     """One bullet. Deliberately unlike `report.field_values`, which has no tag prefix: a target cell
     keeps `{blockers}` and `{risks}` apart by field, while the chat answer shows the tag inline."""
     text = re.sub(r"\s*[\r\n]+\s*", " ", entry["text"]).strip()
     if section == "blockers_and_risks" and entry.get("tag"):
         text = f"{entry['tag'].capitalize()}: {text}"
-    link = entry.get("link")
+    link = _safe_link(entry.get("link"))
     if link:
         if re.search(r"[\s)]", link):
             plain = re.sub(r"[\r\n]+", " ", link)

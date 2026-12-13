@@ -64,6 +64,8 @@ def replace_via_temp(path: Path, fill: Callable[[Path], None]) -> None:
                 pass
             raise
     except PermissionError as exc:
+        if not os.access(path.parent, os.W_OK):
+            raise RuntimeFailure(f"cannot write {path}: the folder {path.parent} is not writable ({exc.strerror or exc})") from exc
         if path.exists():
             raise RuntimeFailure(f"{path} is open in another program or read-only") from exc
         raise RuntimeFailure(f"cannot write {path}: {exc}") from exc

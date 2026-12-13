@@ -4,7 +4,8 @@ import pytest
 
 from ws.cli import RuntimeFailure
 from ws.report import (
-    LEVEL_SECTIONS, SECTIONS, display_name, field_values, load_report, timesheet_rows_for, validate_report,
+    LEVEL_SECTIONS, SECTIONS, display_name, field_values, load_report, timesheet_rows_for, uncited_entries,
+    validate_report,
 )
 
 ALLOWED = {"git:portal:3f2a9c1", "mail:abc", "cal:1"}
@@ -320,3 +321,56 @@ def test_timesheet_row_without_final_hours_refused(level):
     bad["final_hours"] = None
     with pytest.raises(RuntimeFailure, match="timesheet.py confirm"):
         timesheet_rows_for([bad], {"vigilix": level})
+
+
+@pytest.mark.parametrize("change, fragment", [
+    ({"client": ["vigilix"]}, "row 2 has no client name"),
+    ({"client": None}, "row 2 has no client name"),
+    ({"date": 20261207}, "row 2 has no date"),
+    ({"proposed_hours": "lots"}, "row 2 has proposed_hours"),
+    ({"final_hours": "2"}, "timesheet.py confirm"),
+])
+def test_wrong_typed_timesheet_rows_are_a_clean_error(change, fragment):
+    rows = [row("2026-12-07", "vigilix", "ok", 1.0), {**row("2026-12-07", "vigilix", "bad", 1.0), **change}]
+    for level in ("full", "hours"):
+        with pytest.raises(RuntimeFailure, match=fragment):
+            timesheet_rows_for(rows, {"vigilix": level})
+
+
+def test_a_row_that_is_not_an_object_is_a_clean_error():
+    with pytest.raises(RuntimeFailure, match="row 2 is not an object"):
+        timesheet_rows_for([row("2026-12-07", "vigilix", "ok", 1.0), "oops"], {"vigilix": "full"})
+
+
+def test_a_malformed_row_never_lets_another_clients_row_through():
+    rows = [row("2026-12-07", "flairstech", "Secret call", 1.0), {**row("2026-12-07", "vigilix", "x", 1.0), "client": []}]
+    with pytest.raises(RuntimeFailure) as info:
+        timesheet_rows_for(rows, {"vigilix": "full"})
+    assert "Secret call" not in str(info.value)
+
+
+def test_uncited_entries_lists_every_entry_with_no_items():
+    long_text = "x" * 100
+    clients = [
+        {"client": "vigilix", "level": "full", "hours_total": 1, "sections": {
+            "highlights": [entry(), entry("31.5h, up from 28h last week", items=[])],
+            "requests": [entry(long_text, items=[])]}},
+        {"client": "flairstech", "level": "full", "hours_total": None, "sections": {"progress": [entry("Nothing", items=[])]}},
+    ]
+    data = report(clients, unassigned=[entry("Loose end", items=[])])
+    assert uncited_entries(data) == [
+        ("vigilix", "highlights", "31.5h, up from 28h last week"),
+        ("vigilix", "requests", "x" * 60),
+        ("flairstech", "progress", "Nothing"),
+        ("Unassigned", "", "Loose end"),
+    ]
+    assert uncited_entries(report()) == []
+
+
+def test_an_uncited_entry_is_still_accepted_but_never_widens_what_is_cited():
+    # The ruling: no refusal for an empty `items`; the gate still refuses another client's item.
+    clients = [{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {
+        "highlights": [entry("no items", items=[]), entry("theirs", items=["flair:1"])]}}]
+    owners = {"git:portal:3f2a9c1": "vigilix", "flair:1": "flairstech"}
+    errors = validate_report(report(clients), selection(), owners)
+    assert len(errors) == 1 and "flair:1" in errors[0] and "another client" in errors[0]

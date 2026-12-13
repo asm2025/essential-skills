@@ -51,7 +51,7 @@ from ws.render_md import report_to_markdown  # noqa: E402
 from ws.render_table import (  # noqa: E402
     FLAT_HEADERS, TIMESHEET_HEADERS, backup, check_append, flat_rows, report_rows, risky_features, timesheet_rows,
     write_csv, write_xlsx)
-from ws.report import load_report, timesheet_rows_for, validate_report  # noqa: E402
+from ws.report import load_report, timesheet_rows_for, uncited_entries, validate_report  # noqa: E402
 from ws.targets import target_rows  # noqa: E402
 
 SELECTION_FILE = "selection.json"
@@ -149,6 +149,10 @@ def load_and_validate(a) -> Loaded:
     if errors:
         listed = "\n".join(f"  - {e}" for e in errors)
         raise RuntimeFailure(f"the report is invalid ({len(errors)} problem{'s' if len(errors) != 1 else ''}):\n{listed}")
+    for client, section, text in uncited_entries(report):
+        where = f"{client} / {section}" if section else client
+        print(f"WARNING: {where}: \"{text}\" cites no items; check it against report-items.jsonl before sharing",
+              file=sys.stderr)
     text = report_to_markdown(report, visible_states(states, selection), rows)
     return Loaded(report, selection, text, rows, items)
 

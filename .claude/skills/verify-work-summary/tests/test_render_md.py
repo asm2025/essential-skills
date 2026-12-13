@@ -187,3 +187,23 @@ def test_link_rendering_is_safe():
     assert "- ok ([link](https://x.example/a))" in lines
     assert "- paren (<https://x.example/a(1)b)c>)" in lines
     assert "- space (<https://x.example/a b>)" in lines
+
+
+def test_only_safe_link_schemes_are_rendered_as_links():
+    sections = {"requests": [
+        entry("web", link="HTTP://x.example/a"),
+        entry("mail", link="mailto:sam@x.example"),
+        entry("file", link="file:///D:/notes/a.txt"),
+        entry("script", link="javascript:alert(1)"),
+        entry("data", link="data:text/html;base64,AAAA"),
+        entry("relative", link="//evil.example/x"),
+        entry("bare", link="not a url"),
+    ]}
+    data = report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+    lines = report_to_markdown(data, [], None).splitlines()
+    assert "- web ([link](HTTP://x.example/a))" in lines
+    assert "- mail ([link](mailto:sam@x.example))" in lines
+    assert "- file ([link](file:///D:/notes/a.txt))" in lines
+    for plain in ("script", "data", "relative", "bare"):
+        assert f"- {plain}" in lines  # the text stays, the link is left out
+    assert "javascript" not in "\n".join(lines) and "data:" not in "\n".join(lines)
