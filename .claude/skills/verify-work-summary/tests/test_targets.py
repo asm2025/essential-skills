@@ -151,6 +151,27 @@ def test_row_per_item_blockers_by_tag_and_unknown_section():
         targets.target_rows(bad, vigilix_report(), CFG, ITEMS)
 
 
+def test_next_steps_field_names_the_replacement():
+    target = {"row_per": "report", "section": None, "columns": {"Next": "{next_steps}"}}
+    with pytest.raises(UsageError, match="next_steps was replaced by action_items and focus"):
+        targets.target_rows(target, vigilix_report(), CFG, ITEMS)
+
+
+def test_next_steps_section_names_the_replacement():
+    target = {"row_per": "item", "section": "next_steps", "columns": {"T": "{text}"}}
+    with pytest.raises(UsageError, match="next_steps was replaced by action_items and focus"):
+        targets.target_rows(target, vigilix_report(), CFG, ITEMS)
+
+
+def test_focus_and_action_items_fields():
+    rep = report([client("vigilix", {"action_items": [entry("Ship it")], "focus": [entry("Land the release")]}),
+                  client("flairstech", {"action_items": [entry("Call them")], "focus": [entry("Plan Q1")]})])
+    target = {"row_per": "client", "section": None,
+              "columns": {"C": "{client}", "A": "{action_items}", "F": "{focus}"}}
+    _, rows = targets.target_rows(target, rep, CFG, ITEMS)
+    assert rows == [["Vigilix", "- Ship it", "- Land the release"], ["Flairstech", "- Call them", "- Plan Q1"]]
+
+
 def test_row_per_item_skips_a_client_whose_level_excludes_the_section():
     rep = report([client("vigilix", {"action_items": [entry("Ship it")]}),
                   client("flairstech", {"highlights": [entry("F")]}, level="summary")])

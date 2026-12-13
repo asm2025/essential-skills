@@ -173,6 +173,20 @@ def test_no_config_is_a_runtime_error(run_script):
     assert r.stderr.startswith("ERROR:")
 
 
+def test_run_refuses_a_config_with_a_next_steps_target(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    home = Path(os.environ["WORK_SUMMARY_HOME"])
+    cfg = json.loads((home / "config.json").read_text(encoding="utf-8"))
+    cfg["targets"]["old"] = {"sheet": None, "header_row": 1, "row_per": "item", "section": "next_steps",
+                             "columns": {"T": "{text}"}}
+    (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    run = tmp_path / "run"
+    r = collect(run_script, "--run", run)
+    assert r.returncode == 1
+    assert "next_steps was replaced by action_items and focus" in r.stderr and "target 'old'" in r.stderr
+    assert not run.exists()
+
+
 def test_note_adds_a_state(run_script, portal, tmp_path):
     write_config({"vigilix": client([("portal", portal)])})
     run = tmp_path / "run"

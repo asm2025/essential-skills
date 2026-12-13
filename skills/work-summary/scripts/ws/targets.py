@@ -12,7 +12,7 @@ from datetime import date
 from ws.cli import RuntimeFailure, UsageError
 from ws.period import week_monday
 from ws.entries import entry_date, entry_link, entry_sources
-from ws.report import LEVEL_SECTIONS, SECTIONS, display_name, field_values
+from ws.report import LEVEL_SECTIONS, NEXT_STEPS_REPLACED, SECTIONS, display_name, field_values
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")
@@ -139,6 +139,8 @@ def _check_templates(target: dict, report: dict) -> None:
     available = _available(target, report)
     for column, template in (target.get("columns") or {}).items():
         for name in _placeholders(template):
+            if name == "next_steps":
+                raise UsageError(f"target column {column!r}: {NEXT_STEPS_REPLACED}")
             if name not in available:
                 raise UsageError(f"target column {column!r} uses unknown field {{{name}}}; "
                                  f"available: {', '.join(sorted(available))}")
@@ -197,6 +199,8 @@ def target_rows(target: dict, report: dict, cfg: dict, items_by_id: dict,
 
     if row_per == "item":
         section = target.get("section")
+        if section == "next_steps":
+            raise UsageError(f"target section {section!r}: {NEXT_STEPS_REPLACED}")
         if section not in SECTIONS[report_type] and not (report_type == "report" and section in BLOCKER_FIELDS):
             raise UsageError(f"unknown section {section!r} for a {report_type}; use "
                              f"{', '.join(SECTIONS[report_type] + (BLOCKER_FIELDS if report_type == 'report' else ()))}")

@@ -152,6 +152,28 @@ def test_validation_rejects(cfg, cfg_file, case):
     assert cfg_file.read_bytes() == before
 
 
+@pytest.mark.parametrize("target", [
+    {"sheet": None, "header_row": 1, "row_per": "item", "section": "next_steps", "columns": {"T": "{text}"}},
+    {"sheet": None, "header_row": 1, "row_per": "report", "section": None,
+     "columns": {"Person": "{me.name}", "Next": "{next_steps}\n{requests}"}},
+    {"sheet": None, "header_row": 1, "row_per": "report", "section": None, "columns": {"Next": "{next_steps:x}"}},
+])
+def test_check_flags_a_target_using_next_steps(cfg_file, target):
+    hand_edited(cfg_file, "targets.old", target)
+    errors = wsconfig.validate_config(json.loads(cfg_file.read_text(encoding="utf-8")))
+    assert any("target 'old'" in e and "next_steps was replaced by action_items and focus" in e
+               for e in errors), errors
+    with pytest.raises(wsconfig.ConfigError, match="next_steps was replaced by action_items and focus"):
+        wsconfig.load_valid_config()
+
+
+def test_a_target_using_action_items_and_focus_is_valid(cfg_file):
+    target = {"sheet": None, "header_row": 1, "row_per": "client", "section": None,
+              "columns": {"A": "{action_items}", "F": "{focus}"}}
+    hand_edited(cfg_file, "targets.new", target)
+    assert wsconfig.validate_config(json.loads(cfg_file.read_text(encoding="utf-8"))) == []
+
+
 def test_duplicate_mailbox_name_across_clients_rejected(cfg, cfg_file):
     two_clients(cfg)
     args = ["--set", "address=a@x.com", "--set", "backend=outlook-desktop"]
