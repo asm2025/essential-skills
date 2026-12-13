@@ -31,7 +31,7 @@ config.py mailbox folders NAME [--sign-in]
 | `version` | number | `1` | Must be `1`. |
 | `me.name` | string or null | `null` | The owner's name, for `{me.name}` in targets. Set with `me set --set name=...`. |
 | `settings.output_dir` | string or null | `null` | Where a bare output type (`to xlsx`) writes; null is the current folder. |
-| `settings.default_client` | string or null | `null` | Gets items that no reader, rule, or domain placed and that no duplicate-meeting merge put with a client. Never an item whose people match two or more clients' domains, nor a recording of such a meeting: they stay Unassigned with `multi_client`. Must be a configured client. Null leaves them Unassigned. |
+| `settings.default_client` | string or null | `null` | Gets items that no reader, rule, or domain placed and that no duplicate-meeting merge put with a client. Never an item whose people match two or more clients' domains, nor a recording of such a meeting, also one linked to it through another recording: they stay Unassigned with `multi_client` and never merge into one client's meeting. Must be a configured client. Null leaves them Unassigned. |
 | `settings.allow_plaintext_token_cache` | bool | `false` | Lets a Graph sign-in be cached in a plain file when no OS-encrypted store exists. See `sources.md`. |
 | `settings.hours.session_gap_minutes` | number | `120` | Commits closer than this are one work session. |
 | `settings.hours.session_lead_in_minutes` | number | `30` | Time counted before a session's first commit. |

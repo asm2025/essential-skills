@@ -175,20 +175,29 @@ def apply_default_client(items: list, cfg: dict) -> list:
 
     Run it after the first `merge_meetings`, so a recording that belongs to one client's meeting has
     already joined it. An item flagged `multi_client` never gets the default client, and neither does a
-    mergeable item that is the same meeting as such an item (the recording of a joint meeting): it gets
-    the `multi_client` flag instead.
+    mergeable item linked to such an item through a chain of same-meeting matches among the unassigned
+    mergeable items (the recording of a joint meeting, and a recording of that recording): it gets the
+    `multi_client` flag instead.
     """
     clients = _clients(cfg)
     default = (cfg.get("settings") or {}).get("default_client")
     if default not in clients:
         return list(items)
     own = own_addresses(clients)
-    multi = [i for i in items if not i.client and "multi_client" in i.flags and _mergeable(i)]
+    loose = [n for n, i in enumerate(items) if not i.client and _mergeable(i)]
+    linked = {n for n in loose if "multi_client" in items[n].flags}
+    frontier = list(linked)
+    while frontier:
+        current = items[frontier.pop()]
+        for n in loose:
+            if n not in linked and _same_meeting(items[n], current, own):
+                linked.add(n)
+                frontier.append(n)
     out = []
-    for item in items:
+    for n, item in enumerate(items):
         if item.client or "multi_client" in item.flags:
             out.append(item)
-        elif _mergeable(item) and any(_same_meeting(item, m, own) for m in multi):
+        elif n in linked:
             out.append(_with_flag(item, "multi_client"))
         else:
             out.append(replace(item, client=default))
@@ -331,7 +340,8 @@ def merge_meetings(items: list, cfg: dict) -> list:
 
     `cfg` is required: it gives the owner's own addresses, which never count as a shared attendee.
     An unassigned item merged into one client's meeting is reduced first (`_for_client`), so nothing
-    of another client's (its Jira keys, its people) joins that client's item.
+    of another client's (its Jira keys, its people) joins that client's item. An unassigned item
+    flagged `multi_client` never merges into a client's meeting; it stays unassigned.
     """
     clients = _clients(cfg)
     own = own_addresses(clients)
@@ -358,6 +368,9 @@ def merge_meetings(items: list, cfg: dict) -> list:
     pending = []
     for entry in loose:
         item = entry[1]
+        if "multi_client" in item.flags:  # a joint meeting or its recording never joins one client
+            unassigned.append(entry)
+            continue
         hits = {}
         for client, group in snapshot.items():
             matching = [(n, m) for n, m in enumerate(group) if _same_meeting(item, m, own)]
