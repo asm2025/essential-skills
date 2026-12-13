@@ -81,7 +81,7 @@ Key `name`, unique across all clients (ignoring case). It appears in item ids, i
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `address` | string | required | The mailbox's email address. It must contain `@`. Its domain is the tenant for a Graph sign-in. |
+| `address` | string | required | The mailbox's email address, bare: `name@example.com`, not `"Name" <name@example.com>`. It may not be another client's mailbox address (compared without case); two mailboxes of one client may share it, as in the example below. Its domain is the tenant for a Graph sign-in. |
 | `backend` | string | required | `outlook-desktop` (classic Outlook over COM, Windows only) or `graph` (Microsoft Graph, any OS). |
 | `folders` | list of strings | `Sent Items`, `Inbox`, `Inbox/*` | The folders to read. `Sent Items` and `Inbox` are the store's own folders in any Outlook language. Any other entry is a path from the store root (`Clients/Vigilix`). A trailing `/*` means every subfolder, recursively, and not the folder itself: `Inbox/*` is every Inbox subfolder. Junk, Deleted Items, Drafts, and Archive are not read unless listed. A folder that does not exist skips that mailbox target with a reason. |
 | `client_id` | string or null | `null` | An Azure app (client) id that replaces the default Microsoft Graph Command Line Tools app, for a tenant that blocks it. |

@@ -265,12 +265,16 @@ def _validate_settings(cfg: dict, clients: dict, add) -> None:
             add(f"settings.hours.{key} must be a positive number, got {value!r}")
 
 
+# Not ws.items' pattern: this module cannot import ws.items (a cycle through ws.period).
+_BARE_ADDRESS = re.compile(r'^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$')
+
+
 def _validate_mailbox(mb: dict, where: str, add) -> None:
     label = f"{where}: mailbox {mb['name']!r}"
     if not _valid_name(mb["name"]):
         add(f"{label}: the name may use only letters, digits, '.', '_' and '-', and starts with a letter or digit")
-    if not _is_str(mb.get("address")) or "@" not in mb["address"]:
-        add(f"{label}: address must be an email address")
+    if not _is_str(mb.get("address")) or not _BARE_ADDRESS.match(mb["address"]):
+        add(f"{label}: address must be a bare email address such as name@example.com")
     if mb.get("backend") not in BACKENDS:
         add(f"{label}: backend must be one of {', '.join(BACKENDS)}, got {mb.get('backend')!r}")
     if not _is_str_list(mb.get("folders")):
@@ -284,7 +288,7 @@ def _validate_mailbox(mb: dict, where: str, add) -> None:
         add(f"{label}: transcripts needs the graph backend, not {mb.get('backend')!r}")
 
 
-def _validate_client(cname: str, client: dict, mailbox_names: dict, add) -> None:
+def _validate_client(cname: str, client: dict, mailbox_names: dict, mailbox_addresses: dict, add) -> None:
     where = f"client {cname!r}"
     if not _valid_name(cname):
         add(f"{where}: the name may use only letters, digits, '.', '_' and '-', and starts with a letter or digit")
@@ -337,6 +341,13 @@ def _validate_client(cname: str, client: dict, mailbox_names: dict, add) -> None
             add(f"duplicate mailbox name {mname!r} (in clients {mailbox_names[mname.casefold()]!r} and {cname!r})")
         mailbox_names.setdefault(mname.casefold(), cname)
         _validate_mailbox(mb, where, add)
+        address = mb.get("address")
+        if _is_str(address):
+            # across clients only: one client's outlook-desktop and graph mailboxes may share an address
+            key = address.lower()
+            owner = mailbox_addresses.setdefault(key, cname)
+            if owner != cname:
+                add(f"duplicate mailbox address {key!r} (in clients {owner!r} and {cname!r})")
     for jira in objects("jira", "site"):
         if not _is_str_list(jira.get("projects")):
             add(f"{where}: jira {jira['site']!r}: projects must be a list of strings")
@@ -370,11 +381,12 @@ def _check_no_shared_values(
 
 def _validate_clients(clients: dict, add) -> None:
     mailbox_names: dict = {}
+    mailbox_addresses: dict = {}
     for cname, client in clients.items():
         if not isinstance(client, dict):
             add(f"client {cname!r} must be an object")
             continue
-        _validate_client(cname, client, mailbox_names, add)
+        _validate_client(cname, client, mailbox_names, mailbox_addresses, add)
     _check_unique_names(clients, "client", add)
     _check_no_shared_values(clients, "domains", lambda d: d.strip().lower().lstrip("@"), "domain", add)
     _check_no_shared_values(clients, "author_emails", lambda e: e.strip().lower(), "author email", add, across_clients=False)

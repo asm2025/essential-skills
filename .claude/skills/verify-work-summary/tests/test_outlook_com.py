@@ -456,6 +456,22 @@ def test_items_that_are_not_mail_are_skipped(monkeypatch):
     assert [i.id for i in items] == ["outlook:m:ok"]
 
 
+def test_meeting_responses_and_other_non_mail_in_sent_items_are_not_mail(monkeypatch):
+    def with_class(item, message_class):
+        item.MessageClass = message_class
+        return item
+
+    folder = Folder("Sent Items", [
+        with_class(sent_mail("s1", "Real mail", 10, "C1"), "IPM.Note"),
+        with_class(sent_mail("s2", "Accepted: Standup", 11, "C2"), "IPM.Schedule.Meeting.Resp.Pos"),
+        with_class(sent_mail("s3", "Task", 12, "C3"), "IPM.TaskRequest"),
+        with_class(sent_mail("s4", "Signed mail", 13, "C4"), "ipm.note.smime"),
+        sent_mail("s5", "No class", 14, "C5"),  # an item without a MessageClass still counts
+    ])
+    records = outlook_com._read_mail(folder, "sent", PERIOD, CAIRO, (AttributeError,))
+    assert sorted(r.subject for r in records) == ["No class", "Real mail", "Signed mail"]
+
+
 class FakeComError(Exception):
     """Stands in for pywintypes.com_error, which exists only where pywin32 is installed."""
 

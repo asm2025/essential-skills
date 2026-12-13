@@ -424,3 +424,49 @@ def test_client_add_prints_the_stored_zone(cfg):
     r = cfg("client", "add", "nozone", "--set", "timezone=null")
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "added client nozone (no time zone set: the machine's zone is used)"
+
+
+def _client(*mailboxes, domain):
+    return {"domains": [domain], "timezone": "UTC", "work_week": ["mon"], "author_emails": [], "repos": [],
+            "mailboxes": [{"folders": ["Inbox"], "teams": False, "calendar": True, "transcripts": False,
+                           **mb} for mb in mailboxes],
+            "jira": [], "bitbucket": [], "transcript_folders": []}
+
+
+def _mailbox(name, address, backend="graph"):
+    return {"name": name, "address": address, "backend": backend}
+
+
+def _problems(clients):
+    data = wsconfig.default_config()
+    data["clients"] = clients
+    return wsconfig.validate_config(data)
+
+
+@pytest.mark.parametrize("address", ['"Ahmed" <ahmed@vigilix.com>', "ahmed@vigilix.com>", "ahmed vigilix@x.com",
+                                     "ahmed@vigilix", "@vigilix.com", "a@b@vigilix.com"])
+def test_mailbox_address_must_be_bare(address):
+    problems = _problems({"vigilix": _client(_mailbox("m", address), domain="vigilix.com")})
+    assert any("mailbox 'm': address must be a bare email address such as name@example.com" in p
+               for p in problems), problems
+
+
+def test_a_bare_mailbox_address_is_valid():
+    assert _problems({"vigilix": _client(_mailbox("m", "ahmed.assem@vigilix.com"), domain="vigilix.com")}) == []
+
+
+def test_mailbox_address_unique_across_clients():
+    problems = _problems({
+        "vigilix": _client(_mailbox("a", "Ahmed@Vigilix.com"), domain="vigilix.com"),
+        "flairstech": _client(_mailbox("b", "ahmed@vigilix.com"), domain="flairstech.com"),
+    })
+    assert ["duplicate mailbox address 'ahmed@vigilix.com' (in clients 'vigilix' and 'flairstech')"] == [
+        p for p in problems if "duplicate mailbox address" in p
+    ]
+
+
+def test_two_mailboxes_of_one_client_may_share_an_address():
+    # vigilix-mail (outlook-desktop) and vigilix-graph (graph), one address, as in config.md
+    client = _client(_mailbox("vigilix-mail", "ahmed.assem@vigilix.com", "outlook-desktop"),
+                     _mailbox("vigilix-graph", "ahmed.assem@vigilix.com"), domain="vigilix.com")
+    assert _problems({"vigilix": client}) == []

@@ -58,6 +58,7 @@ Each mailbox reads its own store, never the profile's default store, so two acco
 
 - A mailbox's `folders` are read. `Sent Items` and `Inbox` are the store's own folders; other entries are paths from the store root, and `Inbox/*` means every Inbox subfolder. A configured folder that does not exist skips that mailbox target with a reason.
 - Sent items count as work done. So does mail from the mailbox's own address that sits in another configured folder (a rule that files sent copies into a project folder), except a copy of a mail that also sits in Sent Items, which stays received so one mail never counts twice. Graph mailboxes follow the same rule.
+- Only real mail is counted. Meeting requests and responses, task requests, recalls, and sharing invitations in a mail folder are not mail and are left out (an Outlook item counts when its `MessageClass` is empty or starts with `IPM.Note`; a Graph message counts when it has no `@odata.type` or `#microsoft.graph.message`). Meetings come from the calendar.
 - A recipient or attendee that is a distribution list or a group with no resolvable address is left out of `people`.
 - A calendar that Outlook cannot read keeps the mailbox's mail and prints a `WARNING:` on stderr. Items Outlook fails to read (not ones that are simply not mail) are counted in a `WARNING:` line with the mailbox name.
 - Outlook stores local wall-clock times. A time in the hour repeated by a fall-back change is read as its first occurrence, and a time inside a spring-forward gap with the offset from before the change.
@@ -76,7 +77,7 @@ A `graph` mailbox is read as independent targets, so a missing consent for one d
 - `<name> teams`: Teams chats (when `teams` is true).
 - `<name> transcripts`: Teams meeting transcripts (when `transcripts` is true).
 
-A Teams chat with no last-message preview cannot be ruled out by date, so it is opened. A transcript that Graph no longer has (404) is skipped and the rest of its series is still read. A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403 from Graph names the consent that is missing (`Mail.Read and Calendars.Read`, `Chat.Read`, or `OnlineMeetings.Read and OnlineMeetingTranscript.Read.All`) and points to `references/admin-consent-request.md`.
+The chat list is read with `$expand=members,lastMessagePreview`. A Teams chat with no last-message preview cannot be ruled out by date, so it is opened. A transcript that Graph no longer has (404) is skipped and the rest of its series is still read. A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403 from Graph names the consent that is missing (`Mail.Read and Calendars.Read`, `Chat.Read`, or `OnlineMeetings.Read and OnlineMeetingTranscript.Read.All`) and points to `references/admin-consent-request.md`.
 
 ### Signing in (`auth.py login <mailbox>`)
 

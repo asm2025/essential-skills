@@ -751,6 +751,31 @@ def test_chats_without_a_last_message_preview_are_still_read(fake_graph, monkeyp
     assert len(opened) == 2  # with no preview a chat cannot be ruled out, so both are opened
 
 
+def test_event_messages_in_sent_items_are_not_mail():
+    base = by_id(MESSAGES["sentitems"], "AAMk-sent-1")
+    page = [
+        {**base, "id": "m-real", "subject": "Real mail"},
+        {**base, "id": "m-typed", "subject": "Typed mail", "@odata.type": "#microsoft.graph.message"},
+        {**base, "id": "m-resp", "subject": "Accepted: Standup",
+         "@odata.type": "#microsoft.graph.eventMessageResponse"},
+        {**base, "id": "m-share", "subject": "Calendar shared",
+         "@odata.type": "#microsoft.graph.calendarSharingMessage"},
+    ]
+
+    class Client:
+        def pages(self, url, params=None):
+            return iter(page)
+
+    records = graph._read_mail(Client(), "sent-id", "sent", PERIOD)
+    assert [r.subject for r in records] == ["Real mail", "Typed mail"]
+
+
+def test_teams_expands_the_last_message_preview(fake_graph):
+    read(client_cfg(teams=True))
+    params = next(p for u, p in fake_graph.instances[0].calls if u == "/me/chats")
+    assert params["$expand"] == "members,lastMessagePreview"
+
+
 def test_mail_i_sent_that_a_rule_filed_in_a_custom_folder_is_sent(fake_graph):
     from ws.mail import MailRecord
 

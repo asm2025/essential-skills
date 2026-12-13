@@ -212,7 +212,7 @@ def graph_chat_message_to_item(
 ) -> Item | None:
     """An item for a Teams message I sent; None for anyone else's, system events, and deleted ones.
 
-    `chat` is the entry of `/me/chats?$expand=members`. `mailbox` (the configured name) keys the id.
+    `chat` is the entry of `/me/chats?$expand=members,lastMessagePreview`. `mailbox` (the configured name) keys the id.
     """
     if msg.get("messageType") not in (None, "message") or msg.get("deletedDateTime"):
         return None
@@ -337,6 +337,8 @@ def _read_mail(client: GraphClient, folder_id: str, kind: str, period: Period) -
     for message in client.pages(f"/me/mailFolders/{folder_id}/messages", params):
         if message.get("isDraft"):
             continue
+        if message.get("@odata.type") not in (None, "#microsoft.graph.message"):
+            continue  # an event message (meeting request or response), a calendar sharing message: not mail
         try:
             record = graph_message_to_record(message, kind)
         except (KeyError, TypeError, ValueError):
@@ -562,7 +564,7 @@ class _Mailbox:
         graph = self.graph()
         label = f"{self.name} teams"
         try:
-            chats = list(graph.pages("/me/chats", {"$expand": "members", "$top": CHAT_PAGE_SIZE}))
+            chats = list(graph.pages("/me/chats", {"$expand": "members,lastMessagePreview", "$top": CHAT_PAGE_SIZE}))
             me_id = self._me_id(graph, chats)
             items: list[Item] = []
             for chat in chats:

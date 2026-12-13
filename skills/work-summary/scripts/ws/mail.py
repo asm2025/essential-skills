@@ -21,7 +21,7 @@ NO_SUBJECT = "(no subject)"
 _DETAIL_PEOPLE = 3
 
 _PREFIXES = (
-    r"fwd|fw|re|aw|wg|sv|vs|tr|rv|رد|إعادة\s+توجيه|回复|转发"
+    r"fwd|fw|re|aw|wg|sv|vs|tr|rv|رد|إعادة\s+توجيه|回复|转发|答复|回覆|轉寄"
 )
 _PREFIX_RE = re.compile(rf"^\s*(?:(?:{_PREFIXES})\s*(?:\[\d+\])?\s*[:：]\s*)+", re.IGNORECASE)
 

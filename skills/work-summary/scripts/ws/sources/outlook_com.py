@@ -371,6 +371,12 @@ class _Unreadable:
             self.count += 1
 
 
+def _is_mail(obj: Any) -> bool:
+    """True for a real mail item: no MessageClass, or one that starts with IPM.Note (SMIME ones included)."""
+    message_class = _opt(obj, "MessageClass", "")
+    return not isinstance(message_class, str) or not message_class or message_class.lower().startswith("ipm.note")
+
+
 def _read_mail(
     folder: Any, kind: str, period: Period, local_tz: tzinfo, skip: tuple[type[BaseException], ...],
     unreadable: _Unreadable | None = None,
@@ -379,12 +385,14 @@ def _read_mail(
     query = _dasl_between(column, column, period.start, period.end)
     records = []
     for obj in _each(folder.Items.Restrict(query)):
+        if not _is_mail(obj):
+            continue  # a meeting request or response, a task request, a recall: it has mail fields but is not mail
         try:
             record = com_mail_to_record(obj, kind, local_tz)
         except skip as exc:
             if unreadable is not None:
                 unreadable.add(exc)
-            continue  # an item that is not mail (a report, a meeting response) has no such fields
+            continue  # a report item lacks the mail fields
         if period.start <= record.when < period.end:
             records.append(record)
     return records
