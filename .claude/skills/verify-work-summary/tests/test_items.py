@@ -171,3 +171,26 @@ def test_bare_address():
     assert bare_address("mailto:A@B.C") == "a@b.c"
     assert bare_address("") is None
     assert bare_address("Ahmed Assem") is None
+
+
+# Fathom connector items in the shape the live connector gives (list_meetings has the date only and
+# invitees by display name): one timed from its calendar meeting, one with no calendar meeting.
+FATHOM_LINES = [
+    {"id": "fathom:208293331", "source": "fathom", "kind": "meeting", "client": None,
+     "start": "2026-12-01T17:00:00+02:00", "end": "2026-12-01T17:30:00+02:00", "title": "R&D standup",
+     "detail": "Demo VMs are ready.\n\nAction items:\n- Review the repo cleanup plan",
+     "link": "https://fathom.video/calls/918483061", "people": [], "refs": [], "flags": ["action_item"],
+     "project": None, "thread": None, "sources": []},
+    {"id": "fathom:205926643", "source": "fathom", "kind": "meeting", "client": None,
+     "start": "2026-11-23T00:00:00-05:00", "end": None, "title": "Vendor demo - internal discussion",
+     "detail": "Internal sync on a vendor demo.", "link": "https://fathom.video/calls/910264060",
+     "people": [], "refs": [], "flags": [], "project": None, "thread": None, "sources": []},
+]
+
+
+def test_fathom_items_in_the_live_shape_are_read(tmp_path):
+    path = tmp_path / "items-connector-fathom.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in FATHOM_LINES), encoding="utf-8")
+    timed, untimed = read_items(path)
+    assert (timed.kind, timed.end, timed.flags) == ("meeting", "2026-12-01T17:30:00+02:00", ["action_item"])
+    assert (untimed.end, untimed.people, untimed.client) == (None, [], None)

@@ -41,6 +41,8 @@ Short lines, usually one client. Collect with `--period standup --upcoming-days 
 | `today` | Today | Today's calendar (the `upcoming` meetings) and open action items. |
 | `blockers` | Blockers | From emails and meetings. |
 
+The notetaker recap of the client's standup meeting is the default source. When `report-items.jsonl` holds a standup meeting in the period with a recap (a `meeting` whose `sources` or `source` names a notetaker such as `fathom`, usually titled "standup"), write `done` from what the recap says the owner did, decided, or presented; `today` from the owner's own action items in it, then today's calendar; and `blockers` from the blockers it names for the owner's work. Cite the meeting's item id on each line that rests on it. Then add commits, pull requests, Jira, and mail only for work the recap does not already cover. With no recap in the period (no notetaker connector, or no recorded standup), write the sections from the items as before. A `summary` client's standup has no meeting items, so the recap is not used there.
+
 ## The report file
 
 JSON, written to `<run>/report.json` (or anywhere; `--report` takes the path):
