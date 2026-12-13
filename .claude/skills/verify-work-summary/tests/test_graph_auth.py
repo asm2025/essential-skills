@@ -225,6 +225,57 @@ def test_login_does_not_warn_when_the_cache_persists(fake_app):
     assert not any("persist" in line for line in announced)
 
 
+def broken_store(monkeypatch):
+    def broken(location):
+        raise RuntimeError("no store")
+
+    monkeypatch.setattr(msal_extensions, "build_encrypted_persistence", broken)
+
+
+def test_token_store_kind(monkeypatch, file_cache):
+    assert graph_auth.token_store_kind(MAILBOX, False) == "encrypted"
+    broken_store(monkeypatch)
+    assert graph_auth.token_store_kind(MAILBOX, False) == "none"
+    assert graph_auth.token_store_kind(MAILBOX, True) == "plaintext"
+
+
+def test_session_sign_in_keeps_the_token_in_memory_only(monkeypatch, fake_app, tmp_path):
+    broken_store(monkeypatch)
+    announced = []
+    token = graph_auth.sign_in_for_session(MAILBOX, announce=announced.append)
+    assert token == SECRET
+    app = fake_app.instances[-1]
+    assert isinstance(app.token_cache, msal.TokenCache)  # a plain in-memory cache, no persistence
+    assert app.authority == "https://login.microsoftonline.com/flairstech.com"
+    assert [c[0] for c in app.calls] == ["interactive"]
+    assert any("browser" in line for line in announced) and SECRET not in "".join(announced)
+    # nothing reaches the disk: no token file anywhere under the home, no secret in any file
+    home = Path(os.environ["WORK_SUMMARY_HOME"])
+    assert not graph_auth.cache_path(MAILBOX).exists()
+    assert not [p for p in home.rglob("*") if p.is_file() and SECRET in p.read_text(errors="ignore")]
+    # the second call in this process reuses it: no second sign-in
+    assert graph_auth.sign_in_for_session(MAILBOX, announce=announced.append) == SECRET
+    assert len(fake_app.instances) == 1
+
+
+def test_session_sign_in_falls_back_to_the_device_code(fake_app):
+    fake_app.interactive_error = webbrowser.Error("no browser")
+    announced = []
+    assert graph_auth.sign_in_for_session(MAILBOX, announce=announced.append) == SECRET
+    assert [c[0] for c in fake_app.instances[-1].calls] == ["interactive", "initiate", "device"]
+    assert any("ABCD1234" in line for line in announced)
+
+
+def test_session_sign_in_device_code_flag_and_failure(fake_app):
+    graph_auth.sign_in_for_session(MAILBOX, device_code=True, announce=lambda line: None)
+    assert [c[0] for c in fake_app.instances[-1].calls] == ["initiate", "device"]
+    graph_auth.SESSION_TOKENS.clear()
+    fake_app.interactive = {"error_description": "AADSTS65001: consent"}
+    with pytest.raises(graph_auth.GraphAuthError, match="admin consent required"):
+        graph_auth.sign_in_for_session({**MAILBOX, "name": "other"}, announce=lambda line: None)
+    assert "other" not in graph_auth.SESSION_TOKENS
+
+
 def test_settings_and_mailbox_helpers():
     assert graph_auth.plaintext_allowed({"settings": {"allow_plaintext_token_cache": True}}) is True
     assert graph_auth.plaintext_allowed({"settings": {"allow_plaintext_token_cache": False}}) is False
@@ -363,11 +414,19 @@ def test_cli_login_unknown_or_wrong_backend_is_a_usage_error(capsys):
     assert run(["logout", "desk"]) == 2
 
 
-def test_status_lists_mailboxes(run_script):
+def test_status_lists_mailboxes(monkeypatch, capsys, file_cache):
     write_config([MAILBOX, {**MAILBOX, "name": "desk", "backend": "outlook-desktop"}])
-    result = run_script("auth.py", "status")
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["ahmed: not signed in"]  # the outlook-desktop mailbox is not listed
+    assert run(["status"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["ahmed: not signed in"]  # the outlook-desktop mailbox is not listed
+
+
+def test_status_says_how_to_sign_in_without_a_token_cache(monkeypatch, capsys):
+    write_config([MAILBOX])
+    broken_store(monkeypatch)
+    assert run(["status"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert line == f"ahmed: not signed in ({graph_auth.NO_CACHE_HELP})"
+    assert "--sign-in" in line and "allow_plaintext_token_cache" in line
 
 
 def test_status_keeps_the_bitbucket_lines(run_script):
@@ -376,7 +435,8 @@ def test_status_keeps_the_bitbucket_lines(run_script):
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     cfg["clients"]["flairstech"]["bitbucket"] = [{"workspace": "acme", "email": "me@acme.com"}]
     cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
-    assert run_script("auth.py", "status").stdout.splitlines() == ["acme: no token", "ahmed: not signed in"]
+    lines = run_script("auth.py", "status").stdout.splitlines()
+    assert lines[0] == "acme: no token" and lines[1].startswith("ahmed: not signed in") and len(lines) == 2
 
 
 def test_status_says_signed_in_when_the_cache_has_an_account(run_script, monkeypatch, capsys):

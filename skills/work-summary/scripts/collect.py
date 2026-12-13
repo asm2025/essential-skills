@@ -3,7 +3,7 @@
 collect.py - read the local sources (git, ...) for a period into a run folder.
 
     collect.py run [--period W | --from D --to D] [--clients a,b] [--sources s,t]
-                   [--run DIR] [--deep] [--upcoming-days N]
+                   [--run DIR] [--deep] [--upcoming-days N] [--sign-in [MAILBOX,...]]
     collect.py note --run DIR --source S --client C --status ok|skipped [--count N] [--reason R]
     collect.py cleanup --run DIR
 
@@ -18,6 +18,12 @@ written after each source, so the run goes on and render still has its states.
 --period is one of today, yesterday, this-week (default), last-week, this-month, last-month,
 standup. --from and --to (YYYY-MM-DD, inclusive) replace it. --upcoming-days N also records
 the end of the next N workdays per client (0: the end of today) for the calendar readers.
+
+--sign-in is for a Graph mailbox with no token cache on this machine (no OS-encrypted store, and
+settings.allow_plaintext_token_cache off): the owner signs in during the run (a browser window, or
+a device code on stderr), the token stays in memory for this run only, and the next run asks again.
+With no value it applies to every Graph mailbox of the chosen clients that has no token cache; a
+mailbox that has a cache is signed in with `auth.py login` as before.
 
 --run DIR must be a new folder or an empty one: a folder with anything in it is refused, so a run never
 mixes with an earlier run's files or with a folder that is not a run folder.
@@ -82,9 +88,13 @@ def build_parser() -> ArgParser:
     run.add_argument("--to", dest="end", type=parse_date, metavar="YYYY-MM-DD")
     run.add_argument("--clients", metavar="a,b", help="default: every configured client")
     run.add_argument("--sources", metavar="s,t", help=f"default: all of {', '.join(READERS)}")
-    run.add_argument("--run", metavar="DIR", help="the run folder (default: a new temp folder)")
+    run.add_argument("--run", metavar="DIR", help="the run folder, new or empty (default: a new temp folder)")
     run.add_argument("--deep", action="store_true", help="readers may do slower, fuller reads")
     run.add_argument("--upcoming-days", type=non_negative, metavar="N")
+    run.add_argument(
+        "--sign-in", nargs="?", const="all", metavar="MAILBOX,...",
+        help="sign in to Graph mailboxes that have no token cache (default: all of them), in memory, for this run",
+    )
     note = sub.add_parser("note", help="add a state for a source read outside this script")
     note.add_argument("--run", required=True, metavar="DIR")
     note.add_argument("--source", required=True)
@@ -107,6 +117,25 @@ def split_names(text: str | None, known, what: str) -> list[str]:
     if unknown:
         raise UsageError(f"unknown {what[:-1]} {', '.join(map(repr, unknown))} (one of {', '.join(known)})")
     return list(dict.fromkeys(names))
+
+
+def sign_in_choice(text: str | None, cfg: dict, clients: list):
+    """None (no --sign-in), "all", or the frozenset of the named Graph mailboxes of the chosen clients."""
+    if text is None or text == "all":
+        return text
+    from ws.graph_auth import client_graph_mailboxes
+
+    known = [mb["name"] for name in clients for mb in client_graph_mailboxes(cfg["clients"][name])]
+    if not known:
+        raise UsageError("--sign-in: the chosen clients have no graph mailbox")
+    names = [n.strip() for n in text.split(",") if n.strip()]
+    unknown = [n for n in names if n not in known]
+    if not names or unknown:
+        raise UsageError(
+            f"--sign-in: {', '.join(map(repr, unknown)) or 'no name'} is not a graph mailbox of the chosen clients "
+            f"(graph mailboxes: {', '.join(known)})"
+        )
+    return frozenset(names)
 
 
 def run_reader(reader, source: str, cfg: dict, client: str, client_cfg: dict, period, ctx: RunContext):
@@ -160,6 +189,7 @@ def cmd_run(a) -> int:
         raise RuntimeFailure("no clients configured; run config.py client add")
     clients = split_names(a.clients, known_clients, "clients")
     sources = split_names(a.sources, READERS, "sources")
+    sign_in = sign_in_choice(a.sign_in, cfg, clients)
     now = datetime.now(timezone.utc)
 
     # Resolve every period before creating anything, so a usage error leaves no folder behind.
@@ -200,7 +230,8 @@ def cmd_run(a) -> int:
     print(f"RUN={run_dir}")
 
     ctx = RunContext(
-        run_dir=run_dir, deep=a.deep, now=now, upcoming_end=upcoming_ends if a.upcoming_days is not None else None
+        run_dir=run_dir, deep=a.deep, now=now, upcoming_end=upcoming_ends if a.upcoming_days is not None else None,
+        sign_in=sign_in,
     )
     states: list[SourceState] = []
     try:

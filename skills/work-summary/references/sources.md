@@ -82,15 +82,16 @@ A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403
 - The authority is the mailbox's own tenant, taken from its address domain (`https://login.microsoftonline.com/<domain>`), never `/common`.
 - Scopes: `Mail.Read` and `Calendars.Read`; `Chat.Read` when `teams` is on; `OnlineMeetings.Read` and `OnlineMeetingTranscript.Read.All` when `transcripts` is on. All are delegated and read-only.
 - Tokens go to an encrypted msal cache, `<home>/tokens/<mailbox>.bin` (DPAPI on Windows, Keychain on macOS, libsecret on Linux), one per mailbox.
-- With no OS-encrypted store and `settings.allow_plaintext_token_cache` false, no cache is kept: a sign-in does not persist past the `auth.py login` command, and the command prints a warning. Fix it by installing a keyring (Credential Manager, Keychain, libsecret) or by setting `allow_plaintext_token_cache` to `true`. The plaintext cache is a plain file: on Windows it relies on the permissions of the user profile; on macOS and Linux it is set owner-only.
-- `auth.py status` shows `token set` or `no token` per Bitbucket workspace and `signed in` or `not signed in` per Graph mailbox. It reads the cache only.
+- With no OS-encrypted store and `settings.allow_plaintext_token_cache` false, no cache is kept: `auth.py login` prints a warning and its sign-in does not persist. Such a mailbox is read with `collect.py run --sign-in [MAILBOX,...]` (no value: every Graph mailbox without a token cache): the owner signs in during the run (a browser window; the device code flow on stderr when no browser opens), the token is held in memory for that run only, and the next run asks again. `config.py mailbox folders <name> --sign-in` does the same for one listing. Without `--sign-in`, the mailbox is skipped with `no token cache on this machine; collect with --sign-in, or set allow_plaintext_token_cache`. A mailbox that has a token cache is never signed in this way: use `auth.py login`. The other fix is to install a keyring (Credential Manager, Keychain, libsecret) or set `allow_plaintext_token_cache` to `true` (a plain file: on Windows it relies on the permissions of the user profile; on macOS and Linux the folder and file are owner-only).
+- `auth.py status` shows `token set` or `no token` per Bitbucket workspace and `signed in` or `not signed in` per Graph mailbox (with the `--sign-in` hint when the machine has no token cache). It reads the cache only.
 
 | Error | Meaning | Fix |
 |---|---|---|
 | `admin consent required` (`AADSTS65001`, `AADSTS90094`) | The tenant requires an admin to approve the app's permissions | Send `admin-consent-request.md` to the client's IT admin. The mailbox stays skipped until then. |
 | `this app is blocked for your account in <tenant>; set a client_id` (`AADSTS50105`) | The tenant blocks the default app | Ask the admin for an approved app registration, then `config.py mailbox update <name> --client <c> --set client_id=<id>`. |
 | `device code sign-in blocked; use interactive sign-in` (`AADSTS50199`, `AADSTS530033`) | The tenant forbids the device code flow | Run `auth.py login <name>` without `--device-code`, on a machine with a browser. |
-| `not signed in; run auth.py login <name>` | No cached sign-in, or the cache could not be kept | Sign in; check the cache warning above. |
+| `not signed in; run auth.py login <name>` | The mailbox has a token cache but no sign-in in it | Sign in with `auth.py login <name>`. |
+| `no token cache on this machine; collect with --sign-in, or set allow_plaintext_token_cache` | No OS-encrypted store, and the plaintext cache is off | Add `--sign-in` to the `collect.py run` call, or install a keyring, or set the setting. |
 | `msal is not installed` | A dependency is missing | `python -m pip install -r <skill-dir>/requirements.txt` (ask the owner first). |
 
 ## Transcript folders

@@ -2,7 +2,8 @@
 
 A mailbox is read through three independent targets, so a missing consent for one data type does
 not hide the others: `<name>` (mail and calendar), `<name> teams`, and `<name> transcripts`. Each
-needs a cached sign-in (`auth.py login <name>`); without one the target is skipped.
+needs a cached sign-in (`auth.py login <name>`); without one the target is skipped. A mailbox with
+no token cache on this machine is signed in for the run by `collect.py run --sign-in`.
 
 The converters (`graph_message_to_record`, `graph_event_to_record`, `graph_chat_message_to_item`)
 are pure. The mail rules and the items for mail and meetings are shared with the Outlook reader
@@ -69,15 +70,31 @@ def configured(client_cfg: dict) -> bool:
     return bool(graph_auth.client_graph_mailboxes(client_cfg))
 
 
-def signed_in_client(mailbox: dict, allow_plaintext: bool) -> GraphClient:
-    """A client for the mailbox, from its cached sign-in; TargetUnavailable when there is none."""
+def signed_in_client(mailbox: dict, allow_plaintext: bool, sign_in: bool = False) -> GraphClient:
+    """A client for the mailbox, from its cached sign-in; TargetUnavailable when there is none.
+
+    A mailbox with no token cache on this machine has no sign-in to find. With `sign_in` the owner
+    signs in now, in this process, and the token is kept in memory for the rest of the run; without
+    it the mailbox is skipped with the way to fix it.
+    """
     name = mailbox["name"]
     try:
         token = graph_auth.silent_token(mailbox, allow_plaintext)
     except (RuntimeFailure, OSError, ValueError) as exc:
         raise TargetUnavailable(name, f"sign-in check failed: {exc}") from exc
     if not token:
-        raise TargetUnavailable(name, f"not signed in; run auth.py login {name}")
+        try:
+            kind = graph_auth.token_store_kind(mailbox, allow_plaintext)
+        except (RuntimeFailure, OSError, ValueError) as exc:
+            raise TargetUnavailable(name, f"sign-in check failed: {exc}") from exc
+        if kind != "none":
+            raise TargetUnavailable(name, f"not signed in; run auth.py login {name}")
+        if not sign_in:
+            raise TargetUnavailable(name, graph_auth.NO_CACHE_HELP)
+        try:
+            token = graph_auth.sign_in_for_session(mailbox)
+        except (RuntimeFailure, OSError, ValueError) as exc:
+            raise TargetUnavailable(name, f"sign-in failed: {exc}") from exc
     return GraphClient(token)
 
 
@@ -497,7 +514,9 @@ class _Mailbox:
             raise self._failure
         if self._graph is None:
             try:
-                self._graph = signed_in_client(self.mailbox, self.allow_plaintext)
+                sign_in = self.ctx.sign_in
+                wanted = sign_in == "all" or (isinstance(sign_in, (set, frozenset)) and self.name in sign_in)
+                self._graph = signed_in_client(self.mailbox, self.allow_plaintext, wanted)
             except TargetUnavailable as exc:
                 self._failure = exc
                 raise
@@ -600,8 +619,14 @@ def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
             continue
         if signed_in:
             states.append(SourceState(BACKEND, client, name, "ok"))
-        else:
-            states.append(SourceState(BACKEND, client, name, "skipped", 0, f"not signed in; run auth.py login {name}"))
+            continue
+        try:
+            kind = graph_auth.token_store_kind(mailbox, allow_plaintext)
+        except (RuntimeFailure, OSError, ValueError) as exc:
+            states.append(SourceState(BACKEND, client, name, "skipped", 0, f"sign-in check failed: {exc}"))
+            continue
+        reason = graph_auth.NO_CACHE_HELP if kind == "none" else f"not signed in; run auth.py login {name}"
+        states.append(SourceState(BACKEND, client, name, "skipped", 0, reason))
     return states
 
 

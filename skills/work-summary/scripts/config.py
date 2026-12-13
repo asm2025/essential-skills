@@ -10,7 +10,7 @@ config.py - manage the work-summary config (clients, repos, mailboxes, audiences
     config.py <entity> show KEY [--client C]
     config.py <entity> update KEY [--client C] --set field=value ...
     config.py <entity> remove KEY [--client C]
-    config.py mailbox folders NAME
+    config.py mailbox folders NAME [--sign-in]
 
 Entities: client, repo, author-email, domain, mailbox, jira, bitbucket, transcript-folder
 (all but client are scoped: give --client), audience, target, rule.
@@ -22,8 +22,9 @@ one line per target in collect.py's format (`ok` means ready), then
 `N ready, M skipped, K not configured`. A source with nothing configured for a client is one
 `skipped <source> <client> - not configured` line, counted in K, and is not probed.
 
-mailbox folders NAME lists a mailbox's folder paths, one per line (outlook-desktop: the running
-Outlook; graph: the cached sign-in), to choose the `folders` entries from.
+mailbox folders NAME [--sign-in] lists a mailbox's folder paths, one per line (outlook-desktop: the
+running Outlook; graph: the cached sign-in), to choose the `folders` entries from. --sign-in signs a
+graph mailbox that has no token cache in for this command, in memory.
 Exit: 0 success, 1 runtime error (missing config, invalid change), 2 usage error.
 """
 
@@ -60,6 +61,9 @@ def build_parser() -> ArgParser:
         p.add_argument("--client", help="the client this entry belongs to (scoped entities)")
         p.add_argument("--set", dest="sets", action="append", default=[], metavar="field=value")
         p.add_argument("--before", metavar="RULE", help="rule add: insert before this rule")
+        if entity == "mailbox":
+            p.add_argument("--sign-in", action="store_true",
+                           help="mailbox folders: sign a graph mailbox in now, in memory, when it has no token cache")
     return ap
 
 
@@ -128,7 +132,7 @@ def cmd_mailbox_folders(a) -> int:
     if a.client:
         raise UsageError("mailbox folders: mailbox names are unique; drop --client")
     if a.sets or a.before:
-        raise UsageError("mailbox folders takes only NAME")
+        raise UsageError("mailbox folders takes only NAME (and --sign-in)")
     if not a.key:
         raise UsageError("mailbox folders: NAME is required")
     cfg = wsconfig.load_config()
@@ -142,7 +146,7 @@ def cmd_mailbox_folders(a) -> int:
         if backend == "outlook-desktop":
             paths = outlook_com.mailbox_folder_paths(mailbox["address"])
         elif backend == "graph":
-            client = graph_source.signed_in_client(mailbox, graph_auth.plaintext_allowed(cfg))
+            client = graph_source.signed_in_client(mailbox, graph_auth.plaintext_allowed(cfg), a.sign_in)
             paths = graph_source.folder_paths(client)
         elif backend == "m365-connector":
             raise RuntimeFailure("list folders through the connector")
@@ -160,6 +164,8 @@ def cmd_mailbox_folders(a) -> int:
 
 
 def cmd_entity(a) -> int:
+    if getattr(a, "sign_in", False) and a.action != "folders":
+        raise UsageError("--sign-in only applies to mailbox folders")
     if a.action == "folders":
         return cmd_mailbox_folders(a)
     spec = wsconfig.ENTITIES[a.group]

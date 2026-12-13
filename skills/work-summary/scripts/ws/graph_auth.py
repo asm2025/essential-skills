@@ -3,6 +3,8 @@
 One token cache per mailbox, `<home>/tokens/<mailbox>.bin`, encrypted by `msal-extensions` (DPAPI
 on Windows, Keychain on macOS, libsecret on Linux). Where no encrypted store works, tokens are not
 cached unless `settings.allow_plaintext_token_cache` is true (a plain file, owner-only on POSIX).
+A mailbox with no token cache can still be read: `sign_in_for_session` signs in with an in-memory
+cache, and the token is kept in this process only (`SESSION_TOKENS`), for the rest of one run.
 The authority is the mailbox's own tenant (from its address domain), never `/common`.
 
 `msal` and `msal_extensions` are imported inside the functions, so importing this module is cheap
@@ -23,6 +25,8 @@ from ws.paths import tokens_dir
 DEFAULT_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
 BACKEND = "graph"
 CONSENT_HELP = "see references/admin-consent-request.md"
+NO_CACHE_HELP = "no token cache on this machine; collect with --sign-in, or set allow_plaintext_token_cache"
+SESSION_TOKENS: dict[str, str] = {}  # mailbox name -> access token; memory only, never written anywhere
 _ACCOUNT = "Account"  # msal's TokenCache.CredentialType.ACCOUNT
 
 
@@ -135,6 +139,11 @@ def is_signed_in(mailbox: dict, allow_plaintext: bool) -> bool:
     return bool(_cached_accounts(cache))
 
 
+def token_store_kind(mailbox: dict, allow_plaintext: bool) -> str:
+    """`encrypted`, `plaintext`, or `none`: what holds the mailbox's tokens on this machine."""
+    return _open_cache(mailbox, allow_plaintext)[1]
+
+
 def _pick_account(app: Any, address: str) -> dict | None:
     accounts = app.get_accounts()
     wanted = address.strip().lower()
@@ -208,6 +217,26 @@ def _device_flow(app: Any, mailbox: dict, announce: Callable[[str], None]) -> di
     return app.acquire_token_by_device_flow(flow)
 
 
+def _acquire(app: Any, mailbox: dict, device_code: bool, announce: Callable[[str], None]) -> dict:
+    """The msal result of an interactive sign-in (browser first, the device code when none opens).
+
+    Raises GraphAuthError with `classify_auth_error`'s text when there is no access token.
+    """
+    scopes = scopes_for(mailbox)
+    if device_code:
+        result = _device_flow(app, mailbox, announce)
+    else:
+        announce(f"Finish the sign-in for {mailbox['address']} in the browser window that opens.")
+        try:
+            result = app.acquire_token_interactive(scopes, login_hint=mailbox["address"])
+        except _no_browser_errors() as exc:  # a server, a container, ssh: no browser to open
+            announce(f"No browser could be used ({type(exc).__name__}); falling back to the device code flow.")
+            result = _device_flow(app, mailbox, announce)
+    if not isinstance(result, dict) or "access_token" not in result:
+        raise GraphAuthError(classify_auth_error(result or {}, _tenant(mailbox)))
+    return result
+
+
 def login(
     mailbox: dict,
     allow_plaintext: bool,
@@ -220,30 +249,44 @@ def login(
     browser can be opened. Raises GraphAuthError with `classify_auth_error`'s text on failure.
     """
     app, kind = build_app(mailbox, allow_plaintext)
-    scopes = scopes_for(mailbox)
     if kind == "none":
         announce(
             "Warning: no token cache is available, so this sign-in will not persist past this command. "
             "Set settings.allow_plaintext_token_cache to true, or install an OS keyring "
-            "(Credential Manager, Keychain, libsecret)."
+            "(Credential Manager, Keychain, libsecret); or sign in on each run with collect.py run --sign-in."
         )
-    if device_code:
-        result = _device_flow(app, mailbox, announce)
-    else:
-        announce(f"Finish the sign-in for {mailbox['address']} in the browser window that opens.")
-        try:
-            result = app.acquire_token_interactive(scopes, login_hint=mailbox["address"])
-        except _no_browser_errors() as exc:  # a server, a container, ssh: no browser to open
-            announce(f"No browser could be used ({type(exc).__name__}); falling back to the device code flow.")
-            result = _device_flow(app, mailbox, announce)
-    if not isinstance(result, dict) or "access_token" not in result:
-        raise GraphAuthError(classify_auth_error(result or {}, _tenant(mailbox)))
+    _acquire(app, mailbox, device_code, announce)
     if kind == "plaintext" and os.name != "nt":
         try:
             os.chmod(cache_path(mailbox), 0o600)
         except OSError:
             pass
     return kind
+
+
+def sign_in_for_session(
+    mailbox: dict,
+    device_code: bool = False,
+    announce: Callable[[str], None] = _announce,
+) -> str:
+    """Sign in with an in-memory token cache and return the access token.
+
+    For a mailbox with no token cache on this machine (`token_store_kind` is `none`) and no wish to
+    keep tokens in a plain file. The token stays in `SESSION_TOKENS` for the rest of this process and
+    is never written anywhere; the next run signs in again. Prompts go to `announce` (stderr).
+    """
+    name = mailbox["name"]
+    if name in SESSION_TOKENS:
+        return SESSION_TOKENS[name]
+    msal, _ = _import_msal()
+    app = msal.PublicClientApplication(
+        mailbox.get("client_id") or DEFAULT_CLIENT_ID,
+        authority=authority_for(mailbox["address"]),
+        token_cache=msal.TokenCache(),
+    )
+    result = _acquire(app, mailbox, device_code, announce)
+    SESSION_TOKENS[name] = result["access_token"]
+    return SESSION_TOKENS[name]
 
 
 def logout(mailbox: dict) -> bool:

@@ -34,6 +34,16 @@ def fake_keyring(tmp_path, monkeypatch):
     keyring.set_keyring(previous)
 
 
+@pytest.fixture(autouse=True)
+def no_session_tokens():
+    """A token a test signs in for lives in memory only; no test may see another's."""
+    from ws import graph_auth
+
+    graph_auth.SESSION_TOKENS.clear()
+    yield
+    graph_auth.SESSION_TOKENS.clear()
+
+
 @pytest.fixture
 def run_script():
     """run_script(name, *args, input=None) runs skills/work-summary/scripts/<name> with this Python."""

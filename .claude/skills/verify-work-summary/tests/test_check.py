@@ -236,6 +236,7 @@ def test_graph_probe_uses_the_cache_only(monkeypatch):
         return mb["name"] == "ahmed"
 
     monkeypatch.setattr(graph_auth, "is_signed_in", signed_in)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mb, plain: "encrypted")
     monkeypatch.setattr(graph_auth, "silent_token", lambda *a: pytest.fail("a token was requested"))
     cfg = client_cfg(mailboxes=[mailbox("ahmed", "graph"), mailbox("second", "graph", address="s@vigilix.com")])
     states = PROBES["graph"]({"settings": {"allow_plaintext_token_cache": True}}, "vigilix", cfg)
@@ -320,8 +321,41 @@ def test_folders_graph(capsys, monkeypatch):
 def test_folders_graph_not_signed_in(monkeypatch):
     write_config({"vigilix": client_cfg(mailboxes=[mailbox("ahmed", "graph")])})
     monkeypatch.setattr(graph_auth, "silent_token", lambda mb, plain: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mb, plain: "encrypted")
     with pytest.raises(RuntimeFailure, match="not signed in; run auth.py login ahmed"):
         config_script.main(["mailbox", "folders", "ahmed"])
+
+
+def test_folders_graph_without_a_token_cache(monkeypatch, capsys):
+    write_config({"vigilix": client_cfg(mailboxes=[mailbox("ahmed", "graph")])})
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mb, plain: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mb, plain: "none")
+    with pytest.raises(RuntimeFailure, match="collect with --sign-in"):
+        config_script.main(["mailbox", "folders", "ahmed"])
+
+
+def test_folders_graph_sign_in_uses_an_in_memory_token(monkeypatch, capsys):
+    write_config({"vigilix": client_cfg(mailboxes=[mailbox("ahmed", "graph")])})
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mb, plain: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mb, plain: "none")
+    signed = []
+    monkeypatch.setattr(graph_auth, "sign_in_for_session", lambda mb, **kw: signed.append(mb["name"]) or "session")
+
+    def pages(self, url, params=None):
+        if url == "/me/mailFolders":
+            yield from FOLDER_TREE
+        else:
+            yield from _find(FOLDER_TREE, url.split("/")[3])["childFolders"]
+
+    monkeypatch.setattr(GraphClient, "pages", pages)
+    code, lines = check(capsys, ("mailbox", "folders", "ahmed", "--sign-in"))
+    assert code == 0 and signed == ["ahmed"] and "Inbox" in lines
+
+
+def test_sign_in_flag_belongs_to_mailbox_folders(monkeypatch):
+    write_config({"vigilix": client_cfg(mailboxes=[mailbox("ahmed", "graph")])})
+    with pytest.raises(UsageError, match="--sign-in"):
+        config_script.main(["mailbox", "list", "--sign-in"])
 
 
 def test_folders_outlook_desktop(capsys, monkeypatch):

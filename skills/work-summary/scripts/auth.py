@@ -11,7 +11,8 @@ auth.py - keep the secrets the readers need: Bitbucket API tokens and Microsoft 
 
 Bitbucket tokens live in the OS keychain (service work-summary, name bitbucket:<workspace>). Graph
 tokens live in an encrypted msal cache, <home>/tokens/<mailbox>.bin (a plain file only when
-settings.allow_plaintext_token_cache is true). A token is never taken as an argument and never
+settings.allow_plaintext_token_cache is true). With neither, `collect.py run --sign-in` signs in for
+one run and keeps the token in memory only. A token is never taken as an argument and never
 printed. login, logout, and status read the config, so they need one (config.py init).
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
@@ -130,9 +131,14 @@ def cmd_status() -> int:
     for workspace in bitbucket_workspaces(cfg):
         has = get_secret(secret_name("bitbucket", workspace)) is not None
         print(f"{workspace}: {'token set' if has else 'no token'}")
+    plaintext = graph_auth.plaintext_allowed(cfg)
     for mailbox in graph_auth.graph_mailboxes(cfg):
-        signed_in = graph_auth.is_signed_in(mailbox, graph_auth.plaintext_allowed(cfg))
-        print(f"{mailbox['name']}: {'signed in' if signed_in else 'not signed in'}")
+        if graph_auth.is_signed_in(mailbox, plaintext):
+            print(f"{mailbox['name']}: signed in")
+        elif graph_auth.token_store_kind(mailbox, plaintext) == "none":
+            print(f"{mailbox['name']}: not signed in ({graph_auth.NO_CACHE_HELP})")
+        else:
+            print(f"{mailbox['name']}: not signed in")
     return 0
 
 

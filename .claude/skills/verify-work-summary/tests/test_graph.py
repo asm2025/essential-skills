@@ -390,16 +390,16 @@ def fake_graph(monkeypatch):
     return FakeGraph
 
 
-def ctx(deep=False, upcoming=True):
+def ctx(deep=False, upcoming=True, sign_in=None):
     return RunContext(
         run_dir=Path("."), deep=deep, now=NOW,
-        upcoming_end={"vigilix": UPCOMING_END} if upcoming else None,
+        upcoming_end={"vigilix": UPCOMING_END} if upcoming else None, sign_in=sign_in,
     )
 
 
-def read(cfg_client, deep=False, upcoming=True, settings=None):
+def read(cfg_client, deep=False, upcoming=True, settings=None, sign_in=None):
     cfg = {"settings": settings or {}}
-    return list(graph.collect_graph(cfg, "vigilix", cfg_client, PERIOD, ctx(deep, upcoming)))
+    return list(graph.collect_graph(cfg, "vigilix", cfg_client, PERIOD, ctx(deep, upcoming, sign_in)))
 
 
 # --- the reader -----------------------------------------------------------------------------
@@ -413,8 +413,12 @@ def test_registered_and_configured():
     assert list(READERS).index("graph") == list(READERS).index("outlook-desktop") + 1  # ruling R1 order
 
 
+NO_CACHE = "no token cache on this machine; collect with --sign-in, or set allow_plaintext_token_cache"
+
+
 def test_not_signed_in_skips(monkeypatch):
     monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, allow_plaintext: "encrypted")
     iterator = graph.collect_graph({"settings": {}}, "vigilix", client_cfg(), PERIOD, ctx())
     with pytest.raises(TargetUnavailable) as info:
         next(iterator)
@@ -705,3 +709,71 @@ def test_signed_in_client(monkeypatch):
     monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, plain: None)
     with pytest.raises(TargetUnavailable, match="not signed in; run auth.py login ahmed"):
         graph.signed_in_client(MAILBOX, False)
+
+
+def test_no_token_cache_skips_with_the_sign_in_hint(monkeypatch):
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, allow_plaintext: "none")
+    monkeypatch.setattr(graph_auth, "sign_in_for_session", lambda *a, **k: pytest.fail("signed in unasked"))
+    with pytest.raises(TargetUnavailable) as info:
+        graph.signed_in_client(MAILBOX, False)
+    assert info.value.reason == NO_CACHE
+    with pytest.raises(TargetUnavailable) as info:
+        next(graph.collect_graph({"settings": {}}, "vigilix", client_cfg(), PERIOD, ctx()))
+    assert info.value.reason == NO_CACHE
+
+
+def test_sign_in_flag_signs_in_once_for_the_whole_run(monkeypatch, fake_graph):
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, allow_plaintext: "none")
+    signed = []
+
+    def sign_in(mailbox, **kw):
+        signed.append(mailbox["name"])
+        return "session-token"
+
+    monkeypatch.setattr(graph_auth, "sign_in_for_session", sign_in)
+    for flag in ("all", frozenset({"ahmed"})):
+        signed.clear()
+        fake_graph.instances = []
+        states = read(client_cfg(teams=True, transcripts=True), sign_in=flag)
+        assert len(states) == 3 and all(items is not None for _, items in states)
+        assert signed == ["ahmed"]  # the mailbox's three targets share one sign-in
+        assert {g.token for g in fake_graph.instances} == {"session-token"}
+
+
+def test_sign_in_flag_names_other_mailboxes_only(monkeypatch):
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, allow_plaintext: "none")
+    monkeypatch.setattr(graph_auth, "sign_in_for_session", lambda *a, **k: pytest.fail("not asked for this one"))
+    with pytest.raises(TargetUnavailable) as info:
+        next(graph.collect_graph({"settings": {}}, "vigilix", client_cfg(), PERIOD, ctx(sign_in=frozenset({"other"}))))
+    assert info.value.reason == NO_CACHE
+
+
+def test_sign_in_flag_leaves_a_mailbox_with_a_token_cache_to_auth_login(monkeypatch):
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, allow_plaintext: "encrypted")
+    monkeypatch.setattr(graph_auth, "sign_in_for_session", lambda *a, **k: pytest.fail("a cache exists"))
+    with pytest.raises(TargetUnavailable, match="not signed in; run auth.py login ahmed"):
+        next(graph.collect_graph({"settings": {}}, "vigilix", client_cfg(), PERIOD, ctx(sign_in="all")))
+
+
+def test_a_failed_session_sign_in_skips_the_mailbox_with_the_reason(monkeypatch):
+    monkeypatch.setattr(graph_auth, "silent_token", lambda mailbox, allow_plaintext: None)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, allow_plaintext: "none")
+
+    def refuse(mailbox, **kw):
+        raise graph_auth.GraphAuthError("admin consent required (see references/admin-consent-request.md)")
+
+    monkeypatch.setattr(graph_auth, "sign_in_for_session", refuse)
+    with pytest.raises(TargetUnavailable, match="sign-in failed: admin consent required"):
+        graph.signed_in_client(MAILBOX, False, sign_in=True)
+
+
+def test_probe_says_how_to_sign_in_when_there_is_no_token_cache(monkeypatch):
+    monkeypatch.setattr(graph_auth, "is_signed_in", lambda mailbox, plain: False)
+    monkeypatch.setattr(graph_auth, "token_store_kind", lambda mailbox, plain: "none")
+    monkeypatch.setattr(graph_auth, "silent_token", lambda *a: pytest.fail("probe requested a token"))
+    (state,) = graph.probe({"settings": {}}, "vigilix", client_cfg())
+    assert (state.status, state.reason) == ("skipped", NO_CACHE)

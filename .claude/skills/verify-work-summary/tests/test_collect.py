@@ -362,3 +362,53 @@ def test_sources_json_survives_an_abort(monkeypatch, tmp_path, capsys):
     states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
     assert [(s["source"], s["status"]) for s in states] == [("git", "ok")]
     assert not list(run.glob("*.tmp"))
+
+
+# --------------------------------------------------------------------------- --sign-in
+
+def graph_client_cfg():
+    cfg = client()
+    cfg["mailboxes"] = [
+        {"name": "vg", "address": "a@vigilix.com", "backend": "graph", "folders": ["Inbox"]},
+        {"name": "desk", "address": "a@vigilix.com", "backend": "outlook-desktop", "folders": ["Inbox"]},
+    ]
+    return cfg
+
+
+def sign_in_seen(monkeypatch, tmp_path, *extra):
+    import collect as collect_module
+
+    seen = []
+
+    def fake_reader(cfg, name, client_cfg, period, ctx):
+        seen.append(ctx.sign_in)
+        return []
+
+    write_config({"vigilix": graph_client_cfg()})
+    monkeypatch.setitem(collect_module.READERS, "graph", fake_reader)
+    argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "graph", "--run", str(tmp_path / "run"), *extra]
+    return collect_module.main(argv), seen
+
+
+def test_sign_in_without_a_value_means_every_mailbox_without_a_cache(monkeypatch, tmp_path):
+    code, seen = sign_in_seen(monkeypatch, tmp_path, "--sign-in")
+    assert code == 0 and seen == ["all"]
+
+
+def test_sign_in_names_graph_mailboxes(monkeypatch, tmp_path):
+    code, seen = sign_in_seen(monkeypatch, tmp_path, "--sign-in", "vg")
+    assert code == 0 and seen == [frozenset({"vg"})]
+
+
+def test_sign_in_is_off_by_default(monkeypatch, tmp_path):
+    code, seen = sign_in_seen(monkeypatch, tmp_path)
+    assert code == 0 and seen == [None]
+
+
+def test_sign_in_rejects_names_that_are_not_graph_mailboxes(monkeypatch, tmp_path):
+    from ws.cli import UsageError
+
+    for bad in ("desk", "nope"):
+        with pytest.raises(UsageError, match="graph mailbox"):
+            sign_in_seen(monkeypatch, tmp_path, "--sign-in", bad)
+    assert not (tmp_path / "run").exists()
