@@ -34,24 +34,24 @@ class Sender(NamedTuple):
     client: str
 
 
+def _all_mailboxes(cfg: dict):
+    """Every mailbox in the config as (Sender, backend), whichever client it is under, in config order."""
+    for client, entry in cfg["clients"].items():
+        for mb in entry.get("mailboxes") or []:
+            yield Sender(mb["name"], mb["address"], client), mb.get("backend")
+
+
 def _classic_mailboxes(cfg: dict) -> list[Sender]:
-    """Every outlook-desktop mailbox in the config, whichever client it is under, in config order."""
-    return [
-        Sender(mb["name"], mb["address"], client)
-        for client, entry in cfg["clients"].items()
-        for mb in entry.get("mailboxes") or []
-        if mb.get("backend") == "outlook-desktop"
-    ]
+    return [sender for sender, backend in _all_mailboxes(cfg) if backend == "outlook-desktop"]
 
 
 def _requested_sender(cfg: dict, name: str) -> Sender:
-    for client, entry in cfg["clients"].items():
-        for mb in entry.get("mailboxes") or []:
-            if mb["name"] == name:
-                if mb.get("backend") != "outlook-desktop":
-                    raise UsageError(f"mailbox {name!r} uses the {mb.get('backend')!r} backend; "
-                                     "drafts need classic Outlook (backend outlook-desktop)")
-                return Sender(mb["name"], mb["address"], client)
+    for sender, backend in _all_mailboxes(cfg):
+        if sender.name == name:
+            if backend != "outlook-desktop":
+                raise UsageError(f"mailbox {name!r} uses the {backend!r} backend; "
+                                 "drafts need classic Outlook (backend outlook-desktop)")
+            return sender
     raise UsageError(f"no mailbox named {name!r} in the config")
 
 
@@ -111,6 +111,7 @@ def parse_addresses(text: str | None) -> list[str]:
             continue
         address = bare_address(entry)
         if address is None:
-            raise UsageError(f"{entry!r} is not an email address")
+            raise UsageError(f"{entry!r} is not an email address (entries are separated by commas or semicolons, "
+                             "so a display name may not contain one)")
         found.setdefault(address, None)
     return list(found)

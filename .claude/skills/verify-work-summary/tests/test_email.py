@@ -142,6 +142,14 @@ def test_default_subject_kind(clients, start, end, report_type, expected):
     assert default_subject(report_for(*clients, type=report_type, start=start, end=end)) == expected
 
 
+@pytest.mark.parametrize("start, end", [("2026-12-14", "2026-12-14"), ("2026-12-07", "2026-12-13"),
+                                        ("2026-12-01", "2026-12-31")])
+def test_standup_and_timesheet_subjects_ignore_the_period(start, end):
+    for report_type, kind in (("standup", "Standup"), ("timesheet", "Timesheet")):
+        report = report_for("vigilix", type=report_type, start=start, end=end, label="L")
+        assert default_subject(report) == f"{kind}: Vigilix — L"
+
+
 def test_default_subject_uses_the_period_label():
     report = report_for("vigilix", start="2026-12-01", end="2026-12-13", label="December 2026")
     assert default_subject(report) == "Monthly report: Vigilix — December 2026"
@@ -162,3 +170,10 @@ def test_parse_addresses_skips_empties_drops_case_folded_duplicates_and_keeps_or
 def test_parse_addresses_refuses_an_entry_that_is_not_an_address():
     with pytest.raises(UsageError, match="'not-an-address'"):
         parse_addresses("a@x.com, not-an-address")
+
+
+def test_parse_addresses_error_hints_at_the_separators_for_a_display_name_with_a_comma():
+    with pytest.raises(UsageError) as exc:
+        parse_addresses("Doe, John <j@x.com>")
+    assert str(exc.value) == ("'Doe' is not an email address (entries are separated by commas or semicolons, "
+                              "so a display name may not contain one)")
