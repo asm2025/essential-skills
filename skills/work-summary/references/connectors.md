@@ -34,7 +34,7 @@ Each line of `<run>/items-connector-<name>.jsonl` is one JSON object (UTF-8 with
 - `people` holds bare lowercase SMTP addresses only (`ahmed.assem@vigilix.com`, not `"Ahmed" <Ahmed.Assem@Vigilix.com>`). Drop anything that is not an address (a display name, an Exchange `/O=...` path). It lets `assign.py` place the item by domain.
 - `refs` holds the issue keys (`PMNV-33`) found in the title and detail; it links commits, pull requests, and Jira work on the same task. `project` is the Jira project key.
 - `detail` is short: the sender or recipients, a status, a summary. Keep full transcripts out unless `--deep` was given (then cut at a sensible length, never email bodies).
-- `client` is set only when the source belongs to one client (below). Otherwise it is `null` and `assign.py` places the item by rules, then domains, then `settings.default_client`, else Unassigned.
+- `client` is set only when the source belongs to one client (below). Otherwise it is `null` and `assign.py` places the item by rules, then domains, then by the client of the meeting it duplicates, then `settings.default_client`, else Unassigned.
 
 ## The period
 

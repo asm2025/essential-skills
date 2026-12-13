@@ -31,7 +31,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
-from ws.assign import assign_clients, count_dropped, levels_for, merge_meetings, select_items  # noqa: E402
+from ws.assign import (  # noqa: E402
+    apply_default_client, assign_clients, count_dropped, levels_for, merge_meetings, select_items,
+)
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.fsutil import write_json_atomic, write_text_atomic  # noqa: E402
 from ws.items import items_to_text, read_items  # noqa: E402
@@ -136,7 +138,8 @@ def main(argv) -> int:
 
     read, duplicates = read_run_items(run_dir)
     read = flag_upcoming_by_run_time(read, run_dir)
-    items = merge_meetings(assign_clients(read, cfg), cfg)
+    # The default client comes after the first merge, so a recording never leaves its own client for it.
+    items = merge_meetings(apply_default_client(merge_meetings(assign_clients(read, cfg), cfg), cfg), cfg)
     report, hours, unassigned = select_items(items, levels, a.combined)
     dropped = count_dropped(items, levels)
 

@@ -142,8 +142,6 @@ def assign_clients(items: list, cfg: dict) -> list:
     own = own_addresses(clients)
     paths = configured_repo_paths(cfg)
     rules = [r for r in cfg.get("rules") or [] if isinstance(r, dict) and r.get("client") in clients]
-    default = (cfg.get("settings") or {}).get("default_client")
-    default = default if default in clients else None
 
     def flag_other_clients(item: Item) -> Item:
         # A calendar meeting that also has another client's people keeps its client but is flagged.
@@ -167,10 +165,33 @@ def assign_clients(items: list, cfg: dict) -> list:
             out.append(replace(item, client=client))
         elif multi:
             out.append(_with_flag(item, "multi_client"))
-        elif default:
-            out.append(replace(item, client=default))
         else:
             out.append(item)
+    return out
+
+
+def apply_default_client(items: list, cfg: dict) -> list:
+    """Give `settings.default_client` to every item still unassigned. Returns new items; the input is not changed.
+
+    Run it after the first `merge_meetings`, so a recording that belongs to one client's meeting has
+    already joined it. An item flagged `multi_client` never gets the default client, and neither does a
+    mergeable item that is the same meeting as such an item (the recording of a joint meeting): it gets
+    the `multi_client` flag instead.
+    """
+    clients = _clients(cfg)
+    default = (cfg.get("settings") or {}).get("default_client")
+    if default not in clients:
+        return list(items)
+    own = own_addresses(clients)
+    multi = [i for i in items if not i.client and "multi_client" in i.flags and _mergeable(i)]
+    out = []
+    for item in items:
+        if item.client or "multi_client" in item.flags:
+            out.append(item)
+        elif _mergeable(item) and any(_same_meeting(item, m, own) for m in multi):
+            out.append(_with_flag(item, "multi_client"))
+        else:
+            out.append(replace(item, client=default))
     return out
 
 

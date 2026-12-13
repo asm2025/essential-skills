@@ -3,7 +3,7 @@ import json
 import pytest
 
 from ws.assign import (
-    LEVEL_EXCLUDED, assign_clients, client_by_domains, count_dropped, levels_for, merge_meetings, rule_matches,
+    LEVEL_EXCLUDED, apply_default_client, assign_clients, client_by_domains, count_dropped, levels_for, merge_meetings, rule_matches,
     select_items,
 )
 from ws.cli import UsageError
@@ -87,9 +87,51 @@ def test_multi_client():
 
 
 def test_default_client():
-    out = assign_clients([mk("m1", people=["x@gmail.com"])], make_cfg(default_client="vigilix"))[0]
-    assert out.client == "vigilix"
-    assert assign_clients([mk("m2")], make_cfg())[0].client is None
+    cfg = make_cfg(default_client="vigilix")
+    item = mk("m1", people=["x@gmail.com"])
+    assigned = assign_clients([item], cfg)
+    assert assigned[0].client is None  # assign_clients no longer applies the default
+    out = apply_default_client(assigned, cfg)
+    assert out[0].client == "vigilix" and assigned[0].client is None  # the input is not changed
+    assert apply_default_client(assign_clients([mk("m2")], make_cfg()), make_cfg())[0].client is None
+
+
+def test_default_client_does_not_take_another_clients_recording():
+    cfg = make_cfg(default_client="vigilix")
+    calendar = mk("cal", source="outlook-desktop", title="Flair roadmap", people=["bob@flairstech.com"])
+    fathom = mk("fathom:1", source="fathom", title="Flair roadmap",
+                start="2026-12-07T10:01:00+00:00", end="2026-12-07T10:59:00+00:00",
+                people=[], detail="Flairstech confidential summary")
+    items = merge_meetings(apply_default_client(merge_meetings(assign_clients([calendar, fathom], cfg), cfg), cfg), cfg)
+    assert len(items) == 1
+    assert items[0].client == "flairstech"
+    assert items[0].detail.startswith("Flairstech confidential summary")
+    assert all(i.client != "vigilix" for i in items)
+
+
+def test_default_client_gets_unmatched_items_and_they_merge():
+    cfg = make_cfg(default_client="vigilix")
+    a = mk("fathom:2", source="fathom", title="Vendor call", people=["x@gmail.com"])
+    b = mk("transcripts:x", kind="transcript", source="transcripts", title="Vendor call", people=[])
+    items = merge_meetings(apply_default_client(merge_meetings(assign_clients([a, b], cfg), cfg), cfg), cfg)
+    assert [i.client for i in items] == ["vigilix"]
+
+
+def test_default_client_never_takes_a_multi_client_item():
+    cfg = make_cfg(default_client="vigilix")
+    item = mk("m1", people=["bob@flairstech.com", "eve@vigilix.com"])
+    out = apply_default_client(assign_clients([item], cfg), cfg)[0]
+    assert out.client is None and "multi_client" in out.flags
+
+
+def test_recording_of_a_multi_client_meeting_never_goes_to_the_default_client():
+    cfg = make_cfg(default_client="vigilix")
+    calendar = mk("cal", source="outlook-desktop", title="Joint review",
+                  people=["bob@flairstech.com", "eve@vigilix.com"])
+    fathom = mk("fathom:3", source="fathom", title="Joint review", people=[], detail="Flairstech confidential summary")
+    items = merge_meetings(apply_default_client(merge_meetings(assign_clients([calendar, fathom], cfg), cfg), cfg), cfg)
+    assert all(i.client is None and "multi_client" in i.flags for i in items)
+    assert all(i.client != "vigilix" for i in items)
 
 
 def test_reader_client_kept():
@@ -419,8 +461,10 @@ def test_count_dropped():
 
 
 def test_empty_client_is_unassigned():
-    out = assign_clients([mk("c1", kind="commit", client="")], make_cfg(default_client="vigilix"))[0]
-    assert out.client == "vigilix"  # treated as no client: falls to the default
+    cfg = make_cfg(default_client="vigilix")
+    out = assign_clients([mk("c1", kind="commit", client="")], cfg)
+    assert out[0].client is None
+    assert apply_default_client(out, cfg)[0].client == "vigilix"  # treated as no client: falls to the default
     out = assign_clients([mk("c2", kind="commit", client="")], make_cfg())[0]
     assert out.client is None
     report, hours, unassigned = select_items([mk("c3", kind="commit", client="")], {"vigilix": "full"}, False)
@@ -551,6 +595,23 @@ def test_cli_end_to_end(tmp_path, run_script, home_config):
     assert selection["dropped_other_clients"] == 1  # fc belongs to flairstech
     assert "dropped_other_clients: 1" in run_script("assign.py", "--run", run, "--client", "vigilix").stdout
     assert {i.client for i in read_items(run / "hours-items.jsonl")} == {"vigilix"}
+
+
+def test_cli_default_client_never_takes_another_clients_recording(tmp_path, run_script, home_config):
+    home_config(make_cfg(default_client="vigilix"))
+    run = mkrun(tmp_path / "run")
+    write_items(run / "items-graph.jsonl", [
+        mk("cal", source="outlook-desktop", title="Flair roadmap", people=["bob@flairstech.com"]),
+    ])
+    write_items(run / "items-connector-fathom.jsonl", [
+        mk("fathom:1", source="fathom", title="Flair roadmap",
+           start="2026-12-07T10:01:00+00:00", end="2026-12-07T10:59:00+00:00",
+           people=[], detail="Flairstech confidential summary"),
+    ])
+    r = run_script("assign.py", "--run", run, "--client", "vigilix")
+    assert r.returncode == 0, r.stderr
+    assert "Flairstech confidential summary" not in (run / "report-items.jsonl").read_text(encoding="utf-8")
+    assert read_items(run / "report-items.jsonl") == []
 
 
 def test_a_future_connector_meeting_is_flagged_upcoming_and_not_merged(tmp_path, run_script, home_config):
