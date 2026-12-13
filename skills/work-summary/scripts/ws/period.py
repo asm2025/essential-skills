@@ -190,7 +190,8 @@ def ahead_window(
     The window covers the period that follows the reported one (the next workday after today, today,
     the next or this work week, the next or this month, or as many days as --from/--to spans after
     its end). A following period that has already ended at now is replaced by the next workday after
-    today. upcoming_days replaces all of it with upcoming_window's workday count.
+    today. upcoming_days replaces all of it with upcoming_window's workday count, labeled `today` for 0
+    and `the workdays through <day>` otherwise, so the heading reads `Focus for the workdays through Thu Dec 17`.
     """
     resolve_period(word, start=start, end=end, tz=tz, work_week=work_week, now=now)
     indexes = _workday_indexes(work_week)
@@ -199,8 +200,10 @@ def ahead_window(
 
     if upcoming_days is not None:
         _, window_end = upcoming_window(now, tz, work_week, upcoming_days)
+        if upcoming_days == 0:
+            return window_end, "today"
         last_day = window_end.date() - timedelta(days=1)
-        return window_end, f"through {_day_label(last_day)}"
+        return window_end, f"the workdays through {_day_label(last_day)}"
 
     if start is not None:
         n = min((end - start).days + 1, 31)

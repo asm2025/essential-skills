@@ -1,7 +1,7 @@
 {
   "name": "essential-skills",
   "description": "Agent skills by asm2025. document-website screenshots a site with the Playwright MCP, annotates the screenshots, and builds a step-by-step tutorial as Word, Markdown, or HTML (PDF on request). md2clip converts Markdown to styled HTML on the clipboard, ready to paste into Outlook, Word, or Teams. work-summary summarizes your work for several clients from git, Outlook, Jira, and meetings as manager reports, timesheets, and standup notes.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "author": {
     "name": "asm2025"
   },

@@ -294,4 +294,9 @@ def test_ahead_window_sunday_work_week():
 
 def test_ahead_window_override():
     assert ahead_window("last-month", start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=NOW,
-                        upcoming_days=5) == (local(2026, 12, 18), "through Thu Dec 17")
+                        upcoming_days=5) == (local(2026, 12, 18), "the workdays through Thu Dec 17")
+
+
+def test_ahead_window_override_of_zero_days_is_today():
+    assert ahead_window("last-month", start=None, end=None, tz=TORONTO, work_week=MON_FRI, now=NOW,
+                        upcoming_days=0) == (local(2026, 12, 11), "today")

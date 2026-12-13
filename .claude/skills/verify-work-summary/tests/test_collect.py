@@ -98,11 +98,11 @@ def test_run_records_the_ahead_window_without_a_flag(run_script, portal, tmp_pat
 def test_run_upcoming_days_overrides_the_label(run_script, portal, tmp_path):
     write_config({"vigilix": client([("portal", portal)])})
     run = tmp_path / "run"
-    r = collect(run_script, "--run", run, "--upcoming-days", "0")
+    r = collect(run_script, "--run", run, "--upcoming-days", "2")
     assert r.returncode == 0, r.stderr
     meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
-    assert meta["clients"]["vigilix"]["ahead_label"].startswith("through ")
-    assert meta["args"]["upcoming_days"] == 0
+    assert meta["clients"]["vigilix"]["ahead_label"].startswith("the workdays through ")
+    assert meta["args"]["upcoming_days"] == 2
 
 
 def test_default_run_folder_and_clients(run_script, portal):
