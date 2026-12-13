@@ -12,6 +12,7 @@ from datetime import date
 from ws.cli import RuntimeFailure, UsageError
 from ws.period import week_monday
 from ws.entries import entry_date, entry_link, entry_sources
+from ws.templates import TOKEN, placeholders
 from ws.report import LEVEL_SECTIONS, NEXT_STEPS_REPLACED, SECTIONS, display_name, field_values
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -23,7 +24,6 @@ ENTRY_FIELDS = ("text", "link", "tag", "date", "source")
 TIMESHEET_FIELDS = ("date", "project", "task", "hours", "basis")
 BLOCKER_FIELDS = ("blockers", "risks")
 
-_TOKEN = re.compile(r"\{\{|\}\}|\{([^{}]*)\}")
 _WHOLE = re.compile(r"\{([^{}:]+)\}")
 
 
@@ -88,11 +88,7 @@ def format_template(template: str, fields: dict) -> str:
         name = name.strip()
         return _format_value(name, _lookup(name, fields), spec)
 
-    return _TOKEN.sub(replace, template)
-
-
-def _placeholders(template: str) -> list:
-    return [m.group(1).partition(":")[0].strip() for m in _TOKEN.finditer(template) if m.group(1) is not None]
+    return TOKEN.sub(replace, template)
 
 
 def _cell(template: str, fields: dict):
@@ -138,7 +134,7 @@ def _available(target: dict, report: dict) -> set:
 def _check_templates(target: dict, report: dict) -> None:
     available = _available(target, report)
     for column, template in (target.get("columns") or {}).items():
-        for name in _placeholders(template):
+        for name in placeholders(template):
             if name == "next_steps":
                 raise UsageError(f"target column {column!r}: {NEXT_STEPS_REPLACED}")
             if name not in available:

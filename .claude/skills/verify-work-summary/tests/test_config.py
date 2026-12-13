@@ -167,6 +167,14 @@ def test_check_flags_a_target_using_next_steps(cfg_file, target):
         wsconfig.load_valid_config()
 
 
+def test_escaped_braces_in_a_column_are_not_placeholders(cfg_file):
+    target = {"sheet": None, "header_row": 1, "row_per": "report", "section": None,
+              "columns": {"A": "{{x}} {me.name}", "B": "literal {{next_steps}}", "C": "}} {{"}}
+    hand_edited(cfg_file, "targets.esc", target)
+    assert wsconfig.validate_config(json.loads(cfg_file.read_text(encoding="utf-8"))) == []
+    assert wsconfig.load_valid_config()["targets"]["esc"] == target
+
+
 def test_a_target_using_action_items_and_focus_is_valid(cfg_file):
     target = {"sheet": None, "header_row": 1, "row_per": "client", "section": None,
               "columns": {"A": "{action_items}", "F": "{focus}"}}

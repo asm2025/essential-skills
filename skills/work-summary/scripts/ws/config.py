@@ -18,6 +18,7 @@ from ws.cli import RuntimeFailure, UsageError
 from ws.fsutil import write_json_atomic
 from ws.paths import config_path
 from ws.report import NEXT_STEPS_REPLACED
+from ws.templates import placeholders
 
 VERSION = 1
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -408,9 +409,6 @@ def _validate_audiences(audiences, clients: dict, add) -> None:
                 add(f"audience {aname!r}: level for {cname!r} must be one of {', '.join(LEVELS)}, got {level!r}")
 
 
-_TEMPLATE_FIELD = re.compile(r"\{\{|\}\}|\{([^{}]*)\}")  # same tokens as ws.targets; it cannot be imported here (cycle)
-
-
 def _validate_targets(targets, add) -> None:
     """Besides the shape, refuse a target that still names the removed `next_steps` section (as
     `section` or as a `{next_steps}` placeholder) with the replacement hint. Every script loads the
@@ -442,8 +440,7 @@ def _validate_targets(targets, add) -> None:
         if t.get("section") == "next_steps":
             add(f"{label}: section {NEXT_STEPS_REPLACED}")
         for column, template in cols.items():
-            names = (m.group(1).partition(":")[0].strip() for m in _TEMPLATE_FIELD.finditer(template))
-            if "next_steps" in names:
+            if "next_steps" in placeholders(template):
                 add(f"{label}: column {column!r}: {NEXT_STEPS_REPLACED}")
 
 
