@@ -184,6 +184,64 @@ def test_cleanup_deletes_a_run_folder(run_script, portal, tmp_path):
     assert not run.exists()
 
 
+def test_run_refuses_a_folder_that_is_not_empty(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "report.xlsx").write_text("precious", encoding="utf-8")
+    r = collect(run_script, "--run", out)
+    assert r.returncode == 1
+    assert r.stderr.startswith("ERROR:") and "not empty" in r.stderr
+    assert sorted(p.name for p in out.iterdir()) == ["report.xlsx"]  # nothing written into it
+    assert collect(run_script, "--run", out / "report.xlsx").returncode == 1  # a file is no run folder
+
+
+def test_run_never_reuses_a_run_folder(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    stale = (run / "items-git.jsonl").read_text(encoding="utf-8")
+    (run / "items-connector-m365.jsonl").write_text("{}\n", encoding="utf-8")
+    r = collect(run_script, "--run", run)
+    assert r.returncode == 1 and "not empty" in r.stderr
+    assert (run / "items-git.jsonl").read_text(encoding="utf-8") == stale  # the earlier run is untouched
+    assert (run / "items-connector-m365.jsonl").exists()
+
+
+def test_run_fills_an_existing_empty_folder(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    run.mkdir()
+    r = collect(run_script, "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert (run / "run.json").exists()
+
+
+def test_cleanup_deletes_every_file_a_run_makes(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    for name in ("items-connector-m365.jsonl", "report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl",
+                 "selection.json", "timesheet-proposed.json", "timesheet.json", "report.json",
+                 "selection.json.ab12.tmp", "items-git.jsonl.x.tmp"):
+        (run / name).write_text("{}", encoding="utf-8")
+    r = run_script("collect.py", "cleanup", "--run", run)
+    assert r.returncode == 0, r.stderr
+    assert not run.exists()
+
+
+def test_cleanup_refuses_a_folder_with_a_foreign_file(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    (run / "notes.txt").write_text("mine", encoding="utf-8")
+    (run / "sub").mkdir()
+    r = run_script("collect.py", "cleanup", "--run", run)
+    assert r.returncode == 1
+    assert "notes.txt" in r.stderr and "sub" in r.stderr and r.stderr.startswith("ERROR:")
+    assert (run / "notes.txt").exists() and (run / "run.json").exists()  # nothing was deleted
+
+
 def test_cleanup_refuses_other_folders(run_script, tmp_path):
     other = tmp_path / "precious"
     other.mkdir()

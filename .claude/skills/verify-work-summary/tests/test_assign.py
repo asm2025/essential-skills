@@ -443,6 +443,13 @@ def test_levels_for_rejects_two_choices():
 
 # --------------------------------------------------------------------------- the CLI
 
+def mkrun(path):
+    """A run folder: the folder and the run.json the scripts require."""
+    path.mkdir(exist_ok=True)
+    (path / "run.json").write_text("{}", encoding="utf-8")
+    return path
+
+
 @pytest.fixture
 def home_config(tmp_path):
     import os
@@ -460,8 +467,7 @@ def home_config(tmp_path):
 def test_cli_end_to_end(tmp_path, run_script, home_config):
     cfg = make_cfg(audiences={"board": {"clients": {"vigilix": "summary", "flairstech": "full"}}})
     home_config(cfg)
-    run = tmp_path / "run"
-    run.mkdir()
+    run = mkrun(tmp_path / "run")
     write_items(run / "items-git.jsonl", [
         mk("vc", kind="commit", source="git", client="vigilix"),
         mk("fc", kind="commit", source="git", client="flairstech"),
@@ -500,8 +506,7 @@ def test_cli_end_to_end(tmp_path, run_script, home_config):
 def test_cli_failed_run_leaves_no_stale_outputs(tmp_path, run_script, home_config):
     cfg = make_cfg(audiences={"board": {"clients": {"vigilix": "full"}}})
     home_config(cfg)
-    run = tmp_path / "run"
-    run.mkdir()
+    run = mkrun(tmp_path / "run")
     write_items(run / "items-git.jsonl", [mk("vc", kind="commit", client="vigilix")])
     outputs = ["report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl", "selection.json"]
     assert run_script("assign.py", "--run", run, "--audience", "board").returncode == 0
@@ -523,8 +528,7 @@ def test_cli_failed_run_leaves_no_stale_outputs(tmp_path, run_script, home_confi
 
 def test_cli_combined(tmp_path, run_script, home_config):
     home_config(make_cfg())
-    run = tmp_path / "run"
-    run.mkdir()
+    run = mkrun(tmp_path / "run")
     write_items(run / "items-git.jsonl", [mk("vc", kind="commit", client="vigilix"), mk("u1", kind="commit")])
     assert run_script("assign.py", "--run", run, "--combined").returncode == 0
     assert [i.id for i in read_items(run / "report-items.jsonl")] == ["vc", "u1"]
@@ -534,8 +538,7 @@ def test_cli_combined(tmp_path, run_script, home_config):
 
 def test_cli_usage_errors(tmp_path, run_script, home_config):
     home_config(make_cfg())
-    run = tmp_path / "run"
-    run.mkdir()
+    run = mkrun(tmp_path / "run")
     r = run_script("assign.py", "--run", run)
     assert r.returncode == 2 and "flairstech" in r.stderr and "vigilix" in r.stderr
     r = run_script("assign.py", "--run", run, "--client", "nobody")
@@ -550,8 +553,7 @@ def test_cli_usage_errors(tmp_path, run_script, home_config):
 
 def test_cli_bad_line(tmp_path, run_script, home_config):
     home_config(make_cfg())
-    run = tmp_path / "run"
-    run.mkdir()
+    run = mkrun(tmp_path / "run")
     good = json.dumps({"id": "a", "source": "git", "kind": "commit", "start": "2026-12-07T10:00:00+00:00",
                        "end": None, "title": "t"})
     (run / "items-git.jsonl").write_text(good + "\n{not json\n", encoding="utf-8")
@@ -564,3 +566,48 @@ def test_cli_bad_line(tmp_path, run_script, home_config):
 def test_cli_missing_run_folder(tmp_path, run_script, home_config):
     home_config(make_cfg())
     assert run_script("assign.py", "--run", tmp_path / "nope", "--client", "vigilix").returncode == 1
+
+
+def test_cli_refuses_a_folder_that_is_not_a_run_folder(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    other = tmp_path / "precious"
+    other.mkdir()
+    for name in ("report-items.jsonl", "selection.json", "timesheet.json", "keep.txt"):
+        (other / name).write_text("mine", encoding="utf-8")
+    r = run_script("assign.py", "--run", other, "--client", "vigilix")
+    assert r.returncode == 1 and "run folder" in r.stderr
+    # a usage error must not delete in such a folder either
+    assert run_script("assign.py", "--run", other, "--client", "vigilix", "--combined").returncode == 2
+    assert sorted(p.name for p in other.iterdir()) == [
+        "keep.txt", "report-items.jsonl", "selection.json", "timesheet.json"]
+
+
+def test_cli_deletes_the_derived_timesheet_files(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    run = mkrun(tmp_path / "run")
+    write_items(run / "items-git.jsonl", [mk("vc", kind="commit", client="vigilix")])
+    for name in ("timesheet-proposed.json", "timesheet.json"):
+        (run / name).write_text("[]", encoding="utf-8")
+    assert run_script("assign.py", "--run", run, "--client", "vigilix").returncode == 0
+    assert not (run / "timesheet-proposed.json").exists() and not (run / "timesheet.json").exists()
+    # a failed run leaves none either
+    for name in ("timesheet-proposed.json", "timesheet.json"):
+        (run / name).write_text("[]", encoding="utf-8")
+    assert run_script("assign.py", "--run", run, "--client", "nobody").returncode == 2
+    assert not (run / "timesheet-proposed.json").exists() and not (run / "timesheet.json").exists()
+
+
+def test_cli_usage_error_stays_exit_2_when_cleanup_fails(tmp_path, run_script, home_config):
+    home_config(make_cfg())
+    run = mkrun(tmp_path / "run")
+    (run / "selection.json").mkdir()  # cannot be removed like a file
+    r = run_script("assign.py", "--run", run, "--client", "vigilix", "--combined")
+    assert r.returncode == 2
+    assert "Traceback" not in r.stderr
+
+
+def test_merge_treats_an_empty_client_as_unassigned():
+    a = mk("c1", client="vigilix", people=["bob@vigilix.com"])
+    loose = mk("n1", source="fathom", client="", title="c1", people=["bob@vigilix.com"])
+    merged = merge_meetings([a, loose], make_cfg())
+    assert [i.id for i in merged] == ["c1"]  # merged into the vigilix meeting, not left in its own bucket

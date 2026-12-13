@@ -17,8 +17,12 @@ configured for a client, or a target that cannot be read, is `skipped`; the exit
 standup. --from and --to (YYYY-MM-DD, inclusive) replace it. --upcoming-days N also records
 the end of the next N workdays per client (0: the end of today) for the calendar readers.
 
+--run DIR must be a new folder or an empty one: a folder with anything in it is refused, so a run never
+mixes with an earlier run's files or with a folder that is not a run folder.
+
 note adds a state for a source read outside this script (a connector). cleanup deletes a run
-folder, and only a folder that holds run.json.
+folder, and only a folder that holds run.json and nothing but the files a run makes (a foreign file
+or folder in it makes cleanup refuse and delete nothing).
 Exit: 0 success, 1 runtime error, 2 usage error.
 """
 
@@ -37,6 +41,7 @@ from ws import config as wsconfig  # noqa: E402
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.items import write_items  # noqa: E402
 from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
+from ws.runfolder import RUN_FILE, SOURCES_FILE, foreign_entries  # noqa: E402
 from ws.sources import CONFIGURED, READERS  # noqa: E402
 from ws.sources.base import (  # noqa: E402
     RunContext,
@@ -45,9 +50,6 @@ from ws.sources.base import (  # noqa: E402
     TargetUnavailable,
     state_line,
 )
-
-RUN_FILE = "run.json"
-SOURCES_FILE = "sources.json"
 
 
 def parse_date(text: str) -> date:
@@ -124,6 +126,27 @@ def run_reader(reader, source: str, cfg: dict, client: str, client_cfg: dict, pe
     return states, items
 
 
+def new_run_folder(text: str | None) -> Path:
+    """A new temp folder, or the folder --run names when it does not exist yet or is empty."""
+    if not text:
+        return Path(tempfile.mkdtemp(prefix="work-summary-"))
+    run_dir = Path(text).resolve()
+    try:
+        if run_dir.exists():
+            if not run_dir.is_dir():
+                raise RuntimeFailure(f"{run_dir} is a file, not a folder; --run needs a new or empty folder")
+            if next(run_dir.iterdir(), None) is not None:
+                raise RuntimeFailure(
+                    f"{run_dir} is not empty; --run needs a new or empty folder "
+                    "(a run never reuses a folder: pick another, or run `collect.py cleanup` on an old run folder)"
+                )
+        else:
+            run_dir.mkdir(parents=True)
+    except OSError as exc:
+        raise RuntimeFailure(f"cannot use {run_dir}: {exc}") from exc
+    return run_dir
+
+
 def cmd_run(a) -> int:
     cfg = wsconfig.load_config()
     known_clients = list(cfg["clients"])
@@ -153,8 +176,7 @@ def cmd_run(a) -> int:
             "upcoming_end": upcoming_end,
         }
 
-    run_dir = Path(a.run).resolve() if a.run else Path(tempfile.mkdtemp(prefix="work-summary-"))
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = new_run_folder(a.run)
     run_meta = {
         "created": now.isoformat(),
         "args": {
@@ -221,7 +243,19 @@ def cmd_note(a) -> int:
 
 def cmd_cleanup(a) -> int:
     run_dir = require_run_folder(a.run)
-    shutil.rmtree(run_dir)
+    try:
+        foreign = foreign_entries(run_dir)
+    except OSError as exc:
+        raise RuntimeFailure(f"cannot read {run_dir}: {exc}") from exc
+    if foreign:
+        raise RuntimeFailure(
+            f"{run_dir} holds files that are not run files ({', '.join(foreign)}); "
+            "nothing was deleted. Move them out, or delete the folder yourself"
+        )
+    try:
+        shutil.rmtree(run_dir)
+    except OSError as exc:
+        raise RuntimeFailure(f"cannot delete {run_dir}: {exc}") from exc
     print(f"deleted {run_dir}")
     return 0
 

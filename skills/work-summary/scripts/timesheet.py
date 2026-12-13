@@ -42,12 +42,10 @@ from ws.fsutil import write_json_atomic  # noqa: E402
 from ws.hours import Row, estimate, order_key, spread_total  # noqa: E402
 from ws.items import read_items  # noqa: E402
 from ws.period import client_tz  # noqa: E402
+from ws.runfolder import PROPOSED_FILE, RUN_FILE, SHEET_FILE  # noqa: E402
 from ws.times import parse_source_time  # noqa: E402
 
-RUN_FILE = "run.json"
 ITEMS_FILE = "hours-items.jsonl"
-PROPOSED_FILE = "timesheet-proposed.json"
-SHEET_FILE = "timesheet.json"
 _ROW_FIELDS = {f.name for f in fields(Row)}
 
 

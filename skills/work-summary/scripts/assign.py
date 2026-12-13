@@ -5,10 +5,11 @@ assign.py - assign clients, merge duplicate meetings, and filter a run's items f
     assign.py --run DIR (--audience A | --client C | --combined)
 
 Reads every items-*.jsonl in DIR (the readers' and the agent's items-connector-*.jsonl) and writes
-report-items.jsonl, hours-items.jsonl, unassigned.jsonl, and selection.json:
+report-items.jsonl, hours-items.jsonl, unassigned.jsonl, and selection.json (DIR must hold run.json):
 {"mode": "audience"|"client"|"combined", "name", "levels", "counts": {client: n}, "unassigned": n,
-"dropped_other_clients": n, "duplicate_ids": n}. The four outputs of an earlier run are deleted
-first (once the run folder is known), so a failed run leaves nothing to read.
+"dropped_other_clients": n, "duplicate_ids": n}. The four outputs of an earlier run, and the
+timesheet-proposed.json and timesheet.json derived from them, are deleted first (once the run
+folder is known), so a failed run leaves nothing to read.
 With none of the three options, the only configured client is used; with several, it is an error.
 
 report-items.jsonl is the only file a report may be written from: it holds the selected clients'
@@ -32,9 +33,9 @@ from ws.assign import assign_clients, count_dropped, levels_for, merge_meetings,
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.fsutil import write_json_atomic, write_text_atomic  # noqa: E402
 from ws.items import items_to_text, read_items  # noqa: E402
+from ws.runfolder import DERIVED_FILES, RUN_FILE, SELECTION_FILE as SELECTION  # noqa: E402
 
-SELECTION = "selection.json"
-OUTPUTS = ("report-items.jsonl", "hours-items.jsonl", "unassigned.jsonl", SELECTION)
+OUTPUTS = DERIVED_FILES  # the four outputs and the timesheet files derived from them
 
 
 def build_parser() -> ArgParser:
@@ -61,7 +62,8 @@ def read_run_items(run_dir: Path) -> tuple:
 
 
 def remove_outputs(run_dir: Path) -> None:
-    """Delete the outputs of an earlier run (and temp files), so a failed run leaves nothing stale."""
+    """Delete the outputs of an earlier run and what timesheet.py derived from them (and temp files),
+    so a failed run leaves nothing stale."""
     for name in OUTPUTS:
         for path in [run_dir / name, *run_dir.glob(name + ".*tmp")]:
             try:
@@ -86,8 +88,12 @@ def clean_after_bad_arguments(argv) -> None:
         known, _ = probe.parse_known_args(list(argv))
     except UsageError:
         return
-    if known.run and Path(known.run).is_dir():
-        remove_outputs(Path(known.run))
+    if known.run and (Path(known.run) / RUN_FILE).is_file():
+        try:
+            remove_outputs(Path(known.run))
+        except RuntimeFailure as exc:
+            # The command line is the error to report (exit 2); say that the cleanup failed as well.
+            print(f"WARNING: {exc}", file=sys.stderr)
 
 
 def main(argv) -> int:
@@ -99,6 +105,8 @@ def main(argv) -> int:
     run_dir = Path(a.run)
     if not run_dir.is_dir():
         raise RuntimeFailure(f"{run_dir} is not a folder")
+    if not (run_dir / RUN_FILE).is_file():
+        raise RuntimeFailure(f"{run_dir} is not a work-summary run folder (no {RUN_FILE})")
     # From here on a failure must leave no outputs: an earlier run's files would be stale.
     remove_outputs(run_dir)
     cfg = wsconfig.load_config()

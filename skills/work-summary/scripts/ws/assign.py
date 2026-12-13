@@ -283,7 +283,7 @@ def merge_meetings(items: list, cfg: dict) -> list:
     for e in entries:
         if not _mergeable(e[1]):
             continue
-        if e[1].client is None:
+        if not e[1].client:  # None or "": no client
             loose.append(e)
         else:
             by_client.setdefault(e[1].client, []).append(e)
