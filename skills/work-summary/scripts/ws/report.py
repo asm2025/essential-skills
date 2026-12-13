@@ -2,7 +2,9 @@
 
 `validate_report` is the second half of the privacy gate (after `assign.py`): a report may cite only
 item ids that `report-items.jsonl` holds, name only the clients of the selection, and carry only the
-sections its level allows. Every problem is listed, never just the first.
+sections its level allows. A `summary` client's `focus` entry must also cite at least one item, so the
+gate can check that it rests on that client's own items (a `full` client's uncited entry is only a
+warning). Every problem is listed, never just the first.
 """
 
 import json
@@ -14,15 +16,16 @@ from ws.cli import RuntimeFailure
 
 VERSION = 1
 TAGS = ("blocker", "risk")
+NEXT_STEPS_REPLACED = "next_steps was replaced by action_items and focus"
 
 SECTIONS = {
-    "report": ("highlights", "progress", "meetings", "blockers_and_risks", "requests", "next_steps"),
+    "report": ("highlights", "progress", "meetings", "blockers_and_risks", "requests", "action_items", "focus"),
     "standup": ("done", "today", "blockers"),
     "timesheet": (),
 }
 
 LEVEL_SECTIONS = {
-    "report": {"full": SECTIONS["report"], "summary": ("highlights", "progress"), "hours": ()},
+    "report": {"full": SECTIONS["report"], "summary": ("highlights", "progress", "focus"), "hours": ()},
     "standup": {"full": SECTIONS["standup"], "summary": ("done",), "hours": ()},
     "timesheet": {"full": (), "summary": (), "hours": ()},
 }
@@ -160,6 +163,9 @@ def validate_report(report, selection: dict, allowed_ids) -> list:
         for section, entries in sections.items():
             if report_type is None:
                 continue
+            if section == "next_steps" and report_type == "report":
+                errors.append(f"{where}: {NEXT_STEPS_REPLACED}")
+                continue
             if section not in SECTIONS[report_type]:
                 errors.append(f"{where}: unknown section {section!r} for a {report_type}")
                 continue
@@ -172,6 +178,9 @@ def validate_report(report, selection: dict, allowed_ids) -> list:
             for number, item in enumerate(entries, 1):
                 _check_entry(f"{where} {section} #{number}", item, allowed_ids, errors,
                              section == "blockers_and_risks", name)
+                if (effective == "summary" and section == "focus" and isinstance(item, dict)
+                        and item.get("items") == []):
+                    errors.append(f"{where} focus #{number}: a summary-level focus entry must cite at least one item")
 
     unassigned = report.get("unassigned")
     if unassigned:

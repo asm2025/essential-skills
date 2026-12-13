@@ -41,7 +41,7 @@ def test_valid_report_every_section_and_tags():
     sections = {
         "highlights": [entry()], "progress": [entry("p")], "meetings": [entry("m", ["cal:1"])],
         "blockers_and_risks": [entry("b", ["mail:abc"], tag="blocker"), entry("r", ["mail:abc"], tag="risk")],
-        "requests": [entry("q", ["mail:abc"], link="https://x.example/1")], "next_steps": [entry("n")],
+        "requests": [entry("q", ["mail:abc"], link="https://x.example/1")], "action_items": [entry("n")],
     }
     clients = [{"client": "vigilix", "level": "full", "hours_total": None, "sections": sections}]
     assert validate_report(report(clients), selection(), ALLOWED) == []
@@ -387,3 +387,52 @@ def test_an_uncited_entry_is_still_accepted_but_never_widens_what_is_cited():
     owners = {"git:vigilix:portal:3f2a9c1": "vigilix", "flair:1": "flairstech"}
     errors = validate_report(report(clients), selection(), owners)
     assert len(errors) == 1 and "flair:1" in errors[0] and "another client" in errors[0]
+
+
+def test_next_steps_is_refused_with_the_replacement():
+    clients = [{"client": "vigilix", "level": "full", "hours_total": 1, "sections": {"next_steps": [entry("n")]}}]
+    errors = validate_report(report(clients), selection(), ALLOWED)
+    assert len(errors) == 1
+    assert "next_steps was replaced by action_items and focus" in errors[0]
+    assert "unknown section" not in errors[0]
+
+
+def test_summary_focus_entry_must_cite_an_item():
+    clients = [{"client": "vigilix", "level": "summary", "hours_total": None,
+                "sections": {"focus": [entry("Next week: ship it", items=[])]}}]
+    errors = validate_report(report(clients), selection({"vigilix": "summary"}), ALLOWED)
+    assert len(errors) == 1
+    assert "vigilix" in errors[0] and "focus #1" in errors[0] and "must cite at least one item" in errors[0]
+    clients[0]["sections"]["focus"] = [entry("Next week: ship it", items=["git:vigilix:portal:3f2a9c1"])]
+    owners = {"git:vigilix:portal:3f2a9c1": "vigilix", "mail:abc": "vigilix", "cal:1": "vigilix"}
+    assert validate_report(report(clients), selection({"vigilix": "summary"}), owners) == []
+    assert validate_report(report(clients), selection({"vigilix": "summary"}), ALLOWED) == []
+
+
+def test_full_focus_entry_may_be_uncited():
+    clients = [{"client": "vigilix", "level": "full", "hours_total": None,
+                "sections": {"focus": [entry("Next week: ship it", items=[])]}}]
+    assert validate_report(report(clients), selection(), ALLOWED) == []
+    assert uncited_entries(report(clients)) == [("vigilix", "focus", "Next week: ship it")]
+
+
+def test_summary_focus_rule_keeps_other_errors():
+    owners = {"git:vigilix:portal:3f2a9c1": "vigilix", "git:acme:api:1": "acme"}
+    clients = [{"client": "vigilix", "level": "summary", "hours_total": None,
+                "sections": {"focus": [entry("Next week", items=["git:acme:api:1"]),
+                                       entry("Elsewhere", items=["not-in-the-run"])]}}]
+    errors = validate_report(report(clients), selection({"vigilix": "summary"}), owners)
+    assert len(errors) == 2
+    assert "belongs to another client" in errors[0] and "git:acme:api:1" in errors[0]
+    assert "is not in report-items.jsonl" in errors[1] and "not-in-the-run" in errors[1]
+    assert not any("must cite" in e for e in errors)
+
+
+def test_summary_level_allows_focus_not_action_items():
+    assert LEVEL_SECTIONS["report"]["summary"] == ("highlights", "progress", "focus")
+    assert SECTIONS["report"][-2:] == ("action_items", "focus")
+    clients = [{"client": "vigilix", "level": "summary", "hours_total": None,
+                "sections": {"action_items": [entry("Reply to Sam")]}}]
+    errors = validate_report(report(clients), selection({"vigilix": "summary"}), ALLOWED)
+    assert len(errors) == 1
+    assert "action_items" in errors[0] and "beyond the 'summary' level" in errors[0]

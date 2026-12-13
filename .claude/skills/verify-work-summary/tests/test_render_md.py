@@ -24,7 +24,7 @@ def report(clients, type="report", unassigned=None):
 
 def test_sources_line_and_order():
     sections = {
-        "next_steps": [entry("Plan release")],
+        "action_items": [entry("Plan release")],
         "highlights": [entry("Shipped login")],
         "blockers_and_risks": [entry("No VPN", tag="blocker"), entry("Scope creep", tag="risk")],
         "progress": [],
@@ -37,7 +37,7 @@ def test_sources_line_and_order():
     assert "# Report — Week of Dec 7, 2026" in lines
     assert "## Vigilix" in lines
     headings = [line for line in lines if line.startswith("### ")]
-    assert headings == ["### Highlights", "### Blockers and risks", "### Requests and notifications", "### Next steps"]
+    assert headings == ["### Highlights", "### Blockers and risks", "### Requests and notifications", "### Action items"]
     assert "- Shipped login" in lines
     assert "- Blocker: No VPN" in lines
     assert "- Risk: Scope creep" in lines
@@ -207,3 +207,22 @@ def test_only_safe_link_schemes_are_rendered_as_links():
     for plain in ("script", "data", "relative", "bare"):
         assert f"- {plain}" in lines  # the text stays, the link is left out
     assert "javascript" not in "\n".join(lines) and "data:" not in "\n".join(lines)
+
+
+def _focus_report():
+    sections = {"action_items": [entry("Reply to Sam")], "focus": [entry("Ship the portal")]}
+    return report([{"client": "vigilix", "level": "full", "hours_total": 1, "sections": sections}])
+
+
+def test_focus_heading_uses_the_ahead_label():
+    lines = report_to_markdown(_focus_report(), [], None, {"vigilix": "the week of Dec 14"}).splitlines()
+    assert "### Action items" in lines
+    assert "### Focus for the week of Dec 14" in lines
+    assert lines.index("### Action items") < lines.index("### Focus for the week of Dec 14")
+
+
+def test_focus_heading_without_a_label():
+    for labels in (None, {}, {"acme": "the week of Dec 14"}):
+        lines = report_to_markdown(_focus_report(), [], None, labels).splitlines()
+        assert "### Focus" in lines
+        assert not any(line.startswith("### Focus for") for line in lines)

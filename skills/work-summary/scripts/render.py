@@ -9,7 +9,9 @@ The report file is the JSON the agent writes. Both commands read
 selection.json, report-items.jsonl, and sources.json from DIR (a timesheet report also reads
 timesheet.json) and validate the report first: a report that cites an item id outside
 report-items.jsonl, names a client outside the selection, or carries a section beyond its client's
-level is refused, with every error listed.
+level is refused, with every error listed. A `summary` client's `focus` entry that cites no item is
+refused too. The Markdown heading of the `focus` section reads `Focus for <label>`, the label being the
+client's `ahead_label` in run.json (just `Focus` when the run folder has none).
 
 chat prints the Markdown, headed by the source states. file writes it to OUT and prints
 `OK: wrote <path>`. OUT is a path or a bare type (md, xlsx, csv). A path gets a timestamp prefix
@@ -153,7 +155,7 @@ def load_and_validate(a) -> Loaded:
         where = f"{client} / {section}" if section else client
         print(f"WARNING: {where}: \"{text}\" cites no items; check it against report-items.jsonl before sharing",
               file=sys.stderr)
-    text = report_to_markdown(report, visible_states(states, selection), rows)
+    text = report_to_markdown(report, visible_states(states, selection), rows, read_ahead_labels(run))
     return Loaded(report, selection, text, rows, items)
 
 
@@ -177,6 +179,22 @@ def named_target(name: str, cfg: dict) -> dict:
 
 
 DEFAULT_SHEETS = {"report": "Report", "standup": "Standup", "timesheet": "Timesheet"}
+
+
+def read_ahead_labels(run: Path) -> dict:
+    """client -> the label of the period ahead (`the week of Dec 14`), from run.json. A run folder
+    collected before the label existed, or with no run.json, gives no label: the focus heading is then
+    just `Focus`."""
+    if not (run / RUN_FILE).is_file():
+        return {}
+    meta = read_json(run / RUN_FILE)
+    clients = meta.get("clients") if isinstance(meta, dict) else None
+    labels = {}
+    for name, entry in (clients or {}).items():
+        label = entry.get("ahead_label") if isinstance(entry, dict) else None
+        if isinstance(label, str) and label.strip():
+            labels[name] = label
+    return labels
 
 
 def read_zones(run: Path) -> dict:

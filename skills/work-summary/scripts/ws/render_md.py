@@ -14,7 +14,8 @@ HEADINGS = {
     "meetings": "Meetings and decisions",
     "blockers_and_risks": "Blockers and risks",
     "requests": "Requests and notifications",
-    "next_steps": "Next steps",
+    "action_items": "Action items",
+    "focus": "Focus",
     "done": "Done",
     "today": "Today",
     "blockers": "Blockers",
@@ -120,7 +121,9 @@ def _timesheet_table(rows: list) -> list:
     return lines
 
 
-def report_to_markdown(report: dict, states: list, timesheet: list | None) -> str:
+def report_to_markdown(report: dict, states: list, timesheet: list | None, ahead_labels: dict | None = None) -> str:
+    """`ahead_labels` maps client -> the label of the period ahead (run.json `ahead_label`); the focus
+    heading reads `Focus for <label>`, or just `Focus` when the client has none."""
     report_type = report.get("type", "report")
     out = [sources_line(states), "", f"# {TITLES.get(report_type, 'Report')} — {report['period']['label']}"]
     if report_type == "timesheet":
@@ -138,7 +141,10 @@ def report_to_markdown(report: dict, states: list, timesheet: list | None) -> st
         for section in SECTIONS.get(report_type, ()):
             entries = sections.get(section) or []
             if entries:
-                out += ["", f"### {HEADINGS[section]}", *(_entry_line(e, section) for e in entries)]
+                heading = HEADINGS[section]
+                if section == "focus" and (ahead_labels or {}).get(client["client"]):
+                    heading = f"{heading} for {ahead_labels[client['client']]}"
+                out += ["", f"### {heading}", *(_entry_line(e, section) for e in entries)]
     unassigned = report.get("unassigned") or []
     if unassigned:
         out += ["", "## Unassigned", *(_entry_line(e, "") for e in unassigned)]

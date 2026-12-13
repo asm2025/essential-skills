@@ -336,3 +336,41 @@ def test_a_malformed_timesheet_row_is_a_clean_error_in_the_cli(tmp_path, run_scr
     run, path = make_run(tmp_path, report, timesheet=[bad])
     result = run_script("render.py", "chat", "--run", run, "--report", path)
     assert result.returncode == 1 and result.stderr.startswith("ERROR:") and "Traceback" not in result.stderr
+
+
+def test_render_reads_the_ahead_label_from_run_json(tmp_path, run_script):
+    sections = {"focus": [{"text": "Ship the portal", "items": ["git:vigilix:portal:3f2a9c1"], "tag": None,
+                           "link": None}]}
+    run, path = make_run(tmp_path, good_report(sections=sections))
+    meta = {"clients": {"vigilix": {"tz": "UTC", "ahead_label": "the week of Dec 14",
+                                    "upcoming_end": "2026-12-20T23:59:59+00:00"}}}
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0, result.stderr
+    assert "### Focus for the week of Dec 14" in result.stdout.splitlines()
+    del meta["clients"]["vigilix"]["ahead_label"]
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0, result.stderr
+    assert "### Focus" in result.stdout.splitlines()
+    (run / "run.json").unlink()
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 0, result.stderr
+    assert "### Focus" in result.stdout.splitlines()
+
+
+def test_summary_focus_citing_another_clients_item_is_refused_by_the_cli(tmp_path, run_script):
+    other = Item(id="git:acme:api:9", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, client="acme",
+                 source="git", title="Other client's work")
+    sections = {"focus": [{"text": "Leak", "items": [other.id], "tag": None, "link": None}]}
+    report = good_report(sections=sections)
+    report["clients"][0]["level"] = "summary"
+    run, path = make_run(tmp_path, report, levels={"vigilix": "summary"}, items=[ITEM, other])
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and result.stdout == ""
+    assert "belongs to another client" in result.stderr
+    sections["focus"][0].update(text="Uncited", items=[])
+    path.write_text(json.dumps(report), encoding="utf-8")
+    result = run_script("render.py", "chat", "--run", run, "--report", path)
+    assert result.returncode == 1 and result.stdout == ""
+    assert "must cite at least one item" in result.stderr

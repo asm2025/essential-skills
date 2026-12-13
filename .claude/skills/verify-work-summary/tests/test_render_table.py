@@ -643,9 +643,9 @@ def test_cli_target_xlsx_appends_under_the_header_row(tmp_path, run_script):
 
 
 def test_cli_target_csv_new_file(tmp_path, run_script):
-    save_target("todos", {"sheet": None, "header_row": 1, "row_per": "item", "section": "next_steps",
+    save_target("todos", {"sheet": None, "header_row": 1, "row_per": "item", "section": "action_items",
                           "columns": {"Task": "{text}", "Client": "{client}"}})
-    rep = good_report(sections={"next_steps": [entry("Ship it", [ITEM.id]), entry("Test it", [ITEM.id])]})
+    rep = good_report(sections={"action_items": [entry("Ship it", [ITEM.id]), entry("Test it", [ITEM.id])]})
     run, path = make_run(tmp_path, rep)
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "t.csv",
                         "--target", "todos")

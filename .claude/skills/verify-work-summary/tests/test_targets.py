@@ -45,7 +45,7 @@ def vigilix_report():
         "highlights": [entry("win", ["a"])],
         "blockers_and_risks": [entry("risk x", tag="risk"), entry("blocker y", tag="blocker")],
         "requests": [entry("request z")],
-        "next_steps": [entry("Ship it", ["a", "b"], link="https://x/1"), entry("Test it", ["b"])],
+        "action_items": [entry("Ship it", ["a", "b"], link="https://x/1"), entry("Test it", ["b"])],
     }, hours_total=3.5)])
 
 
@@ -133,7 +133,7 @@ def test_row_per_client():
 
 
 def test_row_per_item_todos():
-    target = {"row_per": "item", "section": "next_steps",
+    target = {"row_per": "item", "section": "action_items",
               "columns": {"Task": "{text}", "Link": "{link}", "Client": "{client}", "Date": "{date}",
                           "Source": "{source}", "Tag": "{tag}", "Who": "{me.name}"}}
     headers, rows = targets.target_rows(target, vigilix_report(), CFG, ITEMS)
@@ -152,10 +152,10 @@ def test_row_per_item_blockers_by_tag_and_unknown_section():
 
 
 def test_row_per_item_skips_a_client_whose_level_excludes_the_section():
-    rep = report([client("vigilix", {"next_steps": [entry("Ship it")]}),
+    rep = report([client("vigilix", {"action_items": [entry("Ship it")]}),
                   client("flairstech", {"highlights": [entry("F")]}, level="summary")])
-    rep["clients"][1]["sections"]["next_steps"] = [entry("Should not show")]
-    target = {"row_per": "item", "section": "next_steps", "columns": {"T": "{text}", "C": "{client}"}}
+    rep["clients"][1]["sections"]["action_items"] = [entry("Should not show")]
+    target = {"row_per": "item", "section": "action_items", "columns": {"T": "{text}", "C": "{client}"}}
     _, rows = targets.target_rows(target, rep, CFG, ITEMS)
     assert rows == [["Ship it", "Vigilix"]]
 
@@ -203,8 +203,8 @@ def test_row_per_item_date_follows_the_client_zone():
     from zoneinfo import ZoneInfo
     late = {"late": Item(id="late", kind="commit", start="2026-12-08T23:30:00+00:00", end=None, client="vigilix",
                          source="git", title="t")}
-    rep = report([client("vigilix", {"next_steps": [entry("Ship it", ["late"])]})])
-    target = {"row_per": "item", "section": "next_steps", "columns": {"D": "{date}"}}
+    rep = report([client("vigilix", {"action_items": [entry("Ship it", ["late"])]})])
+    target = {"row_per": "item", "section": "action_items", "columns": {"D": "{date}"}}
     assert targets.target_rows(target, rep, CFG, late)[1] == [["2026-12-08"]]
     zones = {"vigilix": ZoneInfo("Africa/Cairo")}
     assert targets.target_rows(target, rep, CFG, late, zones=zones)[1] == [["2026-12-09"]]
