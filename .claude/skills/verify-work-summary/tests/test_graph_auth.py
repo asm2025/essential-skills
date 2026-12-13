@@ -196,6 +196,16 @@ def test_login_falls_back_to_device_code_without_a_browser(fake_app, error):
     assert any(type(error).__name__ in line and "device code" in line for line in announced)  # says why
 
 
+def test_a_network_error_does_not_trigger_the_device_code_flow(fake_app):
+    import requests
+
+    for error in (requests.ConnectionError("network down"), ConnectionResetError("reset"), TimeoutError("slow")):
+        fake_app.interactive_error = error
+        with pytest.raises(type(error)):
+            graph_auth.login(MAILBOX, False, False, announce=lambda line: None)
+        assert [c[0] for c in fake_app.instances[-1].calls] == ["interactive"]  # no device flow
+
+
 def test_login_does_not_hide_other_errors_as_a_missing_browser(fake_app):
     fake_app.interactive_error = ValueError("bad scope")
     with pytest.raises(ValueError, match="bad scope"):
@@ -274,6 +284,88 @@ def test_session_sign_in_device_code_flag_and_failure(fake_app):
     with pytest.raises(graph_auth.GraphAuthError, match="admin consent required"):
         graph_auth.sign_in_for_session({**MAILBOX, "name": "other"}, announce=lambda line: None)
     assert "other" not in graph_auth.SESSION_TOKENS
+
+
+def test_silent_token_opens_the_cache_once(fake_app, monkeypatch):
+    opened = []
+    real = graph_auth._open_cache
+
+    def counting(*args, **kwargs):
+        opened.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(graph_auth, "_open_cache", counting)
+    monkeypatch.setattr(graph_auth, "_cached_accounts", lambda cache: [{"username": "x"}])
+    fake_app.accounts = [{"username": "ahmed.assem@flairstech.com", "home_account_id": "1"}]
+    assert graph_auth.silent_token(MAILBOX, False) == SECRET
+    assert len(opened) == 1 and fake_app.instances[-1].token_cache is not None
+
+
+def test_a_status_check_does_not_create_the_tokens_folder(file_cache, monkeypatch):
+    tokens = graph_auth.cache_path(MAILBOX).parent
+    assert not tokens.exists()
+    assert graph_auth.is_signed_in(MAILBOX, False) is False
+    assert graph_auth.silent_token(MAILBOX, False) is None
+    assert graph_auth.token_store_kind(MAILBOX, False) == "encrypted"
+    assert not tokens.exists()
+    broken_store(monkeypatch)
+    assert graph_auth.is_signed_in(MAILBOX, True) is False  # a plaintext store is not created by a look either
+    assert not tokens.exists()
+
+
+def test_login_creates_the_tokens_folder(fake_app):
+    graph_auth.login(MAILBOX, False, False, announce=lambda line: None)
+    assert graph_auth.cache_path(MAILBOX).parent.is_dir()
+
+
+def test_is_signed_in_reports_a_broken_cache_instead_of_not_signed_in(monkeypatch):
+    def broken(*args, **kwargs):
+        raise graph_auth.GraphAuthError("cannot read the token cache of ahmed (OSError)")
+
+    monkeypatch.setattr(graph_auth, "_open_cache", broken)
+    with pytest.raises(graph_auth.GraphAuthError, match="cannot read the token cache"):
+        graph_auth.is_signed_in(MAILBOX, False)
+
+
+def test_status_shows_a_broken_cache_as_an_error(monkeypatch, capsys):
+    write_config([MAILBOX])
+
+    def broken(*args, **kwargs):
+        raise graph_auth.GraphAuthError("cannot read the token cache of ahmed (OSError)")
+
+    monkeypatch.setattr(graph_auth, "_open_cache", broken)
+    assert run(["status"]) == 0
+    assert capsys.readouterr().out == "ahmed: error: cannot read the token cache of ahmed (OSError)\n"
+
+
+def test_a_probe_surfaces_a_broken_cache_as_an_error_state(monkeypatch):
+    from ws.sources import graph as graph_source
+
+    def broken(*args, **kwargs):
+        raise graph_auth.GraphAuthError("cannot read the token cache of ahmed (OSError)")
+
+    monkeypatch.setattr(graph_auth, "_open_cache", broken)
+    (state,) = graph_source.probe({"settings": {}}, "c", {"mailboxes": [MAILBOX]})
+    assert state.status == "skipped" and "sign-in check failed: cannot read the token cache" in state.reason
+
+
+def test_precreate_private_file_is_owner_only(tmp_path):
+    path = tmp_path / "tokens" / "ahmed.bin"
+    graph_auth._precreate_private(path)
+    assert path.is_file() and path.read_bytes() == b""
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o600 and path.parent.stat().st_mode & 0o777 == 0o700
+    path.write_bytes(b"kept")
+    graph_auth._precreate_private(path)  # an existing cache is never truncated
+    assert path.read_bytes() == b"kept"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_a_plaintext_cache_is_owner_only_before_the_first_write(monkeypatch):
+    broken_store(monkeypatch)
+    graph_auth._open_cache(MAILBOX, True)
+    path = graph_auth.cache_path(MAILBOX)
+    assert path.stat().st_mode & 0o777 == 0o600 and path.parent.stat().st_mode & 0o777 == 0o700
 
 
 def test_settings_and_mailbox_helpers():

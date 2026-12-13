@@ -140,15 +140,15 @@ def test_chat_only_mine():
     assert mine.refs == ["PMNV-33"]
     assert mine.people == ["ahmed.assem@vigilix.com", "sara@vigilix.com"]
     item_from_dict(asdict(mine))  # a valid item (ruling R8: bare lowercase addresses)
-    assert graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000002"), chat, ME, "vigilix") is None
-    assert graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000003"), chat, ME, "vigilix") is None  # system event
-    assert graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000004"), chat, ME, "vigilix") is None  # deleted
+    assert graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000002"), chat, ME, "vigilix", "ahmed") is None
+    assert graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000003"), chat, ME, "vigilix", "ahmed") is None  # system event
+    assert graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000004"), chat, ME, "vigilix", "ahmed") is None  # deleted
 
 
-def test_chat_item_label_and_id_without_a_mailbox():
-    item = graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000001"), CHATS[1], ME, "vigilix")
+def test_chat_item_label_for_a_group_chat():
+    item = graph_chat_message_to_item(by_id(CHAT_MESSAGES, "1733670000001"), CHATS[1], ME, "vigilix", "ahmed")
     assert item.title == "Teams Release crew"  # a group chat is named by its topic
-    assert item.id == "graph:chat:1733670000001"
+    assert item.id == "graph:ahmed:chat:1733670000001"  # the id always carries the mailbox
 
 
 # --- transcript text ------------------------------------------------------------------------
@@ -662,6 +662,46 @@ def test_transcript_is_cut_unless_deep(monkeypatch, fake_graph):
     assert short.detail.endswith("…")
     full = dict(read(client_cfg(transcripts=True), deep=True))["ahmed transcripts"][0]
     assert len(full.detail) > 2000 and full.detail.endswith("word")
+
+
+def test_a_404_on_one_transcript_does_not_skip_the_rest_of_the_series(fake_graph, monkeypatch):
+    def text(self, url, params=None):
+        if "/TR-1/" in url:
+            raise GraphError("not found on Graph (HTTP 404)", 404)
+        return VTT
+
+    monkeypatch.setattr(FakeGraph, "text", text)
+    events = [graph_event_to_record(e) for e in EVENTS]
+    items = graph._transcript_items(FakeGraph("t"), events, "vigilix", "ahmed", False, PERIOD)
+    assert [i.id for i in items] == ["graph:ahmed:transcript:TR-2"]
+
+
+def test_chats_without_a_last_message_preview_are_still_read(fake_graph, monkeypatch):
+    bare = [{k: v for k, v in chat.items() if k != "lastMessagePreview"} for chat in CHATS]
+    original = FakeGraph.pages
+
+    def pages(self, url, params=None):
+        if url == "/me/chats":
+            self.calls.append((url, params))
+            return iter(bare)
+        return original(self, url, params)
+
+    monkeypatch.setattr(FakeGraph, "pages", pages)
+    items = dict(read(client_cfg(teams=True)))["ahmed teams"]
+    assert [i.id for i in items] == ["graph:ahmed:chat:1733670000001"]
+    opened = [u for u, _ in fake_graph.instances[0].calls if u.startswith("/me/chats/")]
+    assert len(opened) == 2  # with no preview a chat cannot be ruled out, so both are opened
+
+
+def test_mail_i_sent_that_a_rule_filed_in_a_custom_folder_is_sent(fake_graph):
+    from ws.mail import MailRecord
+
+    filed = MailRecord(id="m1", folder="received", subject="Status of PMNV-1",
+                       when=datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc), sender="Ahmed.Assem@Vigilix.com")
+    theirs = MailRecord(id="m2", folder="received", subject="Lunch",
+                        when=datetime(2026, 12, 8, 11, 0, tzinfo=timezone.utc), sender="sara@vigilix.com")
+    items = graph._mail_items([filed, theirs], "vigilix", "ahmed", "ahmed.assem@vigilix.com")
+    assert [(i.id, i.kind) for i in items] == [("graph:ahmed:m1", "email_sent")]
 
 
 def test_a_meeting_without_a_transcript_is_not_an_error(fake_graph, monkeypatch):

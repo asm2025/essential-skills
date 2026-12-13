@@ -23,7 +23,7 @@ The local sources run in the order `git`, `github`, `bitbucket`, `outlook-deskto
 ```
 ok git vigilix portal 12 items
 ok outlook-desktop vigilix vigilix-mail 0 items
-skipped graph flairstech flairstech-mail - not signed in; run auth.py login flairstech-mail
+skipped graph vigilix vigilix-graph - not signed in; run auth.py login vigilix-graph
 skipped github vigilix - not configured
 ```
 
@@ -57,7 +57,10 @@ Common skip reasons and the fix:
 Each mailbox reads its own store, never the profile's default store, so two accounts in one Outlook profile never mix.
 
 - A mailbox's `folders` are read. `Sent Items` and `Inbox` are the store's own folders; other entries are paths from the store root, and `Inbox/*` means every Inbox subfolder. A configured folder that does not exist skips that mailbox target with a reason.
-- Sent items count as work done.
+- Sent items count as work done. So does mail from the mailbox's own address that sits in another configured folder (a rule that files sent copies into a project folder), except a copy of a mail that also sits in Sent Items, which stays received so one mail never counts twice. Graph mailboxes follow the same rule.
+- A recipient or attendee that is a distribution list or a group with no resolvable address is left out of `people`.
+- A calendar that Outlook cannot read keeps the mailbox's mail and prints a `WARNING:` on stderr. Items Outlook fails to read (not ones that are simply not mail) are counted in a `WARNING:` line with the mailbox name.
+- Outlook stores local wall-clock times. A time in the hour repeated by a fall-back change is read as its first occurrence, and a time inside a spring-forward gap with the offset from before the change.
 - Received mail is kept as context when it is in a conversation the owner took part in. "Same conversation" is the conversation id, or the subject with reply and forward prefixes removed, which also catches a forward started as a new thread. The prefixes handled include `RE:`, `FW:`, `AW:`, `WG:`, `SV:`, `TR:`, `RV:`, `RE[2]:`, repeated `RE: RE: Fw:`, and the Arabic and Chinese forms.
 - Received mail marked high importance or flagged is kept even when the owner never replied, with the `important` or `flagged` flag.
 - Received mail counts no hours and never counts as work done. It feeds "Requests and notifications" and "Next steps".
@@ -73,17 +76,17 @@ A `graph` mailbox is read as independent targets, so a missing consent for one d
 - `<name> teams`: Teams chats (when `teams` is true).
 - `<name> transcripts`: Teams meeting transcripts (when `transcripts` is true).
 
-A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403 from Graph names the consent that is missing (`Mail.Read and Calendars.Read`, `Chat.Read`, or `OnlineMeetings.Read and OnlineMeetingTranscript.Read.All`) and points to `references/admin-consent-request.md`.
+A Teams chat with no last-message preview cannot be ruled out by date, so it is opened. A transcript that Graph no longer has (404) is skipped and the rest of its series is still read. A target the sign-in cannot serve is `skipped` with its own reason. A 401 or 403 from Graph names the consent that is missing (`Mail.Read and Calendars.Read`, `Chat.Read`, or `OnlineMeetings.Read and OnlineMeetingTranscript.Read.All`) and points to `references/admin-consent-request.md`.
 
 ### Signing in (`auth.py login <mailbox>`)
 
 - The default app is the public Microsoft Graph Command Line Tools app (`14d82eec-204b-4c2f-b7e8-296a70dab67e`). A mailbox's `client_id` replaces it for a tenant that blocks that app.
 - The sign-in opens a browser window that the owner must finish; the agent asks first and never runs it unattended. `--device-code` is used when asked for, and as the fallback when no browser can open.
-- The authority is the mailbox's own tenant, taken from its address domain (`https://login.microsoftonline.com/<domain>`), never `/common`.
+- A network failure during the browser sign-in is reported as such (the device code flow would fail too); only a missing or unusable browser falls back to the device code. The authority is the mailbox's own tenant, taken from its address domain (`https://login.microsoftonline.com/<domain>`), never `/common`.
 - Scopes: `Mail.Read` and `Calendars.Read`; `Chat.Read` when `teams` is on; `OnlineMeetings.Read` and `OnlineMeetingTranscript.Read.All` when `transcripts` is on. All are delegated and read-only.
 - Tokens go to an encrypted msal cache, `<home>/tokens/<mailbox>.bin` (DPAPI on Windows, Keychain on macOS, libsecret on Linux), one per mailbox.
 - With no OS-encrypted store and `settings.allow_plaintext_token_cache` false, no cache is kept: `auth.py login` prints a warning and its sign-in does not persist. Such a mailbox is read with `collect.py run --sign-in [MAILBOX,...]` (no value: every Graph mailbox without a token cache): the owner signs in during the run (a browser window; the device code flow on stderr when no browser opens), the token is held in memory for that run only, and the next run asks again. `config.py mailbox folders <name> --sign-in` does the same for one listing. Without `--sign-in`, the mailbox is skipped with `no token cache on this machine; collect with --sign-in, or set allow_plaintext_token_cache`. A mailbox that has a token cache is never signed in this way: use `auth.py login`. The other fix is to install a keyring (Credential Manager, Keychain, libsecret) or set `allow_plaintext_token_cache` to `true` (a plain file: on Windows it relies on the permissions of the user profile; on macOS and Linux the folder and file are owner-only).
-- `auth.py status` shows `token set` or `no token` per Bitbucket workspace and `signed in` or `not signed in` per Graph mailbox (with the `--sign-in` hint when the machine has no token cache). It reads the cache only.
+- `auth.py status` shows `token set` or `no token` per Bitbucket workspace and `signed in` or `not signed in` per Graph mailbox (with the `--sign-in` hint when the machine has no token cache). It reads the cache only, creates nothing, and shows `error: <reason>` for a token cache that cannot be read.
 
 | Error | Meaning | Fix |
 |---|---|---|

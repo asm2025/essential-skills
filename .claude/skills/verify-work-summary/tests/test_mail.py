@@ -76,6 +76,27 @@ def test_select_mail():
     }
 
 
+def test_mail_sent_by_the_owner_and_filed_by_a_rule_counts_as_sent():
+    me = "Ahmed Assem <AHMED@vigilix.com>"
+    records = [
+        rec("filed", "received", "Status of PMNV-1", 0, sender="ahmed@vigilix.com", conv="C1"),
+        rec("theirs", "received", "RE: Status of PMNV-1", 10, sender="sara@vigilix.com", conv="C1"),
+        rec("lone", "received", "Lunch", 20, sender="sara@vigilix.com"),
+    ]
+    assert select_mail(records) == []  # without the address: nothing is sent, so nothing relates
+    kept = {r.id: (r.folder, kind) for r, kind, _ in select_mail(records, own_addresses=[me])}
+    assert kept == {"filed": ("sent", "email_sent"), "theirs": ("received", "email_received")}
+
+
+def test_the_received_copy_of_a_mail_to_self_is_not_a_second_sent_mail():
+    records = [
+        rec("sent-copy", "sent", "Note to self", 0, sender="ahmed@vigilix.com"),
+        rec("inbox-copy", "received", "Note to self", 1, sender="ahmed@vigilix.com"),
+    ]
+    kept = select_mail(records, own_addresses=["ahmed@vigilix.com"])
+    assert [(r.id, kind) for r, kind, _ in kept] == [("sent-copy", "email_sent"), ("inbox-copy", "email_received")]
+
+
 def test_select_mail_is_in_time_order():
     records = [rec("late", "sent", "B", 30), rec("early", "sent", "A", 0), rec("mid", "sent", "C", 10)]
     assert [r.id for r, _, _ in select_mail(records)] == ["early", "mid", "late"]

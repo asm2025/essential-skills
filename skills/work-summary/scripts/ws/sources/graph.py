@@ -206,7 +206,7 @@ def _chat_label(chat: dict, me_id: str) -> str:
 
 
 def graph_chat_message_to_item(
-    msg: dict, chat: dict, me_id: str, client: str, mailbox: str | None = None
+    msg: dict, chat: dict, me_id: str, client: str, mailbox: str
 ) -> Item | None:
     """An item for a Teams message I sent; None for anyone else's, system events, and deleted ones.
 
@@ -229,7 +229,7 @@ def graph_chat_message_to_item(
         if address and address not in people:
             people.append(address)
     label = _chat_label(chat, me_id)
-    prefix = f"graph:{mailbox}:chat" if mailbox else "graph:chat"
+    prefix = f"graph:{mailbox}:chat"
     link = msg.get("webUrl")
     return Item(
         id=f"{prefix}:{msg['id']}",
@@ -362,10 +362,10 @@ def _read_events(client: GraphClient, start: datetime, end: datetime) -> list[Ev
     return events
 
 
-def _mail_items(records: list[MailRecord], client: str, mailbox: str) -> list[Item]:
+def _mail_items(records: list[MailRecord], client: str, mailbox: str, address: str = "") -> list[Item]:
     return [
         mail_to_item(rec, kind, flags, client, mailbox, BACKEND, id_prefix=BACKEND)
-        for rec, kind, flags in select_mail(records)
+        for rec, kind, flags in select_mail(records, [address] if address else [])
     ]
 
 
@@ -451,7 +451,12 @@ def _transcript_items(
                     continue
                 if transcript["id"] in seen:
                     continue
-                vtt = client.text(f"{base}/{transcript['id']}/content", {"$format": "text/vtt"})
+                try:
+                    vtt = client.text(f"{base}/{transcript['id']}/content", {"$format": "text/vtt"})
+                except GraphError as exc:
+                    if exc.status == 404:
+                        continue  # this transcript is gone; the series' others are still read
+                    raise
                 seen.add(transcript["id"])
                 text, _ = vtt_to_text(vtt)
                 if not text:
@@ -536,7 +541,7 @@ class _Mailbox:
             for folder_id, kind in folders:
                 for record in _read_mail(graph, folder_id, kind, self.period):
                     records.setdefault(record.id, record)
-            items = _mail_items(list(records.values()), self.client_name, name)
+            items = _mail_items(list(records.values()), self.client_name, name, mailbox.get("address", ""))
             if mailbox.get("calendar", True):
                 events = self.events()
                 items += _meeting_items(events, self.client_name, name, False)

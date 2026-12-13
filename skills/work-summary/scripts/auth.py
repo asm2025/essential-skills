@@ -133,12 +133,16 @@ def cmd_status() -> int:
         print(f"{workspace}: {'token set' if has else 'no token'}")
     plaintext = graph_auth.plaintext_allowed(cfg)
     for mailbox in graph_auth.graph_mailboxes(cfg):
-        if graph_auth.is_signed_in(mailbox, plaintext):
-            print(f"{mailbox['name']}: signed in")
-        elif graph_auth.token_store_kind(mailbox, plaintext) == "none":
-            print(f"{mailbox['name']}: not signed in ({graph_auth.NO_CACHE_HELP})")
-        else:
-            print(f"{mailbox['name']}: not signed in")
+        name = mailbox["name"]
+        try:
+            if graph_auth.is_signed_in(mailbox, plaintext):
+                print(f"{name}: signed in")
+            elif graph_auth.token_store_kind(mailbox, plaintext) == "none":
+                print(f"{name}: not signed in ({graph_auth.NO_CACHE_HELP})")
+            else:
+                print(f"{name}: not signed in")
+        except graph_auth.GraphAuthError as exc:
+            print(f"{name}: error: {exc}")
     return 0
 
 

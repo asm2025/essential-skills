@@ -217,6 +217,10 @@ python <skill-dir>/scripts/config.py check
         "name": "vigilix-mail", "address": "ahmed.assem@vigilix.com", "backend": "outlook-desktop",
         "folders": ["Sent Items", "Inbox", "Inbox/*"], "client_id": null,
         "teams": true, "transcripts": false, "calendar": true
+      }, {
+        "name": "vigilix-graph", "address": "ahmed.assem@vigilix.com", "backend": "graph",
+        "folders": ["Sent Items", "Inbox"], "client_id": null,
+        "teams": true, "transcripts": true, "calendar": true
       }],
       "jira": [{ "site": "vigilix.atlassian.net", "projects": ["VGX", "PMNV"] }],
       "bitbucket": [{ "workspace": "vigilix", "email": "ahmed.assem@vigilix.com" }],

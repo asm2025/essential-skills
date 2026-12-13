@@ -8,8 +8,8 @@ This module must not import `ws.sources`: the readers there import it.
 """
 
 import re
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from typing import Iterable, Literal
 
 from ws.items import Item, bare_address, extract_refs
@@ -67,16 +67,45 @@ def normalize_subject(s: str | None) -> str:
     return " ".join(text.split()).casefold()
 
 
+_SELF_COPY_WINDOW = timedelta(minutes=5)
+
+
+def _own_mail_as_sent(records: list[MailRecord], own_addresses: Iterable[str]) -> list[MailRecord]:
+    """Mail the owner sent, filed by a rule into a folder the reader treats as received, as `sent`.
+
+    A received copy of a mail that also sits in a sent folder (same subject, within minutes: a mail
+    to oneself) stays received, so one mail never counts as two sent mails.
+    """
+    own = {a for a in (bare_address(x) for x in own_addresses) if a}
+    if not own:
+        return records
+    sent = [(normalize_subject(r.subject), r.when) for r in records if r.folder == "sent"]
+    out = []
+    for rec in records:
+        if rec.folder == "received" and bare_address(rec.sender) in own:
+            subject = normalize_subject(rec.subject)
+            twin = any(s == subject and abs(w - rec.when) <= _SELF_COPY_WINDOW for s, w in sent)
+            if not twin:
+                rec = replace(rec, folder="sent")
+        out.append(rec)
+    return out
+
+
 def select_mail(
     records: list[MailRecord],
+    own_addresses: Iterable[str] = (),
 ) -> list[tuple[MailRecord, str, list[str]]]:
     """The mail to keep, as `(record, kind, flags)` in time order.
+
+    `own_addresses` are the mailbox's own addresses: received-folder mail from one of them is mail
+    the owner sent (a rule filed it into a custom folder), so it counts as sent.
 
     Sent mail is kept. Received mail is kept when it is in a conversation the owner wrote in (the
     same conversation id, or the same normalized subject, which also catches a forward started as
     a new thread), or when it is high importance or flagged. `important` and `flagged` are set on
     any kept received mail that has them.
     """
+    records = _own_mail_as_sent(records, own_addresses)
     sent = [r for r in records if r.folder == "sent"]
     sent_conversations = {r.conversation_id for r in sent if r.conversation_id}
     sent_subjects = {s for s in (normalize_subject(r.subject) for r in sent) if s}

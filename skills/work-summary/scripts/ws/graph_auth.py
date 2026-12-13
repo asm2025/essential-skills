@@ -86,11 +86,43 @@ def _import_msal():
     return msal, msal_extensions
 
 
-def _open_cache(mailbox: dict, allow_plaintext: bool) -> tuple[Any, str]:
-    """`(token cache or None, kind)`; kind is `encrypted`, `plaintext`, or `none`."""
+def _precreate_private(path: Path) -> None:
+    """Make the tokens folder owner-only and an empty cache file owner-only before anything is written.
+
+    A plaintext cache must never exist, even for an instant, with the default permissions. On
+    Windows the folder and file take the user profile's own permissions, so nothing is changed.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if os.name != "nt":
+            path.parent.chmod(0o700)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)  # an existing file is left as it is
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def _open_cache(mailbox: dict, allow_plaintext: bool, create: bool = True) -> tuple[Any, str]:
+    """`(token cache or None, kind)`; kind is `encrypted`, `plaintext`, or `none`.
+
+    With `create` false (a look, not a sign-in) a tokens folder that did not exist is not left behind.
+    """
     _, msal_extensions = _import_msal()
     path = cache_path(mailbox)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    folder_existed = path.parent.exists()
+    try:
+        return _open_cache_at(mailbox, allow_plaintext, path, msal_extensions, create)
+    finally:
+        if not create and not folder_existed and not path.exists():
+            try:
+                path.parent.rmdir()  # msal-extensions makes the folder while it builds the store
+            except OSError:
+                pass
+
+
+def _open_cache_at(mailbox: dict, allow_plaintext: bool, path: Path, msal_extensions: Any, create: bool):
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
     persistence, kind = None, "none"
     try:
         persistence = msal_extensions.build_encrypted_persistence(str(path))
@@ -102,6 +134,8 @@ def _open_cache(mailbox: dict, allow_plaintext: bool) -> tuple[Any, str]:
     except Exception:  # noqa: BLE001 - no libsecret, no keychain, an unsupported platform
         persistence = None
     if persistence is None and allow_plaintext:
+        if create:
+            _precreate_private(path)
         persistence, kind = msal_extensions.FilePersistence(str(path)), "plaintext"
     if persistence is None:
         return None, "none"
@@ -111,13 +145,16 @@ def _open_cache(mailbox: dict, allow_plaintext: bool) -> tuple[Any, str]:
         raise GraphAuthError(f"cannot read the token cache of {mailbox['name']} ({type(exc).__name__})") from None
 
 
-def build_app(mailbox: dict, allow_plaintext: bool) -> tuple[Any, str]:
+def build_app(
+    mailbox: dict, allow_plaintext: bool, opened: tuple[Any, str] | None = None
+) -> tuple[Any, str]:
     """`(msal.PublicClientApplication, cache kind)` for the mailbox.
 
     Creating the application contacts the tenant's metadata endpoint, so this needs the network.
+    `opened` is a cache already opened by the caller, so the store is opened once.
     """
     msal, _ = _import_msal()
-    cache, kind = _open_cache(mailbox, allow_plaintext)
+    cache, kind = opened if opened is not None else _open_cache(mailbox, allow_plaintext)
     app = msal.PublicClientApplication(
         mailbox.get("client_id") or DEFAULT_CLIENT_ID,
         authority=authority_for(mailbox["address"]),
@@ -131,17 +168,18 @@ def _cached_accounts(cache: Any) -> list[dict]:
 
 
 def is_signed_in(mailbox: dict, allow_plaintext: bool) -> bool:
-    """True when the mailbox's token cache holds an account. Reads the cache only: no network."""
-    try:
-        cache, _ = _open_cache(mailbox, allow_plaintext)
-    except GraphAuthError:
-        return False
+    """True when the mailbox's token cache holds an account. Reads the cache only: no network.
+
+    A cache that cannot be read raises GraphAuthError, so a broken store is not reported as "not
+    signed in". Looking never creates the tokens folder.
+    """
+    cache, _ = _open_cache(mailbox, allow_plaintext, create=False)
     return bool(_cached_accounts(cache))
 
 
 def token_store_kind(mailbox: dict, allow_plaintext: bool) -> str:
     """`encrypted`, `plaintext`, or `none`: what holds the mailbox's tokens on this machine."""
-    return _open_cache(mailbox, allow_plaintext)[1]
+    return _open_cache(mailbox, allow_plaintext, create=False)[1]
 
 
 def _pick_account(app: Any, address: str) -> dict | None:
@@ -156,10 +194,10 @@ def _pick_account(app: Any, address: str) -> dict | None:
 
 def silent_token(mailbox: dict, allow_plaintext: bool) -> str | None:
     """An access token from the cache (refreshed when needed), or None when not signed in."""
-    cache, _ = _open_cache(mailbox, allow_plaintext)
-    if not _cached_accounts(cache):
+    opened = _open_cache(mailbox, allow_plaintext, create=False)
+    if not _cached_accounts(opened[0]):
         return None  # nothing to refresh: skip the network
-    app, _ = build_app(mailbox, allow_plaintext)
+    app, _ = build_app(mailbox, allow_plaintext, opened)
     account = _pick_account(app, mailbox["address"])
     if account is None:
         return None
@@ -188,16 +226,30 @@ def classify_auth_error(result: dict, tenant: str | None = None) -> str:
     return first or str(result.get("error") or "sign-in failed")
 
 
-def _no_browser_errors() -> tuple[type[BaseException], ...]:
-    """The errors that mean no browser can be used: it cannot be started, or the owner never came."""
-    errors: list[type[BaseException]] = [ImportError, webbrowser.Error, OSError]
+def _no_browser(exc: BaseException) -> bool:
+    """True when the error means no browser can be used: it cannot be started, or the owner never came.
+
+    A network failure is not that (the device code flow would fail the same way), so it is raised.
+    """
+    if isinstance(exc, (ImportError, webbrowser.Error)):
+        return True
     try:
         from msal.oauth2cli.oauth2 import BrowserInteractionTimeoutError
 
-        errors.append(BrowserInteractionTimeoutError)
+        if isinstance(exc, BrowserInteractionTimeoutError):
+            return True
     except ImportError:
         pass
-    return tuple(errors)
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return False
+    try:
+        import requests
+
+        if isinstance(exc, requests.RequestException):
+            return False
+    except ImportError:
+        pass
+    return isinstance(exc, OSError)  # a missing browser program, no display
 
 
 def _tenant(mailbox: dict) -> str:
@@ -229,7 +281,10 @@ def _acquire(app: Any, mailbox: dict, device_code: bool, announce: Callable[[str
         announce(f"Finish the sign-in for {mailbox['address']} in the browser window that opens.")
         try:
             result = app.acquire_token_interactive(scopes, login_hint=mailbox["address"])
-        except _no_browser_errors() as exc:  # a server, a container, ssh: no browser to open
+        except Exception as exc:  # noqa: BLE001 - narrowed just below
+            if not _no_browser(exc):
+                raise
+            # a server, a container, ssh: no browser to open
             announce(f"No browser could be used ({type(exc).__name__}); falling back to the device code flow.")
             result = _device_flow(app, mailbox, announce)
     if not isinstance(result, dict) or "access_token" not in result:

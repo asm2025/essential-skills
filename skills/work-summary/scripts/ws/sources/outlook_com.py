@@ -101,6 +101,10 @@ def _to_aware(value: Any, local_tz: tzinfo) -> datetime:
     Outlook stores local wall-clock times. pywin32 hands them back naive, or labeled with a zone
     that is not reliably the machine's, so the wall-clock fields are kept and the machine's real
     IANA zone is attached.
+
+    A wall-clock time is ambiguous or missing twice a year, and `fold` (left at 0) settles it: in the
+    repeated hour of a fall-back change the first occurrence is taken, and a time inside a
+    spring-forward gap (which never existed) is read with the offset from before the change.
     """
     if not isinstance(value, datetime):
         raise TypeError(f"not a time: {value!r}")
@@ -356,8 +360,20 @@ def _dasl_between(low_prop: str, high_prop: str, start: datetime, end: datetime)
     )
 
 
+class _Unreadable:
+    """How many items a read left out because Outlook failed on them (not because they were not mail)."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def add(self, exc: BaseException) -> None:
+        if not isinstance(exc, AttributeError):  # no such field: the item is not mail or not an appointment
+            self.count += 1
+
+
 def _read_mail(
-    folder: Any, kind: str, period: Period, local_tz: tzinfo, skip: tuple[type[BaseException], ...]
+    folder: Any, kind: str, period: Period, local_tz: tzinfo, skip: tuple[type[BaseException], ...],
+    unreadable: _Unreadable | None = None,
 ) -> list[MailRecord]:
     column = "urn:schemas:httpmail:date" if kind == "sent" else "urn:schemas:httpmail:datereceived"
     query = _dasl_between(column, column, period.start, period.end)
@@ -365,7 +381,9 @@ def _read_mail(
     for obj in _each(folder.Items.Restrict(query)):
         try:
             record = com_mail_to_record(obj, kind, local_tz)
-        except skip:
+        except skip as exc:
+            if unreadable is not None:
+                unreadable.add(exc)
             continue  # an item that is not mail (a report, a meeting response) has no such fields
         if period.start <= record.when < period.end:
             records.append(record)
@@ -373,7 +391,8 @@ def _read_mail(
 
 
 def _read_events(
-    folder: Any, start: datetime, end: datetime, local_tz: tzinfo, skip: tuple[type[BaseException], ...]
+    folder: Any, start: datetime, end: datetime, local_tz: tzinfo, skip: tuple[type[BaseException], ...],
+    unreadable: _Unreadable | None = None,
 ) -> list[EventRecord]:
     items = folder.Items
     items.IncludeRecurrences = True
@@ -383,7 +402,9 @@ def _read_events(
     for obj in _each(items.Restrict(query)):
         try:
             event = com_event_to_record(obj, local_tz)
-        except skip:
+        except skip as exc:
+            if unreadable is not None:
+                unreadable.add(exc)
             continue
         if start <= event.start < end:
             events.append(event)
@@ -405,32 +426,46 @@ def read_mailbox(
         raise TargetUnavailable(name, f"account {address} not in Outlook")
     com_errors = _com_errors()
     skip = (AttributeError, TypeError, ValueError, *com_errors)
+    unreadable = _Unreadable()
     try:
         store = account.DeliveryStore
         folders = _resolve_folders(store, list(mailbox.get("folders") or []), name)
         records: dict[str, MailRecord] = {}
         for folder, kind in folders:
-            for record in _read_mail(folder, kind, period, local_tz, skip):
+            for record in _read_mail(folder, kind, period, local_tz, skip, unreadable):
                 records.setdefault(record.id, record)
         items = [
             mail_to_item(rec, kind, flags, client, name, BACKEND)
-            for rec, kind, flags in select_mail(list(records.values()))
+            for rec, kind, flags in select_mail(list(records.values()), [address])
         ]
         if mailbox.get("calendar", True):
-            calendar = store.GetDefaultFolder(OL_FOLDER_CALENDAR)
-            events = _read_events(calendar, period.start, period.end, local_tz, skip)
-            items += events_to_items(events, client, name, False, BACKEND)
-            upcoming_end = (ctx.upcoming_end or {}).get(client)
-            if upcoming_end is not None and ctx.now < upcoming_end:
-                known = {e.id for e in events}
-                ahead = [
-                    e
-                    for e in _read_events(calendar, ctx.now, upcoming_end, local_tz, skip)
-                    if e.id not in known
-                ]
-                items += events_to_items(ahead, client, name, True, BACKEND)
+            # A calendar failure must not throw away the mail already read: warn and go on.
+            try:
+                calendar = store.GetDefaultFolder(OL_FOLDER_CALENDAR)
+                events = _read_events(calendar, period.start, period.end, local_tz, skip, unreadable)
+                calendar_items = events_to_items(events, client, name, False, BACKEND)
+                upcoming_end = (ctx.upcoming_end or {}).get(client)
+                if upcoming_end is not None and ctx.now < upcoming_end:
+                    known = {e.id for e in events}
+                    ahead = [
+                        e
+                        for e in _read_events(calendar, ctx.now, upcoming_end, local_tz, skip, unreadable)
+                        if e.id not in known
+                    ]
+                    calendar_items += events_to_items(ahead, client, name, True, BACKEND)
+                items += calendar_items
+            except com_errors as exc:
+                print(
+                    f"WARNING: the calendar of {name} could not be read ({exc}); its mail was read",
+                    file=sys.stderr,
+                )
     except com_errors as exc:
         raise TargetUnavailable(name, f"Outlook error: {exc}") from exc
+    if unreadable.count:
+        print(
+            f"WARNING: {unreadable.count} items of {name} could not be read by Outlook and were left out",
+            file=sys.stderr,
+        )
     return items
 
 

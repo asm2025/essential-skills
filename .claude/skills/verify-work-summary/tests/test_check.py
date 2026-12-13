@@ -166,7 +166,7 @@ def test_github_probe_runs_auth_status_only(tmp_path, monkeypatch):
     monkeypatch.setattr(github.shutil, "which", lambda name: "gh")
     monkeypatch.setattr(github, "run_gh", lambda args: calls.append(args) or "")
     states = PROBES["github"]({}, "vigilix", github_client(tmp_path))
-    assert calls == [["auth", "status"]]
+    assert calls == [["auth", "status", "--hostname", "github.com"]]
     assert states == [SourceState("github", "vigilix", "portal", "ok", 0, None)]
 
 

@@ -456,6 +456,53 @@ def test_items_that_are_not_mail_are_skipped(monkeypatch):
     assert [i.id for i in items] == ["outlook:m:ok"]
 
 
+class FakeComError(Exception):
+    """Stands in for pywintypes.com_error, which exists only where pywin32 is installed."""
+
+
+class BrokenItems(Items):
+    def Restrict(self, query):
+        raise FakeComError("calendar store offline")
+
+
+def test_a_calendar_error_keeps_the_mail_already_read(monkeypatch, capsys):
+    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    calendar = Folder("Calendar")
+    calendar.Items = BrokenItems([])
+    store = Store(Folder("Sent Items", [sent_mail("s1", "Build", 10, "C1")]), Folder("Inbox"), calendar)
+    states, items = run(monkeypatch, Namespace([account("a@x.com", store)]), [mailbox("m", "a@x.com")])
+    assert [(s.status, s.count) for s in states] == [("ok", 1)]
+    assert [i.id for i in items] == ["outlook:m:s1"]
+    err = capsys.readouterr().err
+    assert err.startswith("WARNING:") and "calendar" in err and "m" in err and "calendar store offline" in err
+
+
+def test_a_mail_error_still_skips_the_mailbox(monkeypatch):
+    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    inbox = Folder("Inbox")
+    inbox.Items = BrokenItems([])
+    store = Store(Folder("Sent Items"), inbox, Folder("Calendar"))
+    states, items = run(monkeypatch, Namespace([account("a@x.com", store)]), [mailbox("m", "a@x.com")])
+    assert items == [] and states[0].status == "skipped" and "Outlook error" in states[0].reason
+
+
+def test_items_that_cannot_be_read_are_counted_in_a_warning(monkeypatch, capsys):
+    monkeypatch.setattr(outlook_com, "_com_errors", lambda: (FakeComError,))
+    broken = Fake(EntryID="bad")
+
+    class Raises:
+        def __getattr__(self, name):
+            raise FakeComError("item moved")
+
+    inbox = Folder("Inbox", [Raises(), Fake(EntryID="report"), inbox_mail("ok", "Urgent", 10, importance=2)])
+    store = Store(Folder("Sent Items"), inbox, Folder("Calendar", [Raises()]))
+    states, items = run(monkeypatch, Namespace([account("a@x.com", store)]), [mailbox("m", "a@x.com")])
+    assert [i.id for i in items] == ["outlook:m:ok"]
+    err = capsys.readouterr().err
+    assert "WARNING:" in err and "2 items" in err and "could not be read" in err  # one mail, one appointment
+    assert "report" not in err  # an item that is simply not mail is expected, and silent
+
+
 def test_teams_is_not_read_and_leaves_no_state(monkeypatch):
     store = Store(Folder("Sent Items"), Folder("Inbox"), Folder("Calendar"))
     states, items = run(
@@ -539,11 +586,23 @@ def test_dispatch_success_reads_through_the_namespace(monkeypatch):
 
 
 def test_module_imports_without_win32com():
-    assert not any(
-        line.lstrip().startswith(("import win32", "from win32"))
-        for line in Path(outlook_com.__file__).read_text(encoding="utf-8").splitlines()
-        if not line.startswith(" ")
+    """Import the module in a fresh interpreter where win32com and pywintypes cannot be imported."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "for name in ('win32com', 'win32com.client', 'pywintypes', 'pythoncom'):\n"
+        "    sys.modules[name] = None\n"  # None makes `import name` raise ImportError
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from ws.sources import outlook_com\n"
+        "assert outlook_com._com_errors() == ()\n"
+        "print('imported')\n"
     )
+    scripts = str(Path(outlook_com.__file__).resolve().parents[2])
+    result = subprocess.run([sys.executable, "-c", code, scripts], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "imported"
 
 
 def test_registered_in_the_order():
