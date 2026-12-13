@@ -92,9 +92,10 @@ Hours come from `timesheet.py estimate`, which reads `<run>/hours-items.jsonl` a
 
 - **Jira worklogs** replace the estimate for their task that day. The basis says "Jira worklog".
 - **Meetings:** the calendar event's start and end (accepted or organized, busy, timed, not canceled). A notetaker or transcript meeting with no calendar event uses the recording's length when it has an `end`. A meeting still in progress when the run was created counts only up to that moment.
-- **Commits:** one work session while consecutive commits are less than `session_gap_minutes` apart, plus `session_lead_in_minutes` before the session's first commit.
+- **Commits:** one work session while consecutive commits are less than `session_gap_minutes` apart, plus `session_lead_in_minutes` before the session's first commit. The lead-in stops at the local midnight of the first commit's day, so it never reaches back into the day before.
 - **Sent emails:** `email_minutes` each, absorbed when they fall inside other work.
 - Counted once: where intervals overlap, the minutes go to one task by priority: Jira worklog, then meeting, then commit session, then email. A meeting during a coding session keeps its full length and the session loses those minutes.
+- A row is never dated outside the client's period (`clients.<name>.start` and `.end` in `run.json`). Every interval is clipped to the period first, so a meeting that crosses the period's edge counts only its part inside. A client with items in `hours-items.jsonl` must have a valid period in `run.json`, or `estimate` exits 1.
 - The day's total is rounded to `round_to_hours`, each row too, and the rounding difference goes to the largest row so the rows add up to the day. Rows that round to 0 are dropped. A day over `long_day_hours` is flagged `long day`.
 - Workdays with no activity get no row: such a day is leave, or work continued from the day before.
 - Never counted: received mail, Teams chats, Jira issues, pull requests, reviews, events ahead of now (`upcoming`), items that start after the run was created, and items with no client.

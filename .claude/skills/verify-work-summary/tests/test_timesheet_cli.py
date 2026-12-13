@@ -68,6 +68,31 @@ def test_estimate_prints_numbered_rows(tmp_path, run_script):
     assert all(x["final_hours"] is None for x in rows)
 
 
+def test_estimate_uses_the_run_period(tmp_path, run_script):
+    run = build_run(tmp_path, [item("c1", "commit", "2026-12-07T00:10:00+00:00", project="portal")])
+    r = run_script("timesheet.py", "estimate", "--run", run)
+    assert r.returncode == 0, r.stderr
+    rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
+    assert [x["date"] for x in rows] == ["2026-12-07"]
+
+
+def test_estimate_without_a_client_period_exits_1(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items())
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    del meta["clients"]["acme"]["start"]
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    r = run_script("timesheet.py", "estimate", "--run", run)
+    assert r.returncode == 1 and "no valid period for client 'acme'" in r.stderr
+
+
+def test_a_client_without_items_needs_no_period(tmp_path, run_script):
+    run = build_run(tmp_path, acme_items(), clients=("acme", "globex"))
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    del meta["clients"]["globex"]["start"]
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert run_script("timesheet.py", "estimate", "--run", run).returncode == 0
+
+
 def test_estimate_ignores_items_after_run_creation(tmp_path, run_script):
     items = acme_items() + [
         item("m9", "meeting", "2026-12-20T10:00:00+00:00", "2026-12-20T11:00:00+00:00", title="Later", source="graph")

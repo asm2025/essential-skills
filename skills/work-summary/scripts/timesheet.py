@@ -183,6 +183,18 @@ def zones(cfg: dict, run_meta: dict) -> dict:
     return result
 
 
+def client_period(run_meta: dict, name: str) -> tuple[datetime, datetime]:
+    """The client's (start, end) from run.json, as aware datetimes."""
+    clients = run_meta.get("clients") if isinstance(run_meta, dict) else None
+    entry = clients.get(name) if isinstance(clients, dict) else None
+    entry = entry if isinstance(entry, dict) else {}
+    start = parse_source_time(entry.get("start"))
+    end = parse_source_time(entry.get("end"))
+    if start is None or end is None or end <= start:
+        raise RuntimeFailure(f"{RUN_FILE} has no valid period for client '{name}'")
+    return start, end
+
+
 def cmd_estimate(a) -> int:
     run_dir = run_folder(a.run)
     items_path = run_dir / ITEMS_FILE
@@ -194,7 +206,9 @@ def cmd_estimate(a) -> int:
     now = parse_source_time(created)
     if now is None:
         raise RuntimeFailure(f"{run_dir / RUN_FILE} has no valid 'created' time (got {created!r})")
-    rows = estimate(read_items(items_path), cfg["settings"]["hours"], zones(cfg, run_meta), now=now)
+    items = read_items(items_path)
+    periods = {name: client_period(run_meta, name) for name in sorted({i.client for i in items if i.client})}
+    rows = estimate(items, cfg["settings"]["hours"], zones(cfg, run_meta), now=now, period_by_client=periods)
     rows = ledger.reuse(rows)
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     if rows:

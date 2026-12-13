@@ -107,8 +107,11 @@ def _split_at_midnight(interval: _Interval, tz: ZoneInfo) -> list[tuple[date, _I
     return parts
 
 
-def _sessions(commits: list, gap: timedelta, lead_in: timedelta, key: str) -> list[_Interval]:
-    """Commit sessions of one task: consecutive commits closer than gap, plus the lead-in."""
+def _sessions(commits: list, gap: timedelta, lead_in: timedelta, key: str, tz: ZoneInfo) -> list[_Interval]:
+    """Commit sessions of one task: consecutive commits closer than gap, plus the lead-in.
+
+    The lead-in never crosses into the day before the first commit (the client's local midnight).
+    """
     result = []
     current: list = []
     for item, moment in sorted(commits, key=lambda pair: pair[1]):
@@ -122,7 +125,7 @@ def _sessions(commits: list, gap: timedelta, lead_in: timedelta, key: str) -> li
     for session in result:
         first, last = session[0][1], session[-1][1]
         intervals.append(_Interval(
-            start=first - lead_in, end=last, priority=COMMITS, key=key,
+            start=max(first - lead_in, _local_midnight(_local_date(first, tz), tz)), end=last, priority=COMMITS, key=key,
             item_ids=[item.id for item, _ in session], first_commit=first, last_commit=last,
         ))
     return intervals
@@ -135,7 +138,7 @@ def _settings(hours: dict) -> dict:
     return merged
 
 
-def _build_intervals(items: list, cfg: dict) -> list[_Interval]:
+def _build_intervals(items: list, cfg: dict, tz: ZoneInfo) -> list[_Interval]:
     """Intervals for one client's items, before the split at midnight."""
     gap = timedelta(minutes=cfg["session_gap_minutes"])
     lead_in = timedelta(minutes=cfg["session_lead_in_minutes"])
@@ -159,7 +162,7 @@ def _build_intervals(items: list, cfg: dict) -> list[_Interval]:
         elif item.kind == "email_sent":
             out.append(_Interval(start, start + email_len, EMAIL, key, [item.id]))
     for key, group in commits.items():
-        out.extend(_sessions(group, gap, lead_in, key))
+        out.extend(_sessions(group, gap, lead_in, key, tz))
     return out
 
 
@@ -270,6 +273,7 @@ def estimate(
     settings: dict,  # the settings.hours object of the config
     tz_by_client: dict,
     now: datetime | None = None,
+    period_by_client: dict | None = None,
 ) -> list[Row]:
     cfg = _settings(settings)
     step = Fraction(str(cfg["round_to_hours"]))
@@ -295,12 +299,13 @@ def estimate(
         tz = tz_by_client.get(client)
         if tz is None:
             raise RuntimeFailure(f"no time zone known for client {client!r}")
-        rows.extend(_client_rows(client, client_items, cfg, tz, step_us, step, long_day))
+        period = (period_by_client or {}).get(client)
+        rows.extend(_client_rows(client, client_items, cfg, tz, step_us, step, long_day, period))
     rows.sort(key=sort_key)
     return rows
 
 
-def _client_rows(client, items, cfg, tz, step_us, step, long_day) -> list[Row]:
+def _client_rows(client, items, cfg, tz, step_us, step, long_day, period=None) -> list[Row]:
     # Items per (local date, task key), for the item ids and the task text.
     groups: dict = {}
     for item in sorted(items, key=lambda i: _utc(i.start)):
@@ -311,8 +316,13 @@ def _client_rows(client, items, cfg, tz, step_us, step, long_day) -> list[Row]:
 
     # Intervals, split at local midnights, per day.
     days: dict = {}
-    for interval in _build_intervals(items, cfg):
+    bounds = tuple(moment.astimezone(timezone.utc) for moment in period) if period else None
+    for interval in _build_intervals(items, cfg, tz):
         for day, piece in _split_at_midnight(interval, tz):
+            if bounds is not None:  # only the part inside the client's period counts
+                piece = replace(piece, start=max(piece.start, bounds[0]), end=min(piece.end, bounds[1]))
+                if piece.start >= piece.end:
+                    continue
             days.setdefault(day, []).append(piece)
 
     rows = []
