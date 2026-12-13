@@ -124,12 +124,13 @@ def test_dst_spring_forward_day():
 
 
 def test_midnight_gap_zone():
-    # Havana springs forward at 00:00 -> 01:00; midnight does not exist on that date.
+    # Havana springs forward at 00:00 -> 01:00, so midnight does not exist on 2026-03-08: the day
+    # starts at the first instant that does, 01:00 (UTC-4), and lasts 23 hours.
     havana = ZoneInfo("America/Havana")
     p = resolve(start=date(2026, 3, 8), end=date(2026, 3, 8), tz=havana)
-    assert p.start.astimezone(timezone.utc).astimezone(havana) == p.start
-    assert p.start.hour in (0, 1)
-    assert p.start.date() == date(2026, 3, 8)
+    assert p.start.isoformat() == "2026-03-08T01:00:00-04:00"
+    assert p.end.isoformat() == "2026-03-09T00:00:00-04:00"
+    assert utc_span(p) == timedelta(hours=23)
 
 
 def test_null_zone_is_iana():

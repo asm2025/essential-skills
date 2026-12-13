@@ -5,12 +5,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from gitrepo import ME, commit, git, init
 from ws.items import Item
 from ws.period import resolve_period
 from ws.sources.base import RunContext, SourceUnavailable, TargetUnavailable
 from ws.sources.git import collect_git, configured, parse_git_log, read_repo
 
-ME = "ahmed.assem@vigilix.com"
 OTHER = "someone.else@example.com"
 TORONTO = ZoneInfo("America/Toronto")
 MON_FRI = ["mon", "tue", "wed", "thu", "fri"]
@@ -18,39 +18,6 @@ NOW = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
 PERIOD = resolve_period(
     None, start=date(2026, 12, 7), end=date(2026, 12, 11), tz=TORONTO, work_week=MON_FRI, now=NOW
 )
-
-
-def git(repo, *args, env=None):
-    base = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    base.update(env or {})
-    result = subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", "-C", str(repo), *args],
-        capture_output=True, text=True, encoding="utf-8", env=base,
-    )
-    assert result.returncode == 0, result.stderr
-    return result.stdout.strip()
-
-
-def init(path):
-    path.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
-    return path
-
-
-_counter = [0]
-
-
-def commit(repo, subject, when="2026-12-08T10:00:00+00:00", email=ME, committed=None, lines=1):
-    _counter[0] += 1
-    (repo / f"file{_counter[0]}.txt").write_text("x\n" * lines, encoding="utf-8")
-    git(repo, "add", "-A")
-    env = {
-        "GIT_AUTHOR_NAME": "Test Author", "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": when,
-        "GIT_COMMITTER_NAME": "Test Committer", "GIT_COMMITTER_EMAIL": "committer@example.com",
-        "GIT_COMMITTER_DATE": committed or when,
-    }
-    git(repo, "commit", "-q", "-m", subject, env=env)
-    return git(repo, "rev-parse", "HEAD")
 
 
 def read(repo, authors=(ME,), name="portal", period=PERIOD):

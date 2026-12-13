@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 import config as config_script
-from test_git import ME, git, init
+from gitrepo import ME, git, init
 from ws import graph_auth, keychain
 from ws.cli import RuntimeFailure, UsageError
 from ws.graph_client import GraphClient

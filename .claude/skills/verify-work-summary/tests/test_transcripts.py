@@ -338,6 +338,24 @@ def test_utf16_bom_is_decoded(tmp_path, encoding):
     assert record.speakers == ["Ann"] and record.text == "Ann: Hi"
 
 
+def test_utf32_bom_is_decoded_not_mistaken_for_utf16(tmp_path):
+    import codecs
+
+    for bom, encoding in ((codecs.BOM_UTF32_LE, "utf-32-le"), (codecs.BOM_UTF32_BE, "utf-32-be")):
+        path = tmp_path / f"2026-12-08 1000 Wide {encoding}.txt"
+        path.write_bytes(bom + "meeting notes".encode(encoding))
+        assert parse_transcript_file(path, TORONTO).text == "meeting notes"
+
+
+def test_a_file_name_time_in_a_spring_forward_gap_keeps_the_offset_before_the_change(tmp_path):
+    # 2026-03-08 02:30 does not exist in Toronto (clocks go 02:00 -> 03:00).
+    path = tmp_path / "2026-03-08 0230 Gap.txt"
+    path.write_text("x", encoding="utf-8")
+    record = parse_transcript_file(path, TORONTO)
+    assert record.start.isoformat() == "2026-03-08T02:30:00-05:00"
+    assert record.start.astimezone(timezone.utc) == datetime(2026, 3, 8, 7, 30, tzinfo=timezone.utc)  # 03:30 EDT
+
+
 def test_invalid_utf8_is_replaced(tmp_path):
     path = tmp_path / "2026-12-08 1000 Odd.txt"
     path.write_bytes(b"caf\xe9 meeting")

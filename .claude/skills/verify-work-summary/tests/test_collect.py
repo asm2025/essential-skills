@@ -1,15 +1,16 @@
 import itertools
 import json
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 
-from test_git import ME, commit, init
+from gitrepo import ME, commit, init
 
 
 def write_config(clients):
-    home = Path(__import__("os").environ["WORK_SUMMARY_HOME"])
+    home = Path(os.environ["WORK_SUMMARY_HOME"])
     home.mkdir(parents=True, exist_ok=True)
     cfg = {
         "version": 1, "me": {"name": "Ahmed"}, "settings": {}, "audiences": {}, "targets": {},

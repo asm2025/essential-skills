@@ -34,7 +34,7 @@ Run only the test files for the area you changed, plus the files of code that co
 "$PY" -m pytest .claude/skills/verify-work-summary/tests/test_assign.py -q
 ```
 
-Check that the output lists only the files you meant. Do not run the whole suite after every change. Run it once when finishing a branch, if the change touched many areas:
+The tests build real git repositories through `tests/gitrepo.py`, and `conftest.py` points git at an empty global config so the machine's own git settings never reach a test. Check that the output lists only the files you meant. Do not run the whole suite after every change. Run it once when finishing a branch, if the change touched many areas:
 
 ```bash
 "$PY" -m pytest .claude/skills/verify-work-summary/tests -q
@@ -43,7 +43,7 @@ Check that the output lists only the files you meant. Do not run the whole suite
 | Changed | Run |
 |---|---|
 | `scripts/config.py`, `ws/config.py` | `test_config.py`, `test_check.py`, `test_docs.py` |
-| `scripts/collect.py` | `test_collect.py`, `test_period.py`, `test_e2e.py` |
+| `scripts/collect.py`, `ws/runfolder.py` (run-folder file names) | `test_collect.py`, `test_assign.py`, `test_timesheet_cli.py`, `test_period.py`, `test_e2e.py` |
 | `ws/period.py` (periods, time zones, daylight saving) | `test_period.py`, `test_collect.py` |
 | `ws/items.py` (the item schema) | `test_items.py`, `test_docs.py`, then every reader file below |
 | `ws/sources/git.py` | `test_git.py` |
@@ -54,13 +54,13 @@ Check that the output lists only the files you meant. Do not run the whole suite
 | Transcript reader, `ws/transcript_text.py` | `test_transcripts.py` |
 | `scripts/assign.py`, `ws/assign.py` (client assignment, rules, audience filter) | `test_assign.py`, `test_e2e.py` |
 | `scripts/timesheet.py`, `ws/hours.py`, `ws/ledger.py` | `test_hours.py`, `test_ledger.py`, `test_timesheet_cli.py` |
-| `scripts/render.py`, `ws/report.py`, `ws/render_md.py` | `test_report.py`, `test_render_cli.py`, `test_render_md.py`, `test_e2e.py` |
-| `ws/fsutil.py` (atomic writes) | `test_fsutil.py`, `test_ledger.py`, `test_timesheet_cli.py`, `test_render_cli.py`, `test_assign.py` |
-| Output files, targets, backups (`ws/output.py`, `ws/render_table.py`, `ws/targets.py`) | `test_output.py`, `test_targets.py`, `test_render_table.py`, `test_fsutil.py` |
+| `scripts/render.py`, `ws/report.py`, `ws/render_md.py`, `ws/entries.py` | `test_report.py`, `test_render_cli.py`, `test_render_md.py`, `test_e2e.py` |
+| `ws/fsutil.py` (atomic writes) | `test_fsutil.py`, `test_config.py`, `test_items.py`, `test_ledger.py`, `test_timesheet_cli.py`, `test_render_cli.py`, `test_render_table.py`, `test_assign.py` |
+| Output files, targets, backups (`ws/output.py`, `ws/render_table.py`, `ws/targets.py`, `ws/entries.py`) | `test_output.py`, `test_targets.py`, `test_render_table.py`, `test_fsutil.py` |
 | `ws/times.py` (time parsing and normalization) | `test_github.py`, then the reader files that use it: `test_bitbucket.py`, `test_graph.py`, `test_hours.py`, `test_assign.py`, `test_render_table.py`, `test_timesheet_cli.py` |
 | `ws/sources/text.py` (shared reader text helpers) | `test_bitbucket.py`, `test_github.py`, `test_graph.py` |
 | `ws/sources/base.py` (reader framework) | `test_git.py`, `test_transcripts.py`, `test_outlook_com.py`, `test_graph.py`, `test_github.py`, `test_bitbucket.py`, `test_check.py`, `test_collect.py` |
-| `ws/keychain.py` | `test_auth_tokens.py`, `test_bitbucket.py` |
+| `ws/keychain.py` | `test_auth_tokens.py`, `test_bitbucket.py`, `test_check.py` |
 | `ws/paths.py` (config, ledger, and token paths) | `test_config.py`, `test_ledger.py`, `test_timesheet_cli.py`, `test_graph_auth.py` |
 | `ws/cli.py` (`UsageError`, `RuntimeFailure`, `run_main`) | every script's tests: `test_config.py`, `test_collect.py`, `test_assign.py`, `test_timesheet_cli.py`, `test_render_cli.py`, `test_auth_tokens.py` |
 | `SKILL.md`, `references/*.md`, `requirements.txt` | `test_docs.py` |

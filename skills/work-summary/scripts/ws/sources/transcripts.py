@@ -76,12 +76,18 @@ def _title(remainder: str, stem: str) -> str:
 
 
 def _read_text(path: Path) -> str:
-    """The file's text: UTF-16 when it starts with a UTF-16 BOM, else UTF-8 (invalid bytes replaced)."""
+    """The file's text: UTF-32 or UTF-16 when it starts with that BOM, else UTF-8 (invalid bytes replaced).
+
+    The UTF-32 little-endian BOM (`FF FE 00 00`) starts with the UTF-16 little-endian one, so it is
+    checked first.
+    """
     try:
         data = path.read_bytes()
     except OSError as exc:
         raise TranscriptError(f"cannot read {path.name}: {exc}") from exc
-    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+    if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        text = data.decode("utf-32", errors="replace")
+    elif data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         text = data.decode("utf-16", errors="replace")
     else:
         text = data.decode("utf-8-sig", errors="replace")

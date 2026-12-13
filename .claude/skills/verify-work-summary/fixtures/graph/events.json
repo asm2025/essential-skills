@@ -249,8 +249,8 @@
       "webLink": "https://outlook.office365.com/owa/?ItemID=EV-allday"
     },
     {
-      "id": "EV-cancelled",
-      "subject": "Cancelled review",
+      "id": "EV-canceled",
+      "subject": "Canceled review",
       "start": {
         "dateTime": "2026-12-10T18:00:00.0000000",
         "timeZone": "UTC"
@@ -282,7 +282,7 @@
       "isAllDay": false,
       "isCancelled": true,
       "onlineMeeting": null,
-      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-cancelled"
+      "webLink": "https://outlook.office365.com/owa/?ItemID=EV-canceled"
     },
     {
       "id": "EV-mine",

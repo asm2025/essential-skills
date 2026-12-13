@@ -31,7 +31,7 @@ def venv_python(root: Path) -> Path:
 
 
 def posix(p: Path) -> str:
-    return Path(p).resolve().as_posix()
+    return Path(p).absolute().as_posix()  # not resolve(): a symlinked or subst folder keeps the path it was given
 
 
 def utf8_console():

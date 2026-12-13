@@ -5,7 +5,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from test_git import commit, init
+from gitrepo import commit, init
 from ws import config as wsconfig
 from ws.items import Item, read_items, write_items
 

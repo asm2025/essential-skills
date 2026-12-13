@@ -106,7 +106,7 @@ def test_event_record():
     assert graph_event_to_record(by_id(EVENTS, "EV-notresponded")).response == "none"
     assert graph_event_to_record(by_id(EVENTS, "EV-free")).show_as == "free"
     assert graph_event_to_record(by_id(EVENTS, "EV-allday")).all_day is True
-    assert graph_event_to_record(by_id(EVENTS, "EV-cancelled")).canceled is True
+    assert graph_event_to_record(by_id(EVENTS, "EV-canceled")).canceled is True
     assert graph_event_to_record(by_id(EVENTS, "EV-declined")).join_url is None  # onlineMeeting is null
 
 
