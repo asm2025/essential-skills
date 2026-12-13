@@ -376,12 +376,13 @@ def cmd_draft(a) -> int:
     email = load_email()
     to, cc = email.parse_addresses(a.to), email.parse_addresses(a.cc)
     loaded = load_and_validate(a)
+    cfg = wsconfig.load_valid_config()
+    # Before the .html is read: a combined report, or a mailbox that cannot be chosen, is a usage error.
+    sender = email.choose_sender(cfg, loaded.report, loaded.selection, a.mailbox)
     html = Path(a.html)
     reviewed = normalized_html(read_reviewed_html(html))
     if reviewed != normalized_html(email.email_document(loaded.email_markdown)):
         raise RuntimeFailure(f"the report changed since {html} was written; render the .html again and review it")
-    cfg = wsconfig.load_valid_config()
-    sender = email.choose_sender(cfg, loaded.report, loaded.selection, a.mailbox)
     subject = a.subject or email.default_subject(loaded.report)
     save_draft(sender.address, subject, to, cc, email.email_fragment(loaded.email_markdown))
     print(f"OK: saved a draft in {sender.address} Drafts: {subject}")

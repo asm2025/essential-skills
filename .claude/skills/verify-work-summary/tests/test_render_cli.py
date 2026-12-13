@@ -590,7 +590,7 @@ def test_draft_uses_subject_cc_and_mailbox_options(tmp_path, run_script, monkeyp
 def resaved(text: str, how: str) -> bytes:
     variants = {
         "crlf": text.replace("\n", "\r\n"),
-        "bom": "﻿" + text,
+        "bom": "\ufeff" + text,
         "extra-newline": text + "\n",
         "no-final-newline": text.rstrip(),
     }
@@ -676,6 +676,30 @@ def test_draft_refuses_combined(tmp_path, run_script, monkeypatch, capsys):
     code, out, err = run_draft(capsys, *draft_args(run, path, html, "--mailbox", "vigilix-mail"))
     assert code == 2 and out == ""
     assert "a combined report is the owner's alone" in err
+    missing = tmp_path / "missing.html"
+    code, out, err = run_draft(capsys, *draft_args(run, path, missing))
+    assert code == 2 and out == ""
+    assert "a combined report is the owner's alone" in err
+
+
+@pytest.mark.parametrize("how", ["leading-whitespace", "indented-line"])
+def test_draft_refuses_a_whitespace_change_normalization_keeps(tmp_path, run_script, monkeypatch, capsys, how):
+    save_draft_config()
+    run, path = make_run(tmp_path, good_report())
+    html = rendered_html(run_script, run, path, tmp_path)
+    original = html.read_bytes().decode("utf-8")
+    if how == "leading-whitespace":
+        edited = "  \n" + original
+    else:
+        head, rest = original.split("\n", 1)
+        edited = head + "\n    \n" + rest
+    assert edited != original
+    html.write_bytes(edited.encode("utf-8"))
+    store = fake_outlook(monkeypatch)
+    code, out, err = run_draft(capsys, *draft_args(run, path, html, "--to", "m@v.com"))
+    assert code == 1 and out == ""
+    assert err.strip() == f"ERROR: {changed_message(html)}"
+    assert store.items.added == []
 
 
 def test_draft_lists_candidates(tmp_path, run_script, monkeypatch, capsys):
