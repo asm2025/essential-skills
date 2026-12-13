@@ -51,12 +51,30 @@ def parse_remote(url: str) -> tuple[str, str, str] | None:
     return (host.lower(), pair[0], pair[1]) if pair else None
 
 
+_ORIGINS: dict = {}  # resolved repo folder -> origin URL or None, for the length of one run
+
+
+def clear_origin_cache() -> None:
+    _ORIGINS.clear()
+
+
 def origin_url(repo_path) -> str | None:
-    """The `origin` remote URL of the repo at the path, or None (no repo, no origin, no git)."""
+    """The `origin` remote URL of the repo at the path, or None (no repo, no origin, no git).
+
+    Remembered per folder, so the "is it configured" check and the reader of one run ask git once.
+    `collect.py` clears the memory at the start of a run.
+    """
     folder = Path(repo_path).expanduser()
     if not folder.is_dir():
         return None
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    key = str(folder.resolve())
+    if key not in _ORIGINS:
+        _ORIGINS[key] = _read_origin(folder)
+    return _ORIGINS[key]
+
+
+def _read_origin(folder: Path) -> str | None:
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C", LANGUAGE="C")
     # The repo must be the folder itself: do not let git climb into a parent repo.
     env["GIT_CEILING_DIRECTORIES"] = str(folder.resolve().parent)
     try:

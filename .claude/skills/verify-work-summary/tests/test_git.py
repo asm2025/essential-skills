@@ -273,3 +273,31 @@ def test_collect_git_without_author_emails(tmp_path):
     with pytest.raises(SourceUnavailable) as exc:
         collect_git({}, "vigilix", {"author_emails": [], "repos": [{"name": "p", "path": "x"}]}, PERIOD, ctx(tmp_path))
     assert "author" in exc.value.reason
+
+
+def test_git_runs_with_the_c_locale_so_its_messages_can_be_matched(tmp_path, monkeypatch):
+    from ws.sources import git as git_source
+
+    repo = init(tmp_path / "portal")
+    commit(repo, "one", when="2026-12-08T10:00:00+00:00")
+    seen = []
+    real = git_source.subprocess.run
+
+    def spy(command, **kwargs):
+        seen.append(kwargs["env"])
+        return real(command, **kwargs)
+
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setenv("LANGUAGE", "de")
+    monkeypatch.setattr(git_source.subprocess, "run", spy)
+    git_source.read_repo("portal", str(repo), "vigilix", {ME}, PERIOD)
+    git_source._repo_problem(str(repo))
+    assert len(seen) == 2
+    assert all(env["LC_ALL"] == "C" and env["LANGUAGE"] == "C" for env in seen)
+
+
+def test_a_repo_with_no_commits_is_empty_not_an_error(tmp_path):
+    from ws.sources import git as git_source
+
+    repo = init(tmp_path / "empty")
+    assert git_source.read_repo("empty", str(repo), "vigilix", {ME}, PERIOD) == []

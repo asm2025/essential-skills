@@ -51,6 +51,36 @@ def test_keychain_unavailable(monkeypatch):
             call()
 
 
+@pytest.mark.parametrize("error", [OSError("dbus gone"), RuntimeError("native"), ValueError("bad"), PermissionError("locked")])
+def test_any_backend_failure_is_keychain_unavailable(monkeypatch, error):
+    def broken(*args):
+        raise error
+
+    monkeypatch.setattr(keyring, "get_password", broken)
+    monkeypatch.setattr(keyring, "set_password", broken)
+    monkeypatch.setattr(keyring, "delete_password", broken)
+    for call in (lambda: get_secret("x"), lambda: set_secret("x", "y"), lambda: delete_secret("x")):
+        with pytest.raises(KeychainUnavailable, match="the OS keychain is not available"):
+            call()
+
+
+def test_delete_tells_an_absent_secret_from_a_failed_delete(monkeypatch):
+    calls = []
+
+    def refuse(service, name):
+        calls.append(name)
+        raise keyring.errors.PasswordDeleteError("access denied")
+
+    delete_secret("absent")  # nothing stored: not an error, and the backend is never asked to delete
+    set_secret("x", "y")
+    monkeypatch.setattr(keyring, "delete_password", refuse)
+    delete_secret("absent")
+    assert calls == []
+    with pytest.raises(KeychainUnavailable, match="could not delete x.*access denied"):
+        delete_secret("x")
+    assert get_secret("x") == "y"
+
+
 def test_set_status_remove(run_script):
     write_config(["acme", "other"])
     result = run_script("auth.py", "bitbucket", "set-token", "acme", input="abc\n")

@@ -91,6 +91,15 @@ def parse_git_log(
     return items
 
 
+def _git_env(folder: Path) -> dict:
+    """The environment for git: no prompts, no climbing into a parent repo, and the C locale, so the
+    error texts matched below (`not a git repository`) are English whatever the machine's language."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(folder.resolve().parent))
+    env["LC_ALL"] = "C"
+    env["LANGUAGE"] = "C"
+    return env
+
+
 def _git_error(stderr: str) -> str:
     lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
     text = lines[0] if lines else "git failed"
@@ -102,7 +111,7 @@ def _repo_problem(path: str) -> str | None:
     folder = Path(path).expanduser()
     if not folder.is_dir():
         return f"path not found: {folder}"
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(folder.resolve().parent))
+    env = _git_env(folder)
     try:
         result = subprocess.run(
             ["git", "-C", str(folder), "rev-parse", "--git-dir"], capture_output=True, text=True,
@@ -145,9 +154,7 @@ def read_repo(
     if not folder.is_dir():
         raise TargetUnavailable(repo_name, f"path not found: {folder}")
     since = (period.start - timedelta(days=1)).isoformat()
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    # The repo must be the folder itself: do not let git climb into a parent repo.
-    env["GIT_CEILING_DIRECTORIES"] = str(folder.resolve().parent)
+    env = _git_env(folder)  # the repo must be the folder itself: git never climbs into a parent repo
     command = [
         "git", "-C", str(folder), "log", "--all", "--source", "--no-merges",
         f"--pretty=format:{_FORMAT}", "--shortstat", f"--since={since}",
@@ -162,9 +169,7 @@ def read_repo(
     except OSError as exc:
         raise TargetUnavailable(repo_name, f"cannot run git: {exc}") from exc
     if result.returncode != 0:
-        stderr = result.stderr
-        if "does not have any commits" in stderr or "bad default revision" in stderr:
-            return []
+        stderr = result.stderr  # `--all` makes a repo with no commits succeed with no output
         if "not a git repository" in stderr:
             raise TargetUnavailable(repo_name, "not a git repo")
         raise TargetUnavailable(repo_name, _git_error(stderr))

@@ -226,11 +226,15 @@ def collect_bitbucket(
     }
     state: dict = {}
     jobs = []
+    seen: set = set()  # two config repos with one origin are read once
     for repo in client_cfg.get("repos") or []:
         url = origin_url(repo["path"])
         parsed = parse_remote(url) if url else None
         if not parsed or parsed[0] != HOST or parsed[1].lower() not in emails:
             continue
+        if (parsed[1].lower(), parsed[2].lower()) in seen:
+            continue
+        seen.add((parsed[1].lower(), parsed[2].lower()))
         workspace, email = emails[parsed[1].lower()]
         jobs.append((repo["name"], partial(_job, repo["name"], workspace, parsed[2], client, email, period, state)))
     if not jobs:

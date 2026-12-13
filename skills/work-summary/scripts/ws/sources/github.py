@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from functools import partial
 
 from ws.items import Item, extract_refs, in_period
@@ -28,6 +29,7 @@ HOST = "github.com"
 GH_TIMEOUT_SECONDS = 120
 SEARCH_FIELDS = "number,title,url,createdAt,closedAt,state"
 SEARCH_LIMIT = "200"
+AUTH_STATUS = ["auth", "status", "--hostname", HOST]  # github.com, not whichever host gh lists first
 _PULL_NUMBER_RE = re.compile(r"/pulls?/(\d+)\s*$")
 
 
@@ -211,7 +213,14 @@ def read_repo(repo: str, slug: str, client: str, login: str, period: Period, gh=
             "search", "prs", "--repo", slug, who, "@me", "--updated", updated,
             "--limit", SEARCH_LIMIT, "--json", SEARCH_FIELDS,
         ])
-        return _load_list(text)
+        found = _load_list(text)
+        if len(found) >= int(SEARCH_LIMIT):
+            print(
+                f"WARNING: github search in {slug} hit the {SEARCH_LIMIT} result limit; "
+                "pull requests of this period may be missing (read a shorter period)",
+                file=sys.stderr,
+            )
+        return found
 
     items: dict[str, Item] = {}
     try:
@@ -243,7 +252,7 @@ def probe(cfg: dict, client: str, client_cfg: dict) -> list[SourceState]:
     if shutil.which("gh") is None:
         return [SourceState("github", client, "", "skipped", 0, "gh not installed")]
     try:
-        run_gh(["auth", "status"])
+        run_gh(AUTH_STATUS)
     except GhError:
         return [SourceState("github", client, "", "skipped", 0, "gh not signed in")]
     return [SourceState("github", client, repo, "ok") for repo, _ in repos]
@@ -255,7 +264,7 @@ def collect_github(
     if shutil.which("gh") is None:
         raise SourceUnavailable("gh not installed")
     try:
-        run_gh(["auth", "status"])
+        run_gh(AUTH_STATUS)
     except GhError:
         raise SourceUnavailable("gh not signed in") from None
     try:

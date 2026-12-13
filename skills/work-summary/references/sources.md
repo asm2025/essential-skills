@@ -47,9 +47,9 @@ Common skip reasons and the fix:
 
 ## Git, GitHub, Bitbucket
 
-- Repo paths are repo roots. Git is run with the repo's own folder as the ceiling, so a subfolder never climbs into a parent repo. A repo with no commits is `ok (0 items)`.
+- Repo paths are repo roots. Git is run with the repo's own folder as the ceiling, so a subfolder never climbs into a parent repo. A repo with no commits is `ok (0 items)`. Git runs in the C locale (so its error texts are matched in English on any machine); a repo's `origin` is read once per run.
 - A client's commits are matched by `author_emails`, case-insensitively and on the bare address.
-- GitHub and Bitbucket read a repo only when its `origin` remote is on that host. A repo on neither is read by git alone.
+- GitHub and Bitbucket read a repo only when its `origin` remote is on that host. A repo on neither is read by git alone. The GitHub sign-in is checked for github.com only (`gh auth status --hostname github.com`). Two config repos with the same origin are read once. A GitHub search holds at most 200 pull requests: a full page prints a `WARNING:` on stderr, and a shorter period reads the rest.
 - A Bitbucket target is a repo; the token is stored with `auth.py bitbucket set-token <workspace>` (the owner runs it in a terminal and types or pipes the token; it is never an argument). The workspace name is matched to the configured spelling, ignoring case.
 
 ## Mail and calendar (`outlook-desktop` and `graph`)

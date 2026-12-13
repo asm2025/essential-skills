@@ -165,7 +165,7 @@ class FakeGh:
         self.calls.append(list(args))
         if self.fail_on and self.fail_on in " ".join(args):
             raise GhError("HTTP 404: Not Found")
-        if args == ["auth", "status"]:
+        if args == ["auth", "status", "--hostname", "github.com"]:
             return ""
         if args == ["api", "user", "--jq", ".login"]:
             return LOGIN + "\n"
@@ -275,7 +275,7 @@ def test_collect_github_targets(tmp_path, monkeypatch):
     results = list(github.collect_github({}, "vigilix", cfg, PERIOD, ctx))
     assert [target for target, _ in results] == ["portal"]  # one GitHub repo, read once
     assert len(results[0][1]) == 3
-    assert gh.calls[0] == ["auth", "status"]
+    assert gh.calls[0] == ["auth", "status", "--hostname", "github.com"]  # not whatever host gh lists first
     assert gh.calls[1] == ["api", "user", "--jq", ".login"]
 
 
@@ -323,3 +323,48 @@ def test_parse_source_time(text, expected):
 
     parsed = parse_source_time(text)
     assert (parsed.isoformat() if parsed else None) == expected
+
+
+def test_the_probe_checks_the_sign_in_on_github_com_only(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "gh", "git@github.com:acme/portal.git")
+    gh = FakeGh()
+    monkeypatch.setattr(github.shutil, "which", lambda name: "gh")
+    monkeypatch.setattr(github, "run_gh", gh)
+    (state,) = github.probe({}, "vigilix", client_cfg(("portal", repo)))
+    assert state.status == "ok" and gh.calls == [["auth", "status", "--hostname", "github.com"]]
+
+
+def test_a_full_search_page_is_warned_about(capsys):
+    class Full(FakeGh):
+        def __call__(self, args):
+            if args[:2] == ["search", "prs"] and "--author" in args:
+                self.calls.append(list(args))
+                return json.dumps([dict(load("pr.json"), number=n) for n in range(200)])
+            return super().__call__(args)
+
+    github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, Full())
+    err = capsys.readouterr().err
+    assert err.startswith("WARNING:") and "acme/portal" in err and "200" in err and "--author" not in err
+    github.read_repo("portal", "acme/portal", "vigilix", LOGIN, PERIOD, FakeGh())
+    assert capsys.readouterr().err == ""  # a short page is silent
+
+
+def test_the_origin_is_read_once_per_repo_across_configured_and_the_reader(tmp_path, monkeypatch):
+    from ws import remotes
+
+    repo = make_repo(tmp_path / "gh", "git@github.com:acme/portal.git")
+    reads = []
+    real = remotes.subprocess.run
+
+    def spy(command, *args, **kwargs):
+        reads.append(command)
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(remotes.subprocess, "run", spy)
+    monkeypatch.setattr(github.shutil, "which", lambda name: "gh")
+    monkeypatch.setattr(github, "run_gh", FakeGh())
+    cfg = client_cfg(("portal", repo))
+    assert github.configured(cfg)
+    ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
+    list(github.collect_github({}, "vigilix", cfg, PERIOD, ctx))
+    assert len(reads) == 1

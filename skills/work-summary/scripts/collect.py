@@ -53,6 +53,7 @@ from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
 from ws.fsutil import write_json_atomic  # noqa: E402
 from ws.items import write_items  # noqa: E402
 from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
+from ws.remotes import clear_origin_cache  # noqa: E402
 from ws.runfolder import RUN_FILE, SOURCES_FILE, foreign_entries  # noqa: E402
 from ws.times import parse_source_time  # noqa: E402
 from ws.sources import CONFIGURED, READERS  # noqa: E402
@@ -232,6 +233,7 @@ def cmd_run(a) -> int:
         }
 
     run_dir = new_run_folder(a.run)
+    clear_origin_cache()
     run_meta = {
         "created": now.isoformat(),
         "args": {

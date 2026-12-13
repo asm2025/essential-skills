@@ -22,25 +22,34 @@ def _unavailable(exc: Exception) -> KeychainUnavailable:
     return KeychainUnavailable(f"the OS keychain is not available ({detail})")
 
 
+# A backend can fail with more than keyring's own errors (a D-Bus error, an OSError, a native
+# library error), so every failure of the backend becomes KeychainUnavailable.
+
 def get_secret(name: str) -> str | None:
     try:
         return keyring.get_password(SERVICE, name)
-    except keyring.errors.KeyringError as exc:
+    except Exception as exc:  # noqa: BLE001
         raise _unavailable(exc) from exc
 
 
 def set_secret(name: str, value: str) -> None:
     try:
         keyring.set_password(SERVICE, name, value)
-    except keyring.errors.KeyringError as exc:
+    except Exception as exc:  # noqa: BLE001
         raise _unavailable(exc) from exc
 
 
 def delete_secret(name: str) -> None:
-    """Remove a secret; a secret that is not there is not an error."""
+    """Remove a secret. One that is not there is not an error; a delete the backend refuses is.
+
+    The secret is looked up first, because `PasswordDeleteError` means both "not found" and "could
+    not delete" depending on the backend.
+    """
+    if get_secret(name) is None:
+        return
     try:
         keyring.delete_password(SERVICE, name)
-    except keyring.errors.PasswordDeleteError:
-        return
-    except keyring.errors.KeyringError as exc:
+    except keyring.errors.PasswordDeleteError as exc:
+        raise KeychainUnavailable(f"the OS keychain could not delete {name} ({exc})") from exc
+    except Exception as exc:  # noqa: BLE001
         raise _unavailable(exc) from exc

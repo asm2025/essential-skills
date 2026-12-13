@@ -20,6 +20,15 @@ def isolated_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_git_config(tmp_path, monkeypatch):
+    """The machine's git config (a global user, a commit template, signing) never reaches a test."""
+    empty = tmp_path / "empty-gitconfig"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+@pytest.fixture(autouse=True)
 def fake_keyring(tmp_path, monkeypatch):
     import keyring
     from fakekeyring import FileKeyring
@@ -32,6 +41,16 @@ def fake_keyring(tmp_path, monkeypatch):
     keyring.set_keyring(FileKeyring())
     yield
     keyring.set_keyring(previous)
+
+
+@pytest.fixture(autouse=True)
+def fresh_origin_cache():
+    """origin_url remembers a repo's origin for the length of a run; no test may see another's."""
+    from ws import remotes
+
+    remotes.clear_origin_cache()
+    yield
+    remotes.clear_origin_cache()
 
 
 @pytest.fixture(autouse=True)

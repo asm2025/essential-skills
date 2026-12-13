@@ -263,6 +263,18 @@ def test_reader_with_fake_session(tmp_path, monkeypatch):
     assert params["sort"] == "-updated_on"
 
 
+def test_two_config_repos_with_one_origin_are_read_once(tmp_path, monkeypatch):
+    first = make_repo(tmp_path / "portal", "https://me@bitbucket.org/Acme/portal.git")
+    twin = make_repo(tmp_path / "portal-copy", "git@bitbucket.org:acme/PORTAL.git")
+    keyring.set_password("work-summary", "bitbucket:acme", "tok")
+    session = FakeSession()
+    monkeypatch.setattr(bitbucket, "make_session", lambda email, token: session)
+    ctx = RunContext(run_dir=tmp_path, deep=False, now=NOW)
+    results = list(bitbucket.collect_bitbucket({}, "vigilix", client_cfg([("portal", first), ("copy", twin)]), PERIOD, ctx))
+    assert [t for t, _ in results] == ["portal"]
+    assert len(results[0][1]) == 2  # the items are not doubled
+
+
 SECRET = "s3cr3t-tok"
 
 
