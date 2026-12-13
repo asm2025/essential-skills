@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
-from ws.fsutil import write_text_atomic  # noqa: E402
+from ws.fsutil import replace_via_temp  # noqa: E402
 from ws.items import read_items  # noqa: E402
 from ws.output import is_bare_type, output_format, resolve_output  # noqa: E402
 from ws.render_md import report_to_markdown  # noqa: E402
@@ -197,10 +197,11 @@ def read_zones(run: Path) -> dict:
     return zones
 
 
-def build_tables(loaded: Loaded, target: dict | None, cfg: dict, zones: dict) -> tuple:
+def build_tables(loaded: Loaded, target: dict | None, cfg: dict, zones: dict, append: bool = False) -> tuple:
     """(sheets, headers, rows): `sheets` (name -> (headers, rows)) for an `.xlsx`, `headers` and `rows`
     for a `.csv`. Timesheet rows pass through `timesheet_rows_for` first, so a summary or hours client
-    gets only its `Total` rows."""
+    gets only its `Total` rows. With `append`, timesheet sheets get no totals row: the rows join a sheet
+    that already has its own."""
     report, selection = loaded.report, loaded.selection
     report_type = report.get("type", "report")
     combined = selection.get("mode") == "combined"
@@ -214,7 +215,7 @@ def build_tables(loaded: Loaded, target: dict | None, cfg: dict, zones: dict) ->
         return {sheet: (headers, rows)}, headers, rows
     if filtered is not None:
         headers = TIMESHEET_HEADERS
-        sheets = timesheet_rows(filtered, totals=True, combined=combined)
+        sheets = timesheet_rows(filtered, totals=not append, combined=combined)
         rows = flat_rows(timesheet_rows(filtered, totals=False, combined=combined))
     else:
         headers = FLAT_HEADERS
@@ -236,7 +237,7 @@ def cmd_file(a) -> int:
         if extension == "csv" and target is not None and target.get("header_row", 1) != 1:
             raise UsageError(f"target {a.target!r} has header_row {target['header_row']}, which a .csv cannot use; "
                              f"use an .xlsx or a target with header_row 1")
-        tables = build_tables(loaded, target, cfg, read_zones(Path(a.run)))
+        tables = build_tables(loaded, target, cfg, read_zones(Path(a.run)), append=a.append)
     output_dir = Path.cwd()
     if is_bare_type(a.out):
         configured = cfg.get("settings", {}).get("output_dir")
@@ -253,7 +254,7 @@ def cmd_file(a) -> int:
                 raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
             if existing:
                 text = existing.rstrip("\r\n") + "\n\n" + text
-        write_text_atomic(path, text, what=str(path))
+        replace_via_temp(path, lambda tmp: tmp.write_bytes(text.encode("utf-8")))
     else:
         sheets, headers, rows = tables
         if extension == "csv":

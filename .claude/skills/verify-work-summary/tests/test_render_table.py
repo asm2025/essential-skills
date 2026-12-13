@@ -13,6 +13,7 @@ import pytest
 from ws import config as wsconfig
 from ws import render_table as rt
 from ws.cli import RuntimeFailure
+from ws.entries import entry_sources
 from ws.items import Item, write_items
 
 
@@ -47,6 +48,12 @@ def client(name, sections=None, level="full", hours_total=None):
 
 
 # ------------------------------------------------------------------------------------------ report rows
+
+def test_merged_meeting_source_column_shows_names():
+    merged = item("m", "2026-12-08T09:00:00+00:00", source="outlook-desktop",
+                  sources=["outlook-desktop:00000000ABCDEF", "fathom:123", "outlook-desktop:00000000FFFF"])
+    assert entry_sources({"items": ["m"]}, {"m": merged}) == ["outlook-desktop", "fathom"]
+
 
 def test_report_rows_columns_and_dates():
     rep = report([
@@ -502,6 +509,19 @@ def test_cli_timesheet_xlsx_summary_level_collapses_rows(tmp_path, run_script):
     assert flair[2][0] == "Total" and flair[2][6] == 4.0
     assert "Secret" not in json.dumps(flair) and "Acquisition" not in json.dumps(flair)
     assert wb["Summary"].cell(wb["Summary"].max_row, 7).value == 7.0
+
+
+def test_cli_append_timesheet_xlsx_adds_no_totals_row(tmp_path, run_script):
+    rows = [ts_row("vigilix", "2026-12-07", "Login", 2.0)]
+    run, path = make_run(tmp_path, good_report(type="timesheet", sections={}), timesheet=rows)
+    target = tmp_path / "ts.xlsx"
+    first = run_script("render.py", "file", "--run", run, "--report", path, "--out", target, "--overwrite")
+    assert first.returncode == 0, first.stderr
+    again = run_script("render.py", "file", "--run", run, "--report", path, "--out", target, "--append")
+    assert again.returncode == 0, again.stderr
+    sheet = [[c.value for c in row] for row in openpyxl.load_workbook(target)["vigilix"].iter_rows()]
+    assert [r[0] for r in sheet if r[0] == "Total"] == ["Total"]
+    assert [r[3] for r in sheet[1:]].count("Login") == 2
 
 
 def test_cli_timesheet_csv_has_no_total_row(tmp_path, run_script):

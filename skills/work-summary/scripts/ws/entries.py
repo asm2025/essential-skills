@@ -25,13 +25,13 @@ def entry_date(entry: dict, items_by_id: dict, fallback: str, zone=None) -> str:
 
 
 def entry_sources(entry: dict, items_by_id: dict) -> list:
-    """The sources of the entry's items, each once, in order."""
+    """The source names of the entry's items (each `item.sources` value up to its first `:`), each once, in order."""
     found: dict = {}
     for item_id in entry.get("items") or []:
         item = items_by_id.get(item_id)
         if item is not None:
             for source in item.sources or [item.source]:
-                found.setdefault(source, None)
+                found.setdefault(source.split(":", 1)[0], None)
     return list(found)
 
 
