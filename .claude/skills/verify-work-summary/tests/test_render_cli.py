@@ -148,6 +148,20 @@ def test_read_only_md_is_refused_and_unchanged(tmp_path, run_script):
         out.chmod(0o644)
 
 
+def test_read_only_md_with_append_is_refused_and_unchanged(tmp_path, run_script):
+    run, path = make_run(tmp_path, good_report())
+    out = tmp_path / "report.md"
+    out.write_bytes(b"old\nlines\n")
+    out.chmod(0o444)
+    try:
+        r = run_script("render.py", "file", "--run", run, "--report", path, "--out", out, "--append")
+        assert r.returncode == 1 and "is open in another program or read-only" in r.stderr
+        assert out.read_bytes() == b"old\nlines\n"
+        assert [p.name for p in tmp_path.iterdir() if ".tmp" in p.name] == []
+    finally:
+        out.chmod(0o644)
+
+
 def test_file_validation_failure_writes_nothing(tmp_path, run_script):
     run, path = make_run(tmp_path, good_report(items=("foreign",)))
     result = run_script("render.py", "file", "--run", run, "--report", path, "--out", tmp_path / "x" / "r.md")

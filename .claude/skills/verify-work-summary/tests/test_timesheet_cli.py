@@ -451,3 +451,43 @@ def test_estimate_without_selection_skips_the_preview(tmp_path, run_script):
     r = run_script("timesheet.py", "estimate", "--run", run)
     assert r.returncode == 0, r.stderr
     assert "confirming will remove" not in r.stdout
+
+
+def test_adjust_with_a_corrupt_run_json_still_writes_the_proposal_and_exits_0(tmp_path, run_script):
+    run = confirmed_run_with_fewer_items(tmp_path, run_script)
+    run_script("timesheet.py", "estimate", "--run", run)
+    (run / "run.json").write_text("{not json", encoding="utf-8")
+    r = run_script("timesheet.py", "adjust", "--run", run, "--row", "1", "--hours", "1")
+    assert r.returncode == 0, r.stderr
+    assert "confirming will remove" not in r.stdout
+    rows = json.loads((run / "timesheet-proposed.json").read_text(encoding="utf-8"))
+    assert rows[0]["final_hours"] == 1
+
+
+def test_confirm_with_rows_for_a_client_not_in_selection_exits_1(tmp_path, run_script):
+    items = acme_items() + [item("g1", "commit", "2026-12-08T10:00:00+00:00", client="globex", project="shop")]
+    run = build_run(tmp_path, items, clients=("acme", "globex"))
+    assert run_script("timesheet.py", "estimate", "--run", run).returncode == 0
+    selection = {"mode": "client", "name": "acme", "levels": {"acme": "full"}}
+    (run / "selection.json").write_text(json.dumps(selection), encoding="utf-8")
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 1
+    assert "timesheet-proposed.json has rows for clients not in selection.json: globex" in r.stderr
+    assert not (run / "timesheet.json").exists()
+    assert ledger.load("acme", "2026-12") == []
+
+
+def test_confirm_with_rows_for_a_client_without_a_time_zone_exits_1(tmp_path, run_script):
+    # The client left the config after the run and its run.json entry has no tz: no zone is known for it.
+    items = acme_items() + [item("g1", "commit", "2026-12-08T10:00:00+00:00", client="ghost", project="shop")]
+    run = build_run(tmp_path, items, clients=("acme", "ghost"))
+    assert run_script("timesheet.py", "estimate", "--run", run).returncode == 0
+    build_config(("acme",))
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    del meta["clients"]["ghost"]["tz"]
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    r = run_script("timesheet.py", "confirm", "--run", run)
+    assert r.returncode == 1
+    assert "no time zone for client 'ghost' in the config or run.json" in r.stderr
+    assert not (run / "timesheet.json").exists()
+    assert ledger.load("acme", "2026-12") == []

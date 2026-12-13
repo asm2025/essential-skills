@@ -65,6 +65,34 @@ def test_meeting_across_the_period_start_is_clipped():
     assert [(r.date, r.proposed_hours) for r in rows] == [("2026-12-07", 0.5)]
 
 
+@pytest.mark.parametrize("commit_at, first_day, last_day", [
+    ("2026-03-08T00:10:00-05:00", datetime(2026, 3, 8, tzinfo=TORONTO), datetime(2026, 3, 13, tzinfo=TORONTO)),
+    ("2026-11-01T00:10:00-04:00", datetime(2026, 11, 1, tzinfo=TORONTO), datetime(2026, 11, 6, tzinfo=TORONTO)),
+])
+def test_commit_after_midnight_on_a_dst_change_day_gives_one_row_that_day(commit_at, first_day, last_day):
+    item = mk("c1", "commit", commit_at, project="portal")
+    rows = run([item], tz={"acme": TORONTO}, period_by_client={"acme": (first_day, last_day)})
+    assert [(r.date, r.proposed_hours) for r in rows] == [(commit_at[:10], 0.25)]
+
+
+def test_a_commit_session_starting_before_the_period_is_clipped_to_its_start():
+    # Unclipped the session is 09:30 to 10:00 (0.5h); the period starts at 09:45.
+    item = mk("c1", "commit", "2026-12-07T10:00:00-05:00", project="portal")
+    period = {"acme": (datetime(2026, 12, 7, 9, 45, tzinfo=TORONTO), datetime(2026, 12, 12, tzinfo=TORONTO))}
+    assert [r.proposed_hours for r in run([item], tz={"acme": TORONTO})] == [0.5]
+    rows = run([item], tz={"acme": TORONTO}, period_by_client=period)
+    assert [(r.date, r.proposed_hours) for r in rows] == [("2026-12-07", 0.25)]
+
+
+def test_items_wholly_outside_the_period_give_no_row():
+    items = [
+        mk("c1", "commit", "2026-12-06T10:00:00-05:00", project="portal"),
+        mk("c2", "commit", "2026-12-12T10:00:00-05:00", project="portal"),
+        mk("m1", "meeting", "2026-12-06T10:00:00-05:00", "2026-12-06T11:00:00-05:00", source="graph"),
+    ]
+    assert run(items, tz={"acme": TORONTO}, period_by_client=PERIOD) == []
+
+
 def test_lead_in_stays_on_the_first_commits_day_without_a_period():
     rows = run([mk("c1", "commit", "2026-12-07T00:10:00+00:00", project="portal")])
     assert [r.date for r in rows] == ["2026-12-07"]

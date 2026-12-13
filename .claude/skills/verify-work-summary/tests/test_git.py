@@ -232,6 +232,47 @@ def test_two_config_repos_on_one_folder_are_read_once(tmp_path):
     assert len(items) == 1 and items[0].project == "web"
 
 
+def collect_all(client, client_cfg, tmp_path):
+    states = []
+    items = []
+    for target, got in collect_git({}, client, client_cfg, PERIOD, ctx(tmp_path)):
+        states.append(target)
+        items.extend(got)
+    return states, items
+
+
+def test_two_clients_on_one_folder_each_read_it(tmp_path):
+    repo = init(tmp_path / "web")
+    commit(repo, "only commit")
+    results = {}
+    for client in ("acme", "globex"):
+        cfg = {"author_emails": [ME], "repos": [{"name": "web", "path": str(repo)}]}
+        results[client] = collect_all(client, cfg, tmp_path)
+    for client, (states, items) in results.items():
+        assert states == ["web"] and [i.client for i in items] == [client]
+    assert {i.id for i in results["acme"][1]}.isdisjoint({i.id for i in results["globex"][1]})
+
+
+def test_a_tilde_path_to_an_already_listed_folder_is_skipped(tmp_path, monkeypatch):
+    repo = init(tmp_path / "web")
+    commit(repo, "only commit")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    cfg = {"author_emails": [ME], "repos": [{"name": "web", "path": str(repo)}, {"name": "home", "path": "~/web"}]}
+    states, items = collect_all("acme", cfg, tmp_path)
+    assert states == ["web"] and len(items) == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="folder names differ by case only where the file system ignores case")
+def test_a_path_differing_only_in_case_is_skipped(tmp_path):
+    repo = init(tmp_path / "web")
+    commit(repo, "only commit")
+    cfg = {"author_emails": [ME], "repos": [{"name": "web", "path": str(repo)},
+                                            {"name": "upper", "path": str(repo).upper()}]}
+    states, items = collect_all("acme", cfg, tmp_path)
+    assert states == ["web"] and len(items) == 1
+
+
 def test_configured():
     assert configured({"repos": [{"name": "p", "path": "x"}]})
     assert not configured({"repos": []})

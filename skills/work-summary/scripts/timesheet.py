@@ -268,7 +268,7 @@ def cmd_adjust(a) -> int:
     delete_stale_sheet(run_dir)
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     print_table(rows)
-    print_removal_preview(run_dir, read_json(run_dir / RUN_FILE), rows)
+    print_removal_preview(run_dir, None, rows)
     return 0
 
 
@@ -297,10 +297,11 @@ def period_plan(run_meta: dict, levels: dict, rows: list, zone_by_client: dict) 
     return plan
 
 
-def print_removal_preview(run_dir: Path, run_meta: dict, rows: list) -> None:
+def print_removal_preview(run_dir: Path, run_meta: dict | None, rows: list) -> None:
     """Before confirming, say per client how many ledger rows of its period the rows would no longer
     have. It only informs: without a readable selection.json, or when a period cannot be worked out,
-    it prints nothing (confirm reports those errors)."""
+    it prints nothing (confirm reports those errors). Without run_meta it reads run.json itself, inside
+    the same guard."""
     selection_path = run_dir / SELECTION_FILE
     if not selection_path.is_file():
         return
@@ -309,6 +310,8 @@ def print_removal_preview(run_dir: Path, run_meta: dict, rows: list) -> None:
         levels = selection.get("levels") if isinstance(selection, dict) else None
         if not isinstance(levels, dict):
             return
+        if run_meta is None:
+            run_meta = read_json(run_dir / RUN_FILE)
         zone_by_client = zones(wsconfig.load_valid_config(), run_meta)
         plan = period_plan(run_meta, levels, [r for r in rows if r.client in levels], zone_by_client)
     except RuntimeFailure:
