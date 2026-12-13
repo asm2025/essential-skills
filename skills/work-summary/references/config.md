@@ -2,7 +2,7 @@
 
 The config is one JSON file. Its place, first match wins: `$WORK_SUMMARY_CONFIG`, then `$WORK_SUMMARY_HOME/config.json`, then `~/.work-summary/config.json` (`%USERPROFILE%\.work-summary\config.json` on Windows). `WORK_SUMMARY_HOME` also moves the `ledger/` and `tokens/` folders. `config.py path` prints the file in use. No secret is ever stored in it: Bitbucket tokens live in the OS keychain and Graph tokens in an encrypted cache under `tokens/`.
 
-Every write is validated before it is saved: a change that fails validation exits `1`, lists each problem, and leaves the file as it was. A `--set` value of the wrong type for its field (`--set teams=1`, where a bool is needed) is a usage error and exits `2`. Missing fields are filled with the defaults below when the file is read.
+Every write is validated before it is saved: a change that fails validation exits `1`, lists each problem, and leaves the file as it was. A `--set` value of the wrong type for its field (`--set teams=1`, where a bool is needed) is a usage error and exits `2`. Missing fields are filled with the defaults below when the file is read. `collect.py`, `assign.py`, `timesheet.py`, `render.py`, `auth.py`, and `config.py check` validate the file whenever they load it: a hand edit with a mistake (an empty `work_week`, a `domains` that is a string) stops them with `ERROR:` and one line per problem, and exit `1`.
 
 ## How `config.py` is called
 
@@ -15,7 +15,7 @@ config.py <entity> list [--client C]
 config.py <entity> show KEY [--client C]
 config.py <entity> update KEY [--client C] --set field=value ...
 config.py <entity> remove KEY [--client C]
-config.py mailbox folders NAME
+config.py mailbox folders NAME [--sign-in]
 ```
 
 - `init` creates the file and fails when it exists. `show` prints the whole config. `check` tests every local source (see `sources.md`).
@@ -47,7 +47,7 @@ Eleven entities. Those marked "client" are stored inside a client and need `--cl
 
 ### `client`
 
-A key of `clients`. `config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto`.
+A key of `clients`. The name becomes part of file names, so it may use only letters, digits, `.`, `_`, and `-`, and starts with a letter or digit; two names that differ only by case are duplicates. `client add` prints the time zone it stored. A domain or an author email may be listed for one client only (compared without case). `config.py client add vigilix --set domains=vigilix.com --set timezone=America/Toronto`.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
@@ -77,7 +77,7 @@ Key `domain`: one entry of the client's `domains`. Plain value. `config.py domai
 
 ### `mailbox` (client)
 
-Key `name`, unique across all clients. It appears in item ids and in `auth.py login <name>`.
+Key `name`, unique across all clients (ignoring case). It appears in item ids, in `auth.py login <name>`, and in the token cache's file name, so it may use only letters, digits, `.`, `_`, and `-`, and starts with a letter or digit.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
@@ -96,7 +96,7 @@ python <skill-dir>/scripts/config.py mailbox add vigilix-graph --client vigilix 
 python <skill-dir>/scripts/config.py mailbox update vigilix-mail --client vigilix --set 'folders=Sent Items,Inbox,Inbox/*,Clients/Vigilix'
 ```
 
-`mailbox folders <name>` prints the folder paths of that mailbox, one per line, to pick the `folders` entries from. For `outlook-desktop` it asks the running classic Outlook; for `graph` it uses the cached sign-in. It takes no `--client`.
+`mailbox folders <name>` prints the folder paths of that mailbox, one per line, to pick the `folders` entries from. For `outlook-desktop` it asks the running classic Outlook; for `graph` it uses the cached sign-in, or with `--sign-in` signs the mailbox in for this one command when the machine has no token cache (`sources.md`). It takes no `--client`.
 
 ### `jira` (client)
 

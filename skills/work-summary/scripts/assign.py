@@ -109,7 +109,7 @@ def main(argv) -> int:
         raise RuntimeFailure(f"{run_dir} is not a work-summary run folder (no {RUN_FILE})")
     # From here on a failure must leave no outputs: an earlier run's files would be stale.
     remove_outputs(run_dir)
-    cfg = wsconfig.load_config()
+    cfg = wsconfig.load_valid_config()
     levels = levels_for(cfg, a.audience, a.client, a.combined)
     if a.audience:
         mode, name = "audience", a.audience

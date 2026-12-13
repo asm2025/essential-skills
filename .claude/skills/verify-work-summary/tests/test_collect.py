@@ -1,3 +1,4 @@
+import itertools
 import json
 import shutil
 from pathlib import Path
@@ -17,11 +18,15 @@ def write_config(clients):
     (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 
 
+_clients_made = itertools.count(1)
+
+
 def client(repos=(), timezone="America/Toronto"):
+    """A client; its domain is unique (a domain belongs to one client) and only a client with repos is the author."""
     return {
-        "domains": ["vigilix.com"], "timezone": timezone,
+        "domains": [f"client{next(_clients_made)}.example"], "timezone": timezone,
         "work_week": ["mon", "tue", "wed", "thu", "fri"],
-        "author_emails": [ME], "repos": [{"name": n, "path": str(p)} for n, p in repos],
+        "author_emails": [ME] if repos else [], "repos": [{"name": n, "path": str(p)} for n, p in repos],
     }
 
 

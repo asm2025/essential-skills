@@ -109,7 +109,7 @@ def find_graph_mailbox(cfg: dict, name: str) -> dict:
 
 
 def cmd_login(a) -> int:
-    cfg = wsconfig.load_config()
+    cfg = wsconfig.load_valid_config()
     mailbox = find_graph_mailbox(cfg, a.mailbox)
     kind = graph_auth.login(mailbox, graph_auth.plaintext_allowed(cfg), a.device_code)
     print(f"signed in to {mailbox['address']} (token cache: {kind})")
@@ -117,7 +117,7 @@ def cmd_login(a) -> int:
 
 
 def cmd_logout(a) -> int:
-    cfg = wsconfig.load_config()
+    cfg = wsconfig.load_valid_config()
     mailbox = find_graph_mailbox(cfg, a.mailbox)
     if graph_auth.logout(mailbox):
         print(f"signed out of {mailbox['address']}")
@@ -127,7 +127,7 @@ def cmd_logout(a) -> int:
 
 
 def cmd_status() -> int:
-    cfg = wsconfig.load_config()
+    cfg = wsconfig.load_valid_config()
     for workspace in bitbucket_workspaces(cfg):
         has = get_secret(secret_name("bitbucket", workspace)) is not None
         print(f"{workspace}: {'token set' if has else 'no token'}")

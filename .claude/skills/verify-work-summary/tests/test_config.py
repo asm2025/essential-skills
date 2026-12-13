@@ -125,6 +125,22 @@ def validation_cases():
     }
 
 
+VALIDATION_MESSAGES = {
+    "unknown-timezone": "unknown time zone 'Mars/Base'",
+    "bad-work-week-day": "unknown work_week day(s) 'funday'",
+    "bad-backend": "backend must be one of outlook-desktop, graph, got 'imap'",
+    "audience-unknown-client": "audience 'boss': unknown client 'ghost'",
+    "audience-bad-level": "level for 'vigilix' must be one of full, summary, hours, got 'partial'",
+    "rule-unknown-client": "rule 'r1': unknown client 'ghost'",
+    "transcripts-on-outlook-desktop": "transcripts needs the graph backend, not 'outlook-desktop'",
+    "bad-hours-value": "settings.hours.email_minutes must be a positive number, got 'lots'",
+}
+
+
+def test_every_validation_case_has_a_message():
+    assert set(VALIDATION_MESSAGES) == set(validation_cases())
+
+
 @pytest.mark.parametrize("case", sorted(validation_cases()))
 def test_validation_rejects(cfg, cfg_file, case):
     two_clients(cfg)
@@ -132,6 +148,7 @@ def test_validation_rejects(cfg, cfg_file, case):
     r = cfg(*validation_cases()[case])
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert r.stderr.startswith("ERROR:")
+    assert VALIDATION_MESSAGES[case] in r.stderr
     assert cfg_file.read_bytes() == before
 
 
@@ -257,3 +274,146 @@ def test_config_env_override(cfg, tmp_path, monkeypatch):
     monkeypatch.setenv("WORK_SUMMARY_CONFIG", str(other))
     assert cfg("init").returncode == 0
     assert other.exists()
+
+
+# --------------------------------------------------------------------------- names, duplicates, hand edits
+
+@pytest.mark.parametrize("name", ["a b", "_x", ".x", "a/b", "caf\u00e9", "a:b"])
+def test_client_and_mailbox_names_are_file_safe(cfg, cfg_file, name):
+    two_clients(cfg)
+    before = cfg_file.read_bytes()
+    r = cfg("client", "add", name)
+    assert r.returncode == 1 and "letters, digits" in r.stderr
+    r = cfg("mailbox", "add", name, "--client", "vigilix", "--set", "address=a@vigilix.com", "--set", "backend=graph")
+    assert r.returncode == 1 and "letters, digits" in r.stderr
+    assert cfg_file.read_bytes() == before
+
+
+def test_file_safe_names_are_accepted(cfg):
+    two_clients(cfg)
+    assert cfg("client", "add", "Acme_Corp-2.0").returncode == 0
+    assert cfg("mailbox", "add", "work.mail-1", "--client", "vigilix", "--set", "address=a@vigilix.com",
+               "--set", "backend=graph").returncode == 0
+
+
+def test_names_that_differ_only_by_case_are_duplicates(cfg, cfg_file):
+    two_clients(cfg)
+    before = cfg_file.read_bytes()
+    r = cfg("client", "add", "Vigilix")
+    assert r.returncode == 1 and "differ only by case" in r.stderr
+    assert cfg_file.read_bytes() == before
+    args = ["--set", "address=a@x.com", "--set", "backend=graph"]
+    assert cfg("mailbox", "add", "mail", "--client", "vigilix", *args).returncode == 0
+    r = cfg("mailbox", "add", "MAIL", "--client", "flairstech", *args)
+    assert r.returncode == 1 and "duplicate mailbox name" in r.stderr
+
+
+def test_a_domain_or_author_email_belongs_to_one_client(cfg, cfg_file):
+    two_clients(cfg)
+    assert cfg("author-email", "add", "Me@Example.com", "--client", "vigilix").returncode == 0
+    before = cfg_file.read_bytes()
+    r = cfg("domain", "add", "VIGILIX.com", "--client", "flairstech")
+    assert r.returncode == 1 and "domain 'VIGILIX.com' is listed in clients 'vigilix' and 'flairstech'" in r.stderr
+    r = cfg("domain", "add", "@Vigilix.com", "--client", "flairstech")
+    assert r.returncode == 1 and "each belongs to one client" in r.stderr
+    r = cfg("author-email", "add", "me@example.COM", "--client", "flairstech")
+    assert r.returncode == 1 and "author email 'me@example.COM' is listed in clients 'vigilix' and 'flairstech'" in r.stderr
+    assert cfg_file.read_bytes() == before
+
+
+HAND_EDITS = {
+    "empty-work-week": ("clients.acme.work_week", [], "work_week must be a non-empty list"),
+    "repo-not-an-object": ("clients.acme.repos", ["portal"], "repos[0] needs a name"),
+    "rule-client-a-list": ("rules", [{"name": "r", "match": {"meeting_title": "x"}, "client": ["acme"]}],
+                           "rule 'r': unknown client ['acme']"),
+    "domains-a-string": ("clients.acme.domains", "acme.com", "domains must be a list of strings"),
+}
+
+
+def hand_edited(cfg_file, path, value):
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    data = wsconfig.default_config()
+    data["clients"]["acme"] = {"domains": ["acme.com"], "timezone": "UTC", "work_week": ["mon"],
+                               "author_emails": [], "repos": [], "mailboxes": [], "jira": [],
+                               "bitbucket": [], "transcript_folders": []}
+    node, parts = data, path.split(".")
+    for part in parts[:-1]:
+        node = node[part]
+    node[parts[-1]] = value
+    cfg_file.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_load_valid_config_lists_every_problem(cfg_file):
+    hand_edited(cfg_file, "clients.acme.work_week", [])
+    data = json.loads(cfg_file.read_text(encoding="utf-8"))
+    data["clients"]["acme"]["domains"] = "acme.com"
+    cfg_file.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(wsconfig.ConfigError) as info:
+        wsconfig.load_valid_config()
+    message = str(info.value)
+    assert str(cfg_file) in message and "work_week must be a non-empty list" in message
+    assert "domains must be a list of strings" in message
+
+
+@pytest.mark.parametrize("case", sorted(HAND_EDITS))
+def test_validate_config_survives_hand_edits(cfg_file, case):
+    path, value, expected = HAND_EDITS[case]
+    hand_edited(cfg_file, path, value)
+    errors = wsconfig.validate_config(json.loads(cfg_file.read_text(encoding="utf-8")))
+    assert any(expected in e for e in errors), errors
+
+
+@pytest.mark.parametrize("case", sorted(HAND_EDITS))
+def test_scripts_report_a_bad_config_instead_of_a_traceback(run_script, cfg_file, tmp_path, case):
+    path, value, expected = HAND_EDITS[case]
+    hand_edited(cfg_file, path, value)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "run.json").write_text(json.dumps({"created": "2026-12-11T15:00:00+00:00"}), encoding="utf-8")
+    (run / "hours-items.jsonl").write_text("", encoding="utf-8")
+    calls = [
+        ("collect.py", "run", "--period", "today", "--sources", "git", "--run", tmp_path / "new"),
+        ("timesheet.py", "estimate", "--run", run),
+        ("assign.py", "--run", run, "--client", "acme"),  # last of the two: it clears hours-items.jsonl
+        ("auth.py", "status"),
+        ("config.py", "check"),
+    ]
+    for call in calls:
+        r = run_script(*call)
+        assert r.returncode == 1, (call, r.stdout, r.stderr)
+        assert r.stderr.startswith("ERROR:") and expected in r.stderr and "Traceback" not in r.stderr, (call, r.stderr)
+
+
+def test_scripts_load_the_config_through_the_validating_loader():
+    from pathlib import Path
+
+    scripts = Path(wsconfig.__file__).resolve().parent.parent
+    for name in ("collect.py", "assign.py", "timesheet.py", "render.py", "auth.py"):
+        text = (scripts / name).read_text(encoding="utf-8")
+        assert "load_valid_config" in text, name
+        allowed = 1 if name == "auth.py" else 0  # auth.py's workspace spelling lookup is best effort
+        assert text.count("load_config(") == allowed, name
+
+
+def test_rule_cannot_go_before_itself(cfg):
+    two_clients(cfg)
+    r = cfg("rule", "add", "a", "--before", "a", "--set", 'match={"meeting_title":"a"}', "--set", "client=vigilix")
+    assert r.returncode == 2 and "cannot be placed before itself" in r.stderr
+
+
+def test_local_zone_falls_back_to_utc_with_a_warning(monkeypatch, capsys):
+    def broken():
+        raise RuntimeError("no zone")
+
+    monkeypatch.setattr(tzlocal, "get_localzone_name", broken)
+    assert wsconfig._local_zone() == "UTC"
+    err = capsys.readouterr().err
+    assert err.startswith("WARNING:") and "UTC" in err and "timezone=" in err
+
+
+def test_client_add_prints_the_stored_zone(cfg):
+    assert cfg("init").returncode == 0
+    r = cfg("client", "add", "acme", "--set", "timezone=Africa/Cairo")
+    assert r.stdout.strip() == "added client acme (time zone Africa/Cairo)"
+    r = cfg("client", "add", "local")
+    assert r.stdout.strip() == f"added client local (time zone {tzlocal.get_localzone_name()})"

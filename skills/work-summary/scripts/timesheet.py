@@ -189,7 +189,7 @@ def cmd_estimate(a) -> int:
     if not items_path.is_file():
         raise RuntimeFailure(f"no {items_path}; run assign.py --run {run_dir} first")
     run_meta = read_json(run_dir / RUN_FILE)
-    cfg = wsconfig.load_config()
+    cfg = wsconfig.load_valid_config()
     created = run_meta.get("created") if isinstance(run_meta, dict) else None
     now = parse_source_time(created)
     if now is None:
@@ -232,7 +232,7 @@ def cmd_adjust(a) -> int:
         names = sorted({r.client for r in chosen})
         if len(names) > 1:
             raise UsageError(f"{day} has rows for several clients ({', '.join(names)}); pass --client")
-        step = wsconfig.load_config()["settings"]["hours"]["round_to_hours"]
+        step = wsconfig.load_valid_config()["settings"]["hours"]["round_to_hours"]
         spread_total(chosen, total, step)
     write_json(run_dir / PROPOSED_FILE, [asdict(r) for r in rows])
     print_table(rows)

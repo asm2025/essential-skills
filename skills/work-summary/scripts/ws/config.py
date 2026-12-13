@@ -7,6 +7,8 @@ inside the client object, in the containers named in ENTITIES.
 
 import copy
 import json
+import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -23,6 +25,7 @@ DEFAULT_FOLDERS = ["Sent Items", "Inbox", "Inbox/*"]
 BACKENDS = ["outlook-desktop", "graph"]
 LEVELS = ["full", "summary", "hours"]
 ROW_PER = ["report", "client", "item"]
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 RULE_MATCH_KEYS = ["meeting_title", "email_subject", "attendee", "repo_path"]
 HOURS_DEFAULTS = {
     "session_gap_minutes": 120,
@@ -66,12 +69,18 @@ class EntitySpec:
 
 
 def _local_zone() -> str:
+    """This machine's IANA zone; UTC, with a warning on stderr, when it cannot be found."""
     try:
         import tzlocal
         name = tzlocal.get_localzone_name()
         ZoneInfo(name)
         return name
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - tzlocal or tzdata missing, or an unknown zone name
+        print(
+            f"WARNING: cannot find this machine's time zone ({type(exc).__name__}); using UTC. "
+            "Set the client's zone with --set timezone=<IANA name>.",
+            file=sys.stderr,
+        )
         return "UTC"
 
 
@@ -213,185 +222,253 @@ def _is_number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def validate_config(cfg: dict) -> list:
-    """One message per problem; an empty list means the config is valid."""
-    errors: list = []
-    add = errors.append
+def _valid_name(value) -> bool:
+    """A client or mailbox name: it becomes a file or folder name, so only letters, digits, . _ -."""
+    return isinstance(value, str) and NAME_RE.match(value) is not None
 
-    if cfg.get("version") != VERSION:
-        add(f"version must be {VERSION}, got {cfg.get('version')!r}")
 
+def _check_unique_names(names, what: str, add) -> None:
+    """Names that differ only by case (they would share a file on Windows and macOS) are duplicates."""
+    seen: dict = {}
+    for name in names:
+        if isinstance(name, str):
+            first = seen.setdefault(name.casefold(), name)
+            if first != name:
+                add(f"{what} names {first!r} and {name!r} differ only by case")
+
+
+def _validate_settings(cfg: dict, clients: dict, add) -> None:
     me = cfg.get("me")
     if not isinstance(me, dict):
         add("me must be an object")
     elif me.get("name") is not None and not _is_str(me["name"]):
         add("me.name must be a non-empty string")
 
+    settings = cfg.get("settings")
+    if not isinstance(settings, dict):
+        add("settings must be an object")
+        return
+    for key in ("output_dir", "default_client"):
+        if settings.get(key) is not None and not _is_str(settings[key]):
+            add(f"settings.{key} must be a string or null")
+    if _is_str(settings.get("default_client")) and settings["default_client"] not in clients:
+        add(f"settings.default_client {settings['default_client']!r} is not a configured client")
+    if not isinstance(settings.get("allow_plaintext_token_cache"), bool):
+        add("settings.allow_plaintext_token_cache must be true or false")
+    hours = settings.get("hours")
+    if not isinstance(hours, dict):
+        add("settings.hours must be an object")
+        return
+    for key in HOURS_DEFAULTS:
+        value = hours.get(key)
+        if not _is_number(value) or value <= 0:
+            add(f"settings.hours.{key} must be a positive number, got {value!r}")
+
+
+def _validate_mailbox(mb: dict, where: str, add) -> None:
+    label = f"{where}: mailbox {mb['name']!r}"
+    if not _valid_name(mb["name"]):
+        add(f"{label}: the name may use only letters, digits, '.', '_' and '-', and starts with a letter or digit")
+    if not _is_str(mb.get("address")) or "@" not in mb["address"]:
+        add(f"{label}: address must be an email address")
+    if mb.get("backend") not in BACKENDS:
+        add(f"{label}: backend must be one of {', '.join(BACKENDS)}, got {mb.get('backend')!r}")
+    if not _is_str_list(mb.get("folders")):
+        add(f"{label}: folders must be a list of strings")
+    if mb.get("client_id") is not None and not _is_str(mb["client_id"]):
+        add(f"{label}: client_id must be a string or null")
+    for flag in ("teams", "calendar", "transcripts"):
+        if not isinstance(mb.get(flag), bool):
+            add(f"{label}: {flag} must be true or false")
+    if mb.get("transcripts") is True and mb.get("backend") != "graph":
+        add(f"{label}: transcripts needs the graph backend, not {mb.get('backend')!r}")
+
+
+def _validate_client(cname: str, client: dict, mailbox_names: dict, add) -> None:
+    where = f"client {cname!r}"
+    if not _valid_name(cname):
+        add(f"{where}: the name may use only letters, digits, '.', '_' and '-', and starts with a letter or digit")
+    if not _is_str_list(client.get("domains")):
+        add(f"{where}: domains must be a list of strings")
+    tz = client.get("timezone")
+    if tz is not None:
+        try:
+            if not _is_str(tz):
+                raise ZoneInfoNotFoundError(tz)
+            ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            add(f"{where}: unknown time zone {tz!r}")
+    ww = client.get("work_week")
+    if not isinstance(ww, list) or not ww:
+        add(f"{where}: work_week must be a non-empty list of days ({', '.join(WEEKDAYS)})")
+    else:
+        bad = [d for d in ww if d not in WEEKDAYS]
+        if bad:
+            add(f"{where}: unknown work_week day(s) {', '.join(map(repr, bad))}; use {', '.join(WEEKDAYS)}")
+        if len(set(ww)) != len(ww):
+            add(f"{where}: work_week lists a day twice")
+    if not _is_str_list(client.get("author_emails")):
+        add(f"{where}: author_emails must be a list of strings")
+    if not _is_str_list(client.get("transcript_folders")):
+        add(f"{where}: transcript_folders must be a list of strings")
+
+    def objects(container: str, key: str):
+        items = client.get(container)
+        if not isinstance(items, list):
+            add(f"{where}: {container} must be a list")
+            return []
+        seen, good = set(), []
+        for i, item in enumerate(items):
+            if not isinstance(item, dict) or not _is_str(item.get(key)):
+                add(f"{where}: {container}[{i}] needs a {key}")
+                continue
+            if item[key] in seen:
+                add(f"{where}: duplicate {container} {key} {item[key]!r}")
+            seen.add(item[key])
+            good.append(item)
+        return good
+
+    for repo in objects("repos", "name"):
+        if not _is_str(repo.get("path")):
+            add(f"{where}: repo {repo['name']!r} needs a path")
+    for mb in objects("mailboxes", "name"):
+        mname = mb["name"]
+        if mname.casefold() in mailbox_names:
+            add(f"duplicate mailbox name {mname!r} (in clients {mailbox_names[mname.casefold()]!r} and {cname!r})")
+        mailbox_names.setdefault(mname.casefold(), cname)
+        _validate_mailbox(mb, where, add)
+    for jira in objects("jira", "site"):
+        if not _is_str_list(jira.get("projects")):
+            add(f"{where}: jira {jira['site']!r}: projects must be a list of strings")
+    for bb in objects("bitbucket", "workspace"):
+        if not _is_str(bb.get("email")):
+            add(f"{where}: bitbucket {bb['workspace']!r} needs an email")
+
+
+def _check_no_shared_values(clients: dict, field: str, normalize, what: str, add) -> None:
+    """A domain or author email may belong to one client only, compared without case."""
+    owners: dict = {}
+    for cname, client in clients.items():
+        if not isinstance(client, dict) or not _is_str_list(client.get(field)):
+            continue
+        for value in client[field]:
+            key = normalize(value)
+            if key in owners:
+                where = "twice in" if owners[key] == cname else f"in clients {owners[key]!r} and"
+                add(f"{what} {value!r} is listed {where} {cname!r}; each belongs to one client")
+            else:
+                owners[key] = cname
+
+
+def _validate_clients(clients: dict, add) -> None:
+    mailbox_names: dict = {}
+    for cname, client in clients.items():
+        if not isinstance(client, dict):
+            add(f"client {cname!r} must be an object")
+            continue
+        _validate_client(cname, client, mailbox_names, add)
+    _check_unique_names(clients, "client", add)
+    _check_no_shared_values(clients, "domains", lambda d: d.strip().lower().lstrip("@"), "domain", add)
+    _check_no_shared_values(clients, "author_emails", lambda e: e.strip().lower(), "author email", add)
+
+
+def _validate_audiences(audiences, clients: dict, add) -> None:
+    if not isinstance(audiences, dict):
+        add("audiences must be an object")
+        return
+    for aname, aud in audiences.items():
+        if not isinstance(aud, dict) or not isinstance(aud.get("clients"), dict):
+            add(f"audience {aname!r}: needs a clients object")
+            continue
+        for cname, level in aud["clients"].items():
+            if cname not in clients:
+                add(f"audience {aname!r}: unknown client {cname!r}")
+            if level not in LEVELS:
+                add(f"audience {aname!r}: level for {cname!r} must be one of {', '.join(LEVELS)}, got {level!r}")
+
+
+def _validate_targets(targets, add) -> None:
+    if not isinstance(targets, dict):
+        add("targets must be an object")
+        return
+    for tname, t in targets.items():
+        label = f"target {tname!r}"
+        if not isinstance(t, dict):
+            add(f"{label} must be an object")
+            continue
+        if t.get("sheet") is not None and not _is_str(t["sheet"]):
+            add(f"{label}: sheet must be a string or null")
+        hr = t.get("header_row")
+        if not isinstance(hr, int) or isinstance(hr, bool) or hr < 1:
+            add(f"{label}: header_row must be a whole number of 1 or more, got {hr!r}")
+        if t.get("row_per") not in ROW_PER:
+            add(f"{label}: row_per must be one of {', '.join(ROW_PER)}, got {t.get('row_per')!r}")
+        if t.get("row_per") == "item" and not _is_str(t.get("section")):
+            add(f"{label}: row_per item needs a section")
+        if t.get("section") is not None and not _is_str(t["section"]):
+            add(f"{label}: section must be a string or null")
+        cols = t.get("columns")
+        if not isinstance(cols, dict) or not all(isinstance(v, str) for v in cols.values()):
+            add(f"{label}: columns must map column names to template strings")
+
+
+def _validate_rules(rules, clients: dict, add) -> None:
+    if not isinstance(rules, list):
+        add("rules must be a list")
+        return
+    seen = set()
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict) or not _is_str(rule.get("name")):
+            add(f"rules[{i}] needs a name")
+            continue
+        label = f"rule {rule['name']!r}"
+        if rule["name"] in seen:
+            add(f"duplicate rule name {rule['name']!r}")
+        seen.add(rule["name"])
+        match = rule.get("match")
+        if not isinstance(match, dict) or not match:
+            add(f"{label}: match must be a non-empty object")
+        else:
+            for key, value in match.items():
+                if key not in RULE_MATCH_KEYS:
+                    add(f"{label}: unknown match key {key!r}; use {', '.join(RULE_MATCH_KEYS)}")
+                elif not _is_str(value):
+                    add(f"{label}: match {key} must be a non-empty string")
+        client = rule.get("client")
+        if not _is_str(client) or client not in clients:
+            add(f"{label}: unknown client {client!r}")
+
+
+def validate_config(cfg: dict) -> list:
+    """One message per problem; an empty list means the config is valid."""
+    errors: list = []
+    add = errors.append
+    if cfg.get("version") != VERSION:
+        add(f"version must be {VERSION}, got {cfg.get('version')!r}")
     clients = cfg.get("clients")
     if not isinstance(clients, dict):
         add("clients must be an object")
         clients = {}
-
-    settings = cfg.get("settings")
-    if not isinstance(settings, dict):
-        add("settings must be an object")
-    else:
-        for key in ("output_dir", "default_client"):
-            if settings.get(key) is not None and not _is_str(settings[key]):
-                add(f"settings.{key} must be a string or null")
-        if _is_str(settings.get("default_client")) and settings["default_client"] not in clients:
-            add(f"settings.default_client {settings['default_client']!r} is not a configured client")
-        if not isinstance(settings.get("allow_plaintext_token_cache"), bool):
-            add("settings.allow_plaintext_token_cache must be true or false")
-        hours = settings.get("hours")
-        if not isinstance(hours, dict):
-            add("settings.hours must be an object")
-        else:
-            for key in HOURS_DEFAULTS:
-                value = hours.get(key)
-                if not _is_number(value) or value <= 0:
-                    add(f"settings.hours.{key} must be a positive number, got {value!r}")
-
-    mailbox_names: dict = {}
-    for cname, client in clients.items():
-        where = f"client {cname!r}"
-        if not _is_str(cname):
-            add("a client name must be a non-empty string")
-        if not isinstance(client, dict):
-            add(f"{where} must be an object")
-            continue
-        if not _is_str_list(client.get("domains")):
-            add(f"{where}: domains must be a list of strings")
-        tz = client.get("timezone")
-        if tz is not None:
-            try:
-                if not _is_str(tz):
-                    raise ZoneInfoNotFoundError(tz)
-                ZoneInfo(tz)
-            except (ZoneInfoNotFoundError, ValueError, OSError):
-                add(f"{where}: unknown time zone {tz!r}")
-        ww = client.get("work_week")
-        if not isinstance(ww, list) or not ww:
-            add(f"{where}: work_week must be a non-empty list of days ({', '.join(WEEKDAYS)})")
-        else:
-            bad = [d for d in ww if d not in WEEKDAYS]
-            if bad:
-                add(f"{where}: unknown work_week day(s) {', '.join(map(repr, bad))}; use {', '.join(WEEKDAYS)}")
-            if len(set(ww)) != len(ww):
-                add(f"{where}: work_week lists a day twice")
-        if not _is_str_list(client.get("author_emails")):
-            add(f"{where}: author_emails must be a list of strings")
-        if not _is_str_list(client.get("transcript_folders")):
-            add(f"{where}: transcript_folders must be a list of strings")
-
-        def objects(container: str, key: str):
-            items = client.get(container)
-            if not isinstance(items, list):
-                add(f"{where}: {container} must be a list")
-                return []
-            seen, good = set(), []
-            for i, item in enumerate(items):
-                if not isinstance(item, dict) or not _is_str(item.get(key)):
-                    add(f"{where}: {container}[{i}] needs a {key}")
-                    continue
-                if item[key] in seen:
-                    add(f"{where}: duplicate {container} {key} {item[key]!r}")
-                seen.add(item[key])
-                good.append(item)
-            return good
-
-        for repo in objects("repos", "name"):
-            if not _is_str(repo.get("path")):
-                add(f"{where}: repo {repo['name']!r} needs a path")
-        for mb in objects("mailboxes", "name"):
-            mname = mb["name"]
-            label = f"{where}: mailbox {mname!r}"
-            if mname in mailbox_names:
-                add(f"duplicate mailbox name {mname!r} (in clients {mailbox_names[mname]!r} and {cname!r})")
-            mailbox_names.setdefault(mname, cname)
-            if not _is_str(mb.get("address")) or "@" not in mb["address"]:
-                add(f"{label}: address must be an email address")
-            if mb.get("backend") not in BACKENDS:
-                add(f"{label}: backend must be one of {', '.join(BACKENDS)}, got {mb.get('backend')!r}")
-            if not _is_str_list(mb.get("folders")):
-                add(f"{label}: folders must be a list of strings")
-            if mb.get("client_id") is not None and not _is_str(mb["client_id"]):
-                add(f"{label}: client_id must be a string or null")
-            for flag in ("teams", "calendar", "transcripts"):
-                if not isinstance(mb.get(flag), bool):
-                    add(f"{label}: {flag} must be true or false")
-            if mb.get("transcripts") is True and mb.get("backend") != "graph":
-                add(f"{label}: transcripts needs the graph backend, not {mb.get('backend')!r}")
-        for jira in objects("jira", "site"):
-            if not _is_str_list(jira.get("projects")):
-                add(f"{where}: jira {jira['site']!r}: projects must be a list of strings")
-        for bb in objects("bitbucket", "workspace"):
-            if not _is_str(bb.get("email")):
-                add(f"{where}: bitbucket {bb['workspace']!r} needs an email")
-
-    audiences = cfg.get("audiences")
-    if not isinstance(audiences, dict):
-        add("audiences must be an object")
-    else:
-        for aname, aud in audiences.items():
-            if not isinstance(aud, dict) or not isinstance(aud.get("clients"), dict):
-                add(f"audience {aname!r}: needs a clients object")
-                continue
-            for cname, level in aud["clients"].items():
-                if cname not in clients:
-                    add(f"audience {aname!r}: unknown client {cname!r}")
-                if level not in LEVELS:
-                    add(f"audience {aname!r}: level for {cname!r} must be one of {', '.join(LEVELS)}, got {level!r}")
-
-    targets = cfg.get("targets")
-    if not isinstance(targets, dict):
-        add("targets must be an object")
-    else:
-        for tname, t in targets.items():
-            label = f"target {tname!r}"
-            if not isinstance(t, dict):
-                add(f"{label} must be an object")
-                continue
-            if t.get("sheet") is not None and not _is_str(t["sheet"]):
-                add(f"{label}: sheet must be a string or null")
-            hr = t.get("header_row")
-            if not isinstance(hr, int) or isinstance(hr, bool) or hr < 1:
-                add(f"{label}: header_row must be a whole number of 1 or more, got {hr!r}")
-            if t.get("row_per") not in ROW_PER:
-                add(f"{label}: row_per must be one of {', '.join(ROW_PER)}, got {t.get('row_per')!r}")
-            if t.get("row_per") == "item" and not _is_str(t.get("section")):
-                add(f"{label}: row_per item needs a section")
-            if t.get("section") is not None and not _is_str(t["section"]):
-                add(f"{label}: section must be a string or null")
-            cols = t.get("columns")
-            if not isinstance(cols, dict) or not all(isinstance(v, str) for v in cols.values()):
-                add(f"{label}: columns must map column names to template strings")
-
-    rules = cfg.get("rules")
-    if not isinstance(rules, list):
-        add("rules must be a list")
-    else:
-        seen = set()
-        for i, rule in enumerate(rules):
-            if not isinstance(rule, dict) or not _is_str(rule.get("name")):
-                add(f"rules[{i}] needs a name")
-                continue
-            label = f"rule {rule['name']!r}"
-            if rule["name"] in seen:
-                add(f"duplicate rule name {rule['name']!r}")
-            seen.add(rule["name"])
-            match = rule.get("match")
-            if not isinstance(match, dict) or not match:
-                add(f"{label}: match must be a non-empty object")
-            else:
-                for key, value in match.items():
-                    if key not in RULE_MATCH_KEYS:
-                        add(f"{label}: unknown match key {key!r}; use {', '.join(RULE_MATCH_KEYS)}")
-                    elif not _is_str(value):
-                        add(f"{label}: match {key} must be a non-empty string")
-            if rule.get("client") not in clients:
-                add(f"{label}: unknown client {rule.get('client')!r}")
+    _validate_settings(cfg, clients, add)
+    _validate_clients(clients, add)
+    _validate_audiences(cfg.get("audiences"), clients, add)
+    _validate_targets(cfg.get("targets"), add)
+    _validate_rules(cfg.get("rules"), clients, add)
     return errors
+
+
+def load_valid_config(path: Path | None = None) -> dict:
+    """`load_config`, then `validate_config`: a hand-edited config with a mistake stops the script
+    with one message that lists every problem, instead of a traceback somewhere later."""
+    cfg = load_config(path)
+    errors = validate_config(cfg)
+    if errors:
+        where = Path(path) if path is not None else config_path()
+        raise ConfigError(
+            f"the config at {where} is invalid; fix it with config.py or by hand:\n"
+            + "\n".join(f"  - {e}" for e in errors)
+        )
+    return cfg
 
 
 # --------------------------------------------------------------------------- entity CRUD
@@ -541,7 +618,9 @@ def list_entities(cfg: dict, entity: str, client: str | None) -> list:
 def insert_rule_before(cfg: dict, name: str, before: str) -> None:
     """Move the (just added, last) rule `name` so it comes before rule `before`."""
     rules = cfg["rules"]
-    target = next((i for i, r in enumerate(rules) if r["name"] == before and r["name"] != name), None)
+    if before == name:
+        raise UsageError(f"--before: rule {name!r} cannot be placed before itself")
+    target = next((i for i, r in enumerate(rules) if r["name"] == before), None)
     if target is None:
         raise UsageError(f"--before: unknown rule {before!r}")
     rule = rules.pop(next(i for i, r in enumerate(rules) if r["name"] == name))

@@ -105,7 +105,7 @@ def cmd_check() -> int:
     from ws.sources import CONFIGURED, ORDER, PROBES
     from ws.sources.base import SourceState, state_line
 
-    cfg = wsconfig.load_config()
+    cfg = wsconfig.load_valid_config()
     ready = skipped = not_configured = 0
     for source in ORDER:
         for name, client_cfg in cfg["clients"].items():
@@ -152,9 +152,7 @@ def cmd_mailbox_folders(a) -> int:
             raise RuntimeFailure("list folders through the connector")
         else:
             raise RuntimeFailure(f"cannot list the folders of a {backend!r} mailbox")
-    except SourceUnavailable as exc:
-        raise RuntimeFailure(exc.reason) from exc
-    except TargetUnavailable as exc:
+    except (SourceUnavailable, TargetUnavailable) as exc:
         raise RuntimeFailure(exc.reason) from exc
     except GraphError as exc:
         raise RuntimeFailure(str(exc)) from exc
@@ -196,11 +194,12 @@ def cmd_entity(a) -> int:
         return 0
     values = wsconfig.parse_entity_values(spec.name, a.sets)
     if a.action == "add":
-        wsconfig.add_entity(cfg, spec.name, a.key, values, a.client)
+        entry = wsconfig.add_entity(cfg, spec.name, a.key, values, a.client)
         if a.before:
             wsconfig.insert_rule_before(cfg, a.key, a.before)
         commit(cfg)
-        print(f"added {spec.name} {a.key}")
+        zone = f" (time zone {entry['timezone']})" if spec.name == "client" else ""
+        print(f"added {spec.name} {a.key}{zone}")
     else:
         wsconfig.update_entity(cfg, spec.name, a.key, values, a.client)
         commit(cfg)

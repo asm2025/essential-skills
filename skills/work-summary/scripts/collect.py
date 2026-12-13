@@ -183,7 +183,7 @@ def new_run_folder(text: str | None) -> Path:
 
 
 def cmd_run(a) -> int:
-    cfg = wsconfig.load_config()
+    cfg = wsconfig.load_valid_config()
     known_clients = list(cfg["clients"])
     if not known_clients:
         raise RuntimeFailure("no clients configured; run config.py client add")

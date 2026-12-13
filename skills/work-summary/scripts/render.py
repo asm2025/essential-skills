@@ -225,7 +225,7 @@ def cmd_file(a) -> int:
     if a.target and extension == "md":
         raise UsageError("targets need .xlsx or .csv")
     loaded = load_and_validate(a)
-    cfg = wsconfig.load_config() if (a.target or is_bare_type(a.out)) else {}
+    cfg = wsconfig.load_valid_config() if (a.target or is_bare_type(a.out)) else {}
     tables = target = None
     if extension != "md":
         target = named_target(a.target, cfg) if a.target else None
