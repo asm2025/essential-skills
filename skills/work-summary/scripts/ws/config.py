@@ -413,7 +413,8 @@ def _validate_draft_mailbox(aname: str, draft, backends: dict, add) -> None:
         add(f"audience {aname!r}: draft_mailbox must be a mailbox name or null, got {draft!r}")
     elif draft not in backends:
         add(f"{label} is not a mailbox in the config")
-    elif backends[draft] != "outlook-desktop":
+    elif backends[draft] in BACKENDS and backends[draft] != "outlook-desktop":
+        # a missing or unknown backend is reported by the mailbox's own check
         add(f"{label} needs the outlook-desktop backend, not {backends[draft]!r}")
 
 

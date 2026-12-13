@@ -363,6 +363,8 @@ HAND_EDITS = {
     "domains-a-string": ("clients.acme.domains", "acme.com", "domains must be a list of strings"),
     "dangling-draft-mailbox": ("audiences.team", {"clients": {"acme": "full"}, "draft_mailbox": "gone"},
                                "audience 'team': draft_mailbox 'gone' is not a mailbox in the config"),
+    "draft-mailbox-not-a-string": ("audiences.team", {"clients": {"acme": "full"}, "draft_mailbox": 5},
+                                   "audience 'team': draft_mailbox must be a mailbox name or null, got 5"),
 }
 
 
@@ -553,3 +555,22 @@ def test_hand_edited_dangling_draft_mailbox(cfg_file):
     with pytest.raises(wsconfig.ConfigError) as info:
         wsconfig.load_valid_config()
     assert "audience 'team': draft_mailbox 'gone' is not a mailbox in the config" in str(info.value)
+
+
+def test_draft_mailbox_without_a_backend_reports_the_mailbox_not_a_backend_message(cfg_file):
+    hand_edited(cfg_file, "audiences.team", {"clients": {"acme": "full"}, "draft_mailbox": "m"})
+    data = json.loads(cfg_file.read_text(encoding="utf-8"))
+    data["clients"]["acme"]["mailboxes"] = [{"name": "m", "address": "a@acme.com", "folders": [],
+                                              "teams": True, "calendar": True, "transcripts": False}]
+    errors = wsconfig.validate_config(data)
+    assert any("mailbox 'm': backend must be one of" in e for e in errors), errors
+    assert not any("draft_mailbox" in e for e in errors), errors
+
+
+def test_a_draft_mailbox_can_be_set_and_cleared(cfg, cfg_file):
+    draft_mailbox_config(cfg)
+    assert cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=flairstech-mail").returncode == 0
+    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] == "flairstech-mail"
+    r = cfg("audience", "update", "vigilix-only", "--set", "draft_mailbox=null")
+    assert r.returncode == 0, r.stderr
+    assert read(cfg_file)["audiences"]["vigilix-only"]["draft_mailbox"] is None
