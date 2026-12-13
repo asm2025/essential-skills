@@ -133,6 +133,8 @@ Page with `nextPageToken`.
 | | `title`, `project`, `refs`, `link` | As for the issue |
 | | `detail` | `logged 1h 30m`, then the worklog comment on one line |
 
+An issue can come back from several queries. Run the queries in the order above, with the open-issues query last, write each issue once, and skip a key you have already written: the first item of a repeated id wins (`assign.py` keeps the first and counts the rest as `duplicate_ids`), so the version from the period queries (its real `updated` time, no `upcoming` flag) must be written before the open-issues version (the run's time, `upcoming`). An open issue the period touched is therefore never flagged `upcoming`.
+
 A `jira_worklog` item counts hours only with an `end`, so always set `end = started + timeSpentSeconds`. Keep only worklogs whose author is the owner and whose `started` is in the period. A search result may carry only the first worklogs of an issue: when its worklog `total` is larger than the entries returned, say so in the state's `--reason`.
 
 ```bash
