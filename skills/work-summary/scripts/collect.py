@@ -13,7 +13,9 @@ sources.json (one state per source, client, and target). It prints RUN=<dir> and
 state: `<status> <source> <client> [<target>] <count> items | - <reason>`. A source with nothing
 configured for a client, or a target that cannot be read, is `skipped`; the exit is still 0. An
 unexpected error in a reader is `skipped` too (`- error: <Type>: <message>`), and sources.json is
-written after each source, so the run goes on and render still has its states.
+written after each source, so the run goes on and render still has its states. A meeting that
+starts after the run's start time gets the `upcoming` flag here whatever the reader did, so `--to`
+today or later never counts a meeting that has not happened.
 
 --period is one of today, yesterday, this-week (default), last-week, this-month, last-month,
 standup. --from and --to (YYYY-MM-DD, inclusive) replace it. --upcoming-days N also records
@@ -28,7 +30,8 @@ mailbox that has a cache is signed in with `auth.py login` as before.
 --run DIR must be a new folder or an empty one: a folder with anything in it is refused, so a run never
 mixes with an earlier run's files or with a folder that is not a run folder.
 
-note adds a state for a source read outside this script (a connector). cleanup deletes a run
+note adds a state for a source read outside this script (a connector); `--status skipped` needs
+--reason. cleanup deletes a run
 folder, and only a folder that holds run.json and nothing but the files a run makes (a foreign file
 or folder in it makes cleanup refuse and delete nothing).
 Exit: 0 success, 1 runtime error, 2 usage error.
@@ -39,7 +42,7 @@ import json
 import shutil
 import sys
 import tempfile
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -51,6 +54,7 @@ from ws.fsutil import write_json_atomic  # noqa: E402
 from ws.items import write_items  # noqa: E402
 from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
 from ws.runfolder import RUN_FILE, SOURCES_FILE, foreign_entries  # noqa: E402
+from ws.times import parse_source_time  # noqa: E402
 from ws.sources import CONFIGURED, READERS  # noqa: E402
 from ws.sources.base import (  # noqa: E402
     RunContext,
@@ -136,6 +140,21 @@ def sign_in_choice(text: str | None, cfg: dict, clients: list):
             f"(graph mailboxes: {', '.join(known)})"
         )
     return frozenset(names)
+
+
+def flag_upcoming(items: list, now: datetime) -> list:
+    """Items with the `upcoming` flag added to every meeting that starts after `now`.
+
+    Done here, once, whatever the reader did: a period that runs to today or later (`--to`) reads
+    events that have not happened yet, and they must never count as work done or as "done".
+    """
+    out = []
+    for item in items:
+        start = parse_source_time(item.start)
+        if item.kind == "meeting" and "upcoming" not in item.flags and start is not None and start > now:
+            item = replace(item, flags=[*item.flags, "upcoming"])
+        out.append(item)
+    return out
 
 
 def run_reader(reader, source: str, cfg: dict, client: str, client_cfg: dict, period, ctx: RunContext):
@@ -243,7 +262,7 @@ def cmd_run(a) -> int:
                     new = [SourceState(source, name, "", "skipped", 0, "not configured")]
                 else:
                     new, found = run_reader(READERS[source], source, cfg, name, client_cfg, periods[name], ctx)
-                    source_items.extend(found)
+                    source_items.extend(flag_upcoming(found, now))
                 states.extend(new)
                 for state in new:
                     print(state_line(state))
@@ -270,15 +289,20 @@ def require_run_folder(text: str) -> Path:
 
 
 def cmd_note(a) -> int:
+    if a.status == "skipped" and not (a.reason or "").strip():
+        raise UsageError("--status skipped needs --reason (the answer names it on the Sources: line)")
     run_dir = require_run_folder(a.run)
     path = run_dir / SOURCES_FILE
     states = []
     if path.exists():
         try:
             states = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             raise RuntimeFailure(f"cannot read {path}: {exc}") from exc
-    state = SourceState(a.source, a.client, "", a.status, a.count if a.status == "ok" else 0, a.reason)
+        if not isinstance(states, list) or not all(isinstance(s, dict) for s in states):
+            raise RuntimeFailure(f"{path} must hold a JSON list of states; it was not changed")
+    reason = a.reason.strip() if a.reason else None
+    state = SourceState(a.source, a.client, "", a.status, a.count if a.status == "ok" else 0, reason)
     states.append(asdict(state))
     write_json(path, states)
     print(state_line(state))

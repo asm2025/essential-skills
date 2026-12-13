@@ -154,6 +154,19 @@ def test_upcoming_window():
     assert end5 == datetime(2026, 12, 19, 0, 0, tzinfo=TORONTO)
 
 
+def test_upcoming_window_with_now_at_exactly_local_midnight():
+    midnight = datetime(2026, 12, 11, 0, 0, tzinfo=TORONTO)
+    start, end = upcoming_window(midnight, TORONTO, MON_FRI, 0)
+    assert start == midnight and end == datetime(2026, 12, 12, 0, 0, tzinfo=TORONTO)  # the whole of today
+    utc_midnight = midnight.astimezone(timezone.utc)  # the same instant, given in UTC
+    assert upcoming_window(utc_midnight, TORONTO, MON_FRI, 0)[1] == end
+
+
+def test_today_with_now_at_exactly_local_midnight_is_an_empty_period():
+    p = resolve("today", now=datetime(2026, 12, 11, 0, 0, tzinfo=TORONTO))
+    assert p.start == p.end and p.workdays == []
+
+
 def test_upcoming_window_converts_now_to_client_zone():
     cairo_now = datetime(2026, 12, 12, 3, 0, tzinfo=ZoneInfo("Africa/Cairo"))  # Fri 20:00 Toronto
     start, end = upcoming_window(cairo_now, TORONTO, MON_FRI, 0)

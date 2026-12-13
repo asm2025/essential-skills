@@ -91,7 +91,7 @@ Rows are per client, per day, per task. A task is a Jira issue when items share 
 Hours come from `timesheet.py estimate`, which reads `<run>/hours-items.jsonl` and `run.json`:
 
 - **Jira worklogs** replace the estimate for their task that day. The basis says "Jira worklog".
-- **Meetings:** the calendar event's start and end (accepted or organized, busy, timed, not canceled). A notetaker or transcript meeting with no calendar event uses the recording's length when it has an `end`.
+- **Meetings:** the calendar event's start and end (accepted or organized, busy, timed, not canceled). A notetaker or transcript meeting with no calendar event uses the recording's length when it has an `end`. A meeting still in progress when the run was created counts only up to that moment.
 - **Commits:** one work session while consecutive commits are less than `session_gap_minutes` apart, plus `session_lead_in_minutes` before the session's first commit.
 - **Sent emails:** `email_minutes` each, absorbed when they fall inside other work.
 - Counted once: where intervals overlap, the minutes go to one task by priority: Jira worklog, then meeting, then commit session, then email. A meeting during a coding session keeps its full length and the session loses those minutes.

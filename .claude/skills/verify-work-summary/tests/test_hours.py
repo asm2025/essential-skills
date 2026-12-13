@@ -158,6 +158,35 @@ def test_items_after_now_ignored():
     assert len(run(items)) == 2
 
 
+def test_a_meeting_in_progress_counts_only_up_to_now():
+    items = [meeting("m1", "10:00", "12:00", title="Long call")]
+    now = datetime(2026, 12, 7, 11, 0, tzinfo=timezone.utc)
+    (row,) = run(items, now=now)
+    assert row.proposed_hours == 1.0 and row.items == ["m1"]
+    assert run(items, now=datetime(2026, 12, 7, 10, 30, tzinfo=timezone.utc))[0].proposed_hours == 0.5
+    assert run(items)[0].proposed_hours == 2.0  # no clock: the meeting's own end
+    # a meeting that has ended is not shortened, and an item's own end is never moved
+    assert run(items, now=datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc))[0].proposed_hours == 2.0
+
+
+def test_a_transcript_in_progress_is_clamped_too():
+    items = [mk("t1", "transcript", at("10:00"), at("12:00"), title="Call", source="graph")]
+    (row,) = run(items, now=datetime(2026, 12, 7, 10, 30, tzinfo=timezone.utc))
+    assert row.proposed_hours == 0.5
+
+
+def test_now_at_exactly_midnight_cuts_a_meeting_across_it():
+    items = [mk("m1", "meeting", at("23:00"), at("01:00", day="2026-12-08"), title="Late call", source="graph")]
+    midnight = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+    rows = run(items, now=midnight)
+    assert [(r.date, r.proposed_hours) for r in rows] == [("2026-12-07", 1.0)]  # nothing for the day that has not begun
+
+
+def test_a_meeting_starting_exactly_now_counts_nothing_and_does_not_fail():
+    items = [mk("m1", "meeting", at("00:00", day="2026-12-08"), at("01:00", day="2026-12-08"), source="graph")]
+    assert run(items, now=datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)) == []
+
+
 def test_worklog_overrides():
     items = [
         commit("c1", "10:00", refs=["PMNV-33"], title="PMNV-33 fix login"),

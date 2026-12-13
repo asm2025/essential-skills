@@ -284,6 +284,10 @@ def estimate(
         start = _utc(item.start)
         if start is None or (now_utc is not None and start > now_utc):
             continue
+        if now_utc is not None and item.kind in _MEETING_KINDS:
+            end = _utc(item.end)
+            if end is not None and end > now_utc:  # in progress: it counts only up to now
+                item = replace(item, end=now_utc.isoformat())
         by_client.setdefault(item.client, []).append(item)
 
     rows: list[Row] = []

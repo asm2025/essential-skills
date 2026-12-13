@@ -417,3 +417,90 @@ def test_sign_in_rejects_names_that_are_not_graph_mailboxes(monkeypatch, tmp_pat
         with pytest.raises(UsageError, match="graph mailbox"):
             sign_in_seen(monkeypatch, tmp_path, "--sign-in", bad)
     assert not (tmp_path / "run").exists()
+
+
+# --------------------------------------------------------------------------- note edge cases
+
+def test_note_skipped_needs_a_reason(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    before = (run / "sources.json").read_bytes()
+    for extra in ([], ["--reason", "  "]):
+        r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix",
+                       "--status", "skipped", *extra)
+        assert r.returncode == 2 and "--reason" in r.stderr and "- None" not in r.stdout
+    assert (run / "sources.json").read_bytes() == before
+
+
+def test_note_rejects_a_sources_file_that_is_not_a_list(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    for text in ('{"a": 1}', "[1, 2]", "not json"):
+        (run / "sources.json").write_text(text, encoding="utf-8")
+        r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix", "--status", "ok")
+        assert r.returncode == 1 and r.stderr.startswith("ERROR:") and "Traceback" not in r.stderr
+        assert (run / "sources.json").read_text(encoding="utf-8") == text
+
+
+def test_note_default_count_is_zero(run_script, portal, tmp_path):
+    write_config({"vigilix": client([("portal", portal)])})
+    run = tmp_path / "run"
+    assert collect(run_script, "--run", run).returncode == 0
+    r = run_script("collect.py", "note", "--run", run, "--source", "jira", "--client", "vigilix", "--status", "ok")
+    assert r.returncode == 0 and r.stdout.strip() == "ok jira vigilix 0 items"
+    states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
+    assert states[-1]["count"] == 0
+
+
+def test_upcoming_days_zero_is_the_end_of_today(monkeypatch, tmp_path):
+    import collect as collect_module
+
+    seen = []
+    monkeypatch.setitem(collect_module.READERS, "git", lambda cfg, name, client_cfg, period, ctx: seen.append(ctx) or [])
+    monkeypatch.setitem(collect_module.CONFIGURED, "git", lambda client_cfg: True)
+    write_config({"vigilix": client(timezone="America/Toronto")})
+    run = tmp_path / "run"
+    assert collect_module.main(["run", "--period", "today", "--sources", "git", "--run", str(run), "--upcoming-days", "0"]) == 0
+    end = seen[0].upcoming_end["vigilix"]
+    now = seen[0].now
+    local = end.astimezone(end.tzinfo)
+    assert (local.hour, local.minute, local.second) == (0, 0, 0) and end > now
+    assert (end - now).total_seconds() <= 24 * 3600 + 3600
+    meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    assert meta["clients"]["vigilix"]["upcoming_end"] == end.isoformat()
+
+
+# --------------------------------------------------------------------------- the upcoming flag
+
+def test_meetings_after_now_get_the_upcoming_flag_whatever_the_reader_did(monkeypatch, tmp_path):
+    import collect as collect_module
+    from datetime import timedelta
+    from ws.items import Item, read_items
+
+    def reader(cfg, name, client_cfg, period, ctx):
+        def meeting(id, offset, **kw):
+            start = ctx.now + timedelta(minutes=offset)
+            return Item(id=id, source="graph", kind="meeting", start=start.isoformat(),
+                        end=(start + timedelta(hours=1)).isoformat(), title=id, **kw)
+
+        return [("t", [
+            meeting("past", -120), meeting("now", 0), meeting("later", 30), meeting("tomorrow", 24 * 60),
+            meeting("flagged", 60, flags=["upcoming", "important"]),
+            Item(id="mail", source="graph", kind="email_sent", start=(ctx.now + timedelta(minutes=30)).isoformat(),
+                 end=None, title="mail"),
+        ])]
+
+    write_config({"vigilix": client()})
+    monkeypatch.setitem(collect_module.READERS, "git", reader)
+    monkeypatch.setitem(collect_module.CONFIGURED, "git", lambda client_cfg: True)
+    run = tmp_path / "run"
+    # --to far ahead: the period reaches into the future, so the flag cannot come from the period
+    argv = ["run", "--from", "2026-12-07", "--to", "2099-01-01", "--sources", "git", "--run", str(run)]
+    assert collect_module.main(argv) == 0
+    flags = {i.id: i.flags for i in read_items(run / "items-git.jsonl")}
+    assert flags == {
+        "past": [], "now": [], "later": ["upcoming"], "tomorrow": ["upcoming"],
+        "flagged": ["upcoming", "important"], "mail": [],
+    }
