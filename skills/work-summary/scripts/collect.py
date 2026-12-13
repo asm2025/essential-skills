@@ -11,7 +11,9 @@ run resolves the period for each client (its time zone and work week), calls eac
 and writes DIR (default: a new temp folder): run.json (the periods), items-<source>.jsonl, and
 sources.json (one state per source, client, and target). It prints RUN=<dir> and one line per
 state: `<status> <source> <client> [<target>] <count> items | - <reason>`. A source with nothing
-configured for a client, or a target that cannot be read, is `skipped`; the exit is still 0.
+configured for a client, or a target that cannot be read, is `skipped`; the exit is still 0. An
+unexpected error in a reader is `skipped` too (`- error: <Type>: <message>`), and sources.json is
+written after each source, so the run goes on and render still has its states.
 
 --period is one of today, yesterday, this-week (default), last-week, this-month, last-month,
 standup. --from and --to (YYYY-MM-DD, inclusive) replace it. --upcoming-days N also records
@@ -39,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ws import config as wsconfig  # noqa: E402
 from ws.cli import ArgParser, RuntimeFailure, UsageError, run_main  # noqa: E402
+from ws.fsutil import write_json_atomic  # noqa: E402
 from ws.items import write_items  # noqa: E402
 from ws.period import PERIOD_WORDS, client_tz, resolve_period, upcoming_window  # noqa: E402
 from ws.runfolder import RUN_FILE, SOURCES_FILE, foreign_entries  # noqa: E402
@@ -49,6 +52,7 @@ from ws.sources.base import (  # noqa: E402
     SourceUnavailable,
     TargetUnavailable,
     state_line,
+    unexpected_reason,
 )
 
 
@@ -123,6 +127,8 @@ def run_reader(reader, source: str, cfg: dict, client: str, client_cfg: dict, pe
             states.append(SourceState(source, client, target, "ok", len(found)))
     except SourceUnavailable as exc:
         states.append(SourceState(source, client, "", "skipped", 0, exc.reason))
+    except Exception as exc:  # a bug or an odd answer in one reader must not stop the run
+        states.append(SourceState(source, client, "", "skipped", 0, unexpected_reason(exc)))
     return states, items
 
 
@@ -197,25 +203,32 @@ def cmd_run(a) -> int:
         run_dir=run_dir, deep=a.deep, now=now, upcoming_end=upcoming_ends if a.upcoming_days is not None else None
     )
     states: list[SourceState] = []
-    for source in sources:
-        source_items = []
-        for name in clients:
-            client_cfg = cfg["clients"][name]
-            if not CONFIGURED[source](client_cfg):
-                new = [SourceState(source, name, "", "skipped", 0, "not configured")]
-            else:
-                new, found = run_reader(READERS[source], source, cfg, name, client_cfg, periods[name], ctx)
-                source_items.extend(found)
-            states.extend(new)
-            for state in new:
-                print(state_line(state))
-        write_items(run_dir / f"items-{source}.jsonl", source_items)
-    write_json(run_dir / SOURCES_FILE, [asdict(s) for s in states])
+    try:
+        for source in sources:
+            source_items = []
+            for name in clients:
+                client_cfg = cfg["clients"][name]
+                if not CONFIGURED[source](client_cfg):
+                    new = [SourceState(source, name, "", "skipped", 0, "not configured")]
+                else:
+                    new, found = run_reader(READERS[source], source, cfg, name, client_cfg, periods[name], ctx)
+                    source_items.extend(found)
+                states.extend(new)
+                for state in new:
+                    print(state_line(state))
+            write_items(run_dir / f"items-{source}.jsonl", source_items)
+            write_states(run_dir, states)  # after each source: an abort later still leaves the states so far
+    finally:
+        write_states(run_dir, states)
     return 0
 
 
+def write_states(run_dir: Path, states: list) -> None:
+    write_json(run_dir / SOURCES_FILE, [asdict(s) for s in states])
+
+
 def write_json(path: Path, data) -> None:
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    write_json_atomic(path, data, what=str(path))
 
 
 def require_run_folder(text: str) -> Path:

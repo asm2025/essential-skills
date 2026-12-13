@@ -91,7 +91,7 @@ python <skill-dir>/scripts/collect.py run --period last-week --clients vigilix,f
 - Use `--period standup --upcoming-days 0` for a standup (since each client's last workday; "Today" sees the calendar to the end of today). Use `--upcoming-days 5` for a report ("Next steps" sees the next five workdays). Calendar events ahead carry the `upcoming` flag and never count hours.
 - `--deep` lets readers do fuller reads (full Teams transcripts, full transcript files). `--sources git,graph` limits the sources. `--run DIR` picks the run folder, which must be new or empty: a folder with anything in it is refused. Never reuse a run folder; leave `--run` out unless the owner names a place, and clean up the old one first.
 
-It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git vigilix portal 12 items`, or `skipped graph vigilix vigilix-graph - not signed in; run auth.py login vigilix-graph`. A skipped source is never an error: the run goes on, and the answer names it. A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below.
+It prints `RUN=<dir>` (the run folder: it holds email and meeting content) and one state line per source, client, and target: `ok git vigilix portal 12 items`, or `skipped graph vigilix vigilix-graph - not signed in; run auth.py login vigilix-graph`. A skipped source is never an error: the run goes on, and the answer names it (an unexpected reader failure is also a skipped state, `- error: <Type>: <message>`). A Graph mailbox that is not signed in is the owner's to fix: see "Signing in" below.
 
 ### 4  Read the connectors
 

@@ -16,6 +16,7 @@ from typing import Callable, Iterable, Iterator, Literal
 
 from ws.items import Item
 from ws.period import Period
+from ws.sources.text import one_line
 
 
 class SourceUnavailable(Exception):
@@ -68,6 +69,11 @@ Reader = Callable[[dict, str, dict, Period, RunContext], Iterable[tuple[str, lis
 Probe = Callable[[dict, str, dict], list[SourceState]]
 
 
+def unexpected_reason(exc: BaseException) -> str:
+    """`error: <Type>: <message>` on one line, for a reader failure nobody planned for."""
+    return "error: " + one_line(f"{type(exc).__name__}: {exc}")
+
+
 def state_line(state: SourceState) -> str:
     """`<status> <source> <client> [<target>] <count> items | - <reason>`, as collect and check print it."""
     parts = [state.status, state.source, state.client]
@@ -91,4 +97,9 @@ class TargetIterator:
 
     def __next__(self) -> tuple[str, list[Item]]:
         target, job = next(self._jobs)
-        return target, job()
+        try:
+            return target, job()
+        except TargetUnavailable:
+            raise
+        except Exception as exc:  # an unexpected bug in one target must not end the others
+            raise TargetUnavailable(target, unexpected_reason(exc)) from exc

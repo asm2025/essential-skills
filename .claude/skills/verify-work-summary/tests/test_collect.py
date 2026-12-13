@@ -280,3 +280,85 @@ def test_upcoming_end_reaches_the_readers_as_datetimes(monkeypatch, tmp_path):
     seen.clear()
     assert collect_module.main(argv + ["--run", str(tmp_path / "without")]) == 0
     assert seen[0].upcoming_end is None
+
+
+# --------------------------------------------------------------------------- unexpected reader errors
+
+def two_readers(monkeypatch, first, second=None):
+    import collect as collect_module
+
+    monkeypatch.setitem(collect_module.READERS, "git", first)
+    monkeypatch.setitem(collect_module.CONFIGURED, "git", lambda client_cfg: True)
+    if second is not None:
+        monkeypatch.setitem(collect_module.READERS, "github", second)
+        monkeypatch.setitem(collect_module.CONFIGURED, "github", lambda client_cfg: True)
+    return collect_module
+
+
+def test_unexpected_reader_error_is_a_skipped_state(monkeypatch, tmp_path, capsys):
+    from ws.items import Item
+
+    def broken(cfg, name, client_cfg, period, ctx):
+        raise KeyError("boom")
+
+    def fine(cfg, name, client_cfg, period, ctx):
+        return [("t", [Item(id="x", source="github", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, title="t")])]
+
+    write_config({"vigilix": client()})
+    collect_module = two_readers(monkeypatch, broken, fine)
+    run = tmp_path / "run"
+    argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git,github", "--run", str(run)]
+    assert collect_module.main(argv) == 0
+    out = capsys.readouterr().out
+    assert "skipped git vigilix - error: KeyError: 'boom'" in out.splitlines()
+    assert "ok github vigilix t 1 items" in out.splitlines()
+    states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
+    assert [s["status"] for s in states] == ["skipped", "ok"]
+    assert (run / "items-github.jsonl").read_text(encoding="utf-8").strip()
+
+
+def test_error_in_a_later_target_keeps_the_earlier_ones(monkeypatch, tmp_path, capsys):
+    from ws.items import Item
+    from ws.sources.base import TargetIterator
+
+    def job_ok():
+        return [Item(id="a", source="git", kind="commit", start="2026-12-08T10:00:00+00:00", end=None, title="t")]
+
+    def job_bad():
+        raise ValueError("odd shape")
+
+    def reader(cfg, name, client_cfg, period, ctx):
+        return TargetIterator([("one", job_ok), ("two", job_bad), ("three", job_ok)])
+
+    def generator(cfg, name, client_cfg, period, ctx):
+        yield "g1", job_ok()
+        raise RuntimeError("native keyring failure")
+
+    write_config({"vigilix": client()})
+    collect_module = two_readers(monkeypatch, reader, generator)
+    argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git,github", "--run", str(tmp_path / "run")]
+    assert collect_module.main(argv) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "ok git vigilix one 1 items" in lines
+    assert "skipped git vigilix two - error: ValueError: odd shape" in lines
+    assert "ok git vigilix three 1 items" in lines
+    assert "ok github vigilix g1 1 items" in lines
+    assert "skipped github vigilix - error: RuntimeError: native keyring failure" in lines
+
+
+def test_sources_json_survives_an_abort(monkeypatch, tmp_path, capsys):
+    def fine(cfg, name, client_cfg, period, ctx):
+        return [("t", [])]
+
+    def interrupted(cfg, name, client_cfg, period, ctx):
+        raise KeyboardInterrupt
+
+    write_config({"vigilix": client()})
+    collect_module = two_readers(monkeypatch, fine, interrupted)
+    run = tmp_path / "run"
+    argv = ["run", "--from", "2026-12-07", "--to", "2026-12-11", "--sources", "git,github", "--run", str(run)]
+    with pytest.raises(KeyboardInterrupt):
+        collect_module.main(argv)
+    states = json.loads((run / "sources.json").read_text(encoding="utf-8"))
+    assert [(s["source"], s["status"]) for s in states] == [("git", "ok")]
+    assert not list(run.glob("*.tmp"))
